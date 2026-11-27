@@ -24,12 +24,12 @@ jobs:
         with:
           restore: false
       - name: Lint with Gavel
-        uses: flanksource/gavel@d6467e6df8f0b1ce33120daa38d55ea738c6f9e2 # v0.0.95
+        uses: flanksource/gavel@b45c43a8f9ee86e56fba6afb1b9af3d028ceb483 # v0.0.114
         with:
           # A cold golangci-lint run (no Go cache restore) takes ~5m, the
           # per-linter default, so give it headroom.
           args: lint golangci-lint --timeout 15m
-          version: v0.0.95
+          version: v0.0.114
           artifact-name: gavel-lint-results
           comment-header: captain-gavel-lint
           comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -57,14 +57,14 @@ jobs:
       # pkg/cli/webapp is ignored: its vitest suite needs a sibling clicky-ui
       # checkout (a link: dependency), which does not exist on CI runners.
       - name: Test with Gavel
-        uses: flanksource/gavel@df234f1804fc14ad0ce2aa88b0204e82c93a8351 # v0.0.88
+        uses: flanksource/gavel@b45c43a8f9ee86e56fba6afb1b9af3d028ceb483 # v0.0.114
         with:
           # --test-timeout is the per-package deadline (gavel defaults to 5m).
           # pkg/ai/fixture drives real agent subprocesses and exceeded it on a
           # loaded runner, and a killed suite writes no ginkgo report, so one
           # slow package was reported as three failures.
           args: test --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
-          version: v0.0.88
+          version: v0.0.114
           timeout-minutes: 50
           artifact-name: gavel-test-results
           comment-header: captain-gavel-test
