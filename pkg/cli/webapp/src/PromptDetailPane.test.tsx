@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RuntimePreset, RuntimeProfile } from "@flanksource/clicky-ui/ai";
+import type { PromptRunEditorProps, RuntimePreset, RuntimeProfile } from "@flanksource/clicky-ui/ai";
 import { PromptDetailPane } from "./PromptDetailPane";
 import { SCRATCH_PROMPT } from "./promptDetailState";
 
-type RunEditorProps = {
+type RunEditorProps = Pick<PromptRunEditorProps, "header"> & {
   presets?: RuntimePreset[];
   profiles?: RuntimeProfile[];
 };
@@ -17,6 +17,8 @@ vi.mock("@flanksource/clicky-ui/ai", async (importOriginal) => ({
     runEditorProps.push(props);
     return (
       <div>
+        {props.header}
+        <h2>Runtime</h2>
         {props.presets ? (
           <div aria-label="Runtime presets">
             {props.presets.map((preset) => preset.name).join(", ")}
@@ -67,6 +69,24 @@ function baseProps() {
     runEnabled: true,
   };
 }
+
+describe("PromptDetailPane prompt picker", () => {
+  const promptPicker = <input role="combobox" aria-label="Prompt" />;
+
+  it("places the picker immediately above Runtime in the run editor", () => {
+    render(<PromptDetailPane {...baseProps()} promptPicker={promptPicker} />);
+
+    expect(screen.getByRole("heading", { name: "Runtime" }).previousElementSibling)
+      .toBe(screen.getByRole("combobox", { name: "Prompt" }));
+  });
+
+  it("keeps the picker available when the selected prompt fails to load", () => {
+    render(<PromptDetailPane {...baseProps()} promptPicker={promptPicker} detail={undefined} error={new Error("Prompt unavailable")} />);
+
+    expect(screen.getByRole("combobox", { name: "Prompt" })).toBeInTheDocument();
+    expect(screen.getByText("Prompt unavailable")).toBeInTheDocument();
+  });
+});
 
 describe("PromptDetailPane runtime presets", () => {
   it("renders the runtime presets picker when presets are loaded without profiles", () => {
