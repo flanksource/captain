@@ -194,6 +194,16 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 	}
 	item.DetailSource = provenance.Facets()
 	enrichSessionDetail(detail, item.Summary)
+	hookStore, err := sessionDeliverer.StateStore()
+	if err != nil {
+		return SessionGetItem{}, err
+	}
+	if detail.ProviderSessionID == "" {
+		detail.ProviderSessionID = item.ProviderSessionID
+	}
+	if err := mergeHookState(detail, hookStore); err != nil {
+		return SessionGetItem{}, err
+	}
 	if err := applyLaunchPermissionMode(detail); err != nil {
 		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
 	}

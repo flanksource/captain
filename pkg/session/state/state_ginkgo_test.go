@@ -99,6 +99,8 @@ var _ = Describe("Store", func() {
 		Expect(exists).To(BeFalse())
 		_, err = store.Load(sessionID)
 		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue(), "%v", err)
+		_, err = os.Stat(store.Dir)
+		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue(), "a skipped update leaves no lock or directory behind: %v", err)
 
 		_, err = store.Update(sessionID, func(s *State) error { s.Provider = "claude"; return nil })
 		Expect(err).NotTo(HaveOccurred())
@@ -200,6 +202,26 @@ var _ = Describe("Reap", func() {
 			"old-live.json", "old-live.lock", "old-live.inbox",
 			"recent-dead.json", "recent-dead.lock", "recent-dead.inbox",
 		))
+	})
+
+	It("removes lock files left without a state file once they are older than the cutoff", func() {
+		Expect(os.MkdirAll(store.Dir, 0o700)).To(Succeed())
+		stale := time.Now().Add(-48 * time.Hour)
+		for _, name := range []string{"orphan-old.lock", "orphan-recent.lock"} {
+			Expect(os.WriteFile(filepath.Join(store.Dir, name), nil, 0o600)).To(Succeed())
+		}
+		Expect(os.Chtimes(filepath.Join(store.Dir, "orphan-old.lock"), stale, stale)).To(Succeed())
+
+		_, err := store.Reap(24 * time.Hour)
+
+		Expect(err).NotTo(HaveOccurred())
+		entries, err := os.ReadDir(store.Dir)
+		Expect(err).NotTo(HaveOccurred())
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		Expect(names).To(ConsistOf("orphan-recent.lock"))
 	})
 
 	It("reaps nothing from a store that does not exist yet", func() {

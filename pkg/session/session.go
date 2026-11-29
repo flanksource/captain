@@ -5,6 +5,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude/tools"
+	"github.com/flanksource/captain/pkg/session/state"
 	"github.com/segmentio/encoding/json"
 )
 
@@ -80,6 +81,8 @@ type Session struct {
 	Approvals ApprovalStats     `json:"approvals,omitempty"`
 	Health    []Health          `json:"health,omitempty"`
 	Live      *LiveProcess      `json:"live,omitempty"`
+	// Hook is captain-hook's state file for the session, when one exists.
+	Hook *LiveHook `json:"hook,omitempty"`
 
 	// Prompt is the spec the captain-launched run executed (the prompt run's
 	// rendered spec), attached from the persistent store; nil for external sessions.
@@ -255,4 +258,28 @@ type LiveProcess struct {
 	StartedAt     *time.Time `json:"startedAt,omitempty"`
 	CWD           string     `json:"cwd,omitempty"`
 	Command       string     `json:"command,omitempty"`
+}
+
+// LiveHook projects captain-hook's per-session state file. It never carries
+// the messaging token: Socket only says whether Claude's socket is known.
+type LiveHook struct {
+	StateFile string `json:"stateFile"`
+	// Alive means the recorded PID runs with the recorded start time.
+	Alive            bool            `json:"alive"`
+	PID              int             `json:"pid,omitempty"`
+	ProcessStartedAt *time.Time      `json:"processStartedAt,omitempty"`
+	Socket           bool            `json:"socket"`
+	WaiterArmed      bool            `json:"waiterArmed"`
+	Waiter           *state.Waiter   `json:"waiter,omitempty"`
+	Surface          *state.Surface  `json:"surface,omitempty"`
+	Turns            *state.Turns    `json:"turns,omitempty"`
+	Stats            *state.Stats    `json:"stats,omitempty"`
+	Lineage          *state.Lineage  `json:"lineage,omitempty"`
+	Launch           json.RawMessage `json:"launch,omitempty"`
+	// Metadata is opaque per-owner data written via PUT .../metadata/{owner}.
+	Metadata map[string]json.RawMessage `json:"metadata,omitempty"`
+	// Inbox counts captain-owned messages by state: queued, delivered, read.
+	Inbox     map[state.MessageState]int `json:"inbox,omitempty"`
+	UpdatedAt time.Time                  `json:"updatedAt"`
+	EndedAt   *time.Time                 `json:"endedAt,omitempty"`
 }

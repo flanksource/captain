@@ -199,6 +199,17 @@ func (s Store) Update(sessionID string, fn func(*State) error) (State, error) {
 // false without writing when none does: for writers that add to what
 // captain-hook recorded and must not create a file for a session without it.
 func (s Store) UpdateExisting(sessionID string, fn func(*State) error) (State, bool, error) {
+	path, err := s.statePath(sessionID)
+	if err != nil {
+		return State{}, false, err
+	}
+	// Check before taking the lock: locking creates {id}.lock, which must not
+	// appear for a session captain-hook never recorded.
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return State{}, false, nil
+	} else if err != nil {
+		return State{}, false, fmt.Errorf("stat %s: %w", path, err)
+	}
 	exists := true
 	saved, err := s.Update(sessionID, func(current *State) error {
 		if current.Version == 0 {
@@ -214,6 +225,9 @@ func (s Store) UpdateExisting(sessionID string, fn func(*State) error) (State, b
 }
 
 var errSkipUpdate = errors.New("session has no state file")
+
+// Path is where sessionID's state file lives.
+func (s Store) Path(sessionID string) (string, error) { return s.statePath(sessionID) }
 
 func (s Store) statePath(sessionID string) (string, error) {
 	if err := validName("session id", sessionID); err != nil {

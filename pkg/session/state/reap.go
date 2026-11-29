@@ -25,6 +25,9 @@ func (s Store) Reap(retention time.Duration) ([]string, error) {
 	cutoff := time.Now().Add(-retention)
 	var reaped []string
 	for _, entry := range entries {
+		if err := s.reapOrphanLock(entry, cutoff); err != nil {
+			return reaped, err
+		}
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
 		if !ok || entry.IsDir() || validName("session id", id) != nil {
 			continue
@@ -43,6 +46,29 @@ func (s Store) Reap(retention time.Duration) ([]string, error) {
 	}
 	sort.Strings(reaped)
 	return reaped, nil
+}
+
+// reapOrphanLock removes a {id}.lock that has no state file beside it and was
+// last touched before cutoff.
+func (s Store) reapOrphanLock(entry os.DirEntry, cutoff time.Time) error {
+	id, ok := strings.CutSuffix(entry.Name(), ".lock")
+	if !ok || entry.IsDir() {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, id+".json")); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	info, err := entry.Info()
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.ModTime().After(cutoff)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(s.Dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing orphan lock %s: %w", entry.Name(), err)
+	}
+	return nil
 }
 
 func (s Store) reapIfDead(id string) (bool, error) {
