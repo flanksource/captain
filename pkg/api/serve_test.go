@@ -6,13 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestServeBaseURL(t *testing.T) {
-	t.Setenv(ServeURLEnv, "")
-	assert.Equal(t, DefaultServeURL, ServeBaseURL())
-	t.Setenv(ServeURLEnv, "http://localhost:9999")
-	assert.Equal(t, "http://localhost:9999", ServeBaseURL())
-}
-
 func TestMonitorHooksEnabled(t *testing.T) {
 	t.Setenv(MonitorHooksEnv, "")
 	assert.True(t, MonitorHooksEnabled(Spec{}), "default requests carry monitoring hooks")

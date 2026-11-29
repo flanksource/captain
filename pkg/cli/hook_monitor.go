@@ -1,58 +1,30 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
-	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/codexconfig"
 	"github.com/flanksource/captain/pkg/container"
-	"github.com/flanksource/captain/pkg/monitor"
+	"github.com/flanksource/captain/pkg/session/hook"
+	"github.com/flanksource/captain/pkg/session/state"
 )
 
 type HookMonitorNotifyOptions struct {
 	Provider string // claude | codex
-	URL      string // serve base URL override; default monitor.ServeBaseURL()
+	URL      string // serve base URL override; default $CAPTAIN_SERVER_URL
 }
 
-const (
-	// Lifecycle events tolerate a longer delivery attempt because recon can
-	// reconstruct them when Captain is unavailable.
-	hookNotifyTimeout = time.Second
-	// Claude cancels slow status-line commands, so local estimate delivery gets
-	// only a small best-effort window. Claude retries on its next refresh.
-	statusLineNotifyTimeout = 10 * time.Millisecond
-)
-
-// RunHookMonitorNotify is the hook receiver both providers invoke: Claude Code
-// pipes the payload on stdin, codex appends it as the final argv argument. It
-// always succeeds with empty stdout — a hook failure must never block or slow
-// an agent turn, and Claude injects UserPromptSubmit hook stdout as context.
+// RunHookMonitorNotify runs captain-hook's notify in-process, for hook entries
+// installed before captain-hook existed that still invoke the captain binary.
+// It always exits 0 with empty stdout, like captain-hook.
 func RunHookMonitorNotify(opts HookMonitorNotifyOptions, args []string) error {
-	ev, err := readHookNotifyEvent(opts.Provider, args)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "captain hook monitor notify: %v\n", err)
-		return nil
-	}
-	baseURL := opts.URL
-	if baseURL == "" {
-		baseURL = api.ServeBaseURL()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), hookNotifyTimeout)
-	defer cancel()
-	if err := monitor.PostHookEvent(ctx, baseURL, ev); err != nil {
-		// Degraded mode by design: captain serve is down or slow. The event is
-		// dropped; startup/daily recon and the stale reaper converge the DB.
-		fmt.Fprintf(os.Stderr, "captain hook monitor notify: %v\n", err)
-	}
+	runHookInProcess(append(append([]string{opts.Provider, "notify"}, urlFlag(opts.URL)...), args...))
 	return nil
 }
 
@@ -60,59 +32,84 @@ type HookMonitorStatuslineOptions struct {
 	URL string
 }
 
-// RunHookMonitorStatusline forwards Claude Code's status-line stdin unchanged
-// for composition with an existing status-line command, while best-effort
-// reporting the cumulative CLI estimate to Captain.
+// RunHookMonitorStatusline runs captain-hook's statusline in-process for
+// statusLine commands installed before captain-hook existed.
 func RunHookMonitorStatusline(opts HookMonitorStatuslineOptions) error {
-	data, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "captain hook monitor statusline: reading stdin: %v\n", err)
-		return nil
-	}
-	if _, err := os.Stdout.Write(data); err != nil {
-		fmt.Fprintf(os.Stderr, "captain hook monitor statusline: forwarding stdin: %v\n", err)
-	}
-	ev, err := monitor.ParseClaudeStatusLinePayload(data)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "captain hook monitor statusline: %v\n", err)
-		return nil
-	}
-	baseURL := opts.URL
-	if baseURL == "" {
-		baseURL = api.ServeBaseURL()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), statusLineNotifyTimeout)
-	defer cancel()
-	// Delivery is best-effort; server failures must not alter status-line output.
-	_ = monitor.PostHookEvent(ctx, baseURL, ev)
+	runHookInProcess(append([]string{"claude", "statusline"}, urlFlag(opts.URL)...))
 	return nil
 }
 
+func urlFlag(url string) []string {
+	if url == "" {
+		return nil
+	}
+	return []string{"--url", url}
+}
+
+func runHookInProcess(args []string) {
+	dir, err := state.DefaultDir()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "captain hook: %v\n", err)
+		return
+	}
+	environment := map[string]string{}
+	for _, entry := range os.Environ() {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			environment[key] = value
+		}
+	}
+	hook.Run(hook.Process{
+		Args: args, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+		Environment: environment, ParentPID: os.Getppid(), Store: state.Store{Dir: dir},
+	})
+}
+
+type HookMatrixOptions struct{}
+
+// RunHookMatrix lists the hook catalog's declared messaging capabilities.
+func RunHookMatrix(HookMatrixOptions) (any, error) {
+	return hook.Capabilities, nil
+}
+
 type HookMonitorInstallOptions struct {
-	Timeout     int    `flag:"timeout" help:"Hook timeout in seconds" default:"10"`
+	Claude      bool   `flag:"claude" help:"Install the Claude Code hooks into ~/.claude/settings.json; --claude=false skips Claude" default:"true"`
+	Codex       bool   `flag:"codex" help:"Install codex's notify program into ~/.codex/config.toml; --codex=false skips codex" default:"true"`
+	Timeout     int    `flag:"timeout" help:"Override every notify hook's timeout in seconds (default: the catalog's)"`
 	URL         string `flag:"url" help:"Captain serve base URL baked into the hook command (for non-default ports)"`
 	CaptureCost bool   `flag:"capture-cost" help:"Capture Claude's client-estimated session cost by configuring a custom status line"`
 }
 
-// monitorHookEvents are the Claude Code lifecycle events captain subscribes to
-// for session monitoring: start/end bind and tear down the session, the middle
-// three signal progress worth ingesting.
-var monitorHookEvents = []claude.HookEventType{
-	claude.HookEventSessionStart,
-	claude.HookEventUserPromptSubmit,
-	claude.HookEventStop,
-	claude.HookEventSubagentStop,
-	claude.HookEventSessionEnd,
+// RunHookMonitorInstall installs captain-hook user-wide from the hook catalog:
+// Claude Code hooks in ~/.claude/settings.json and codex's notify program in
+// ~/.codex/config.toml. It reports one status per agent and where the hooks
+// write: the state directory and the serve URL. Entries an earlier
+// captain install wrote are replaced.
+func RunHookMonitorInstall(opts HookMonitorInstallOptions) (HookReport, error) {
+	if !opts.Claude && !opts.Codex {
+		return HookReport{}, fmt.Errorf("nothing to install: both --claude and --codex are false")
+	}
+	hookPath, err := hook.ResolveBinary()
+	if err != nil {
+		return HookReport{}, err
+	}
+	claudeStatus := []HookInstallStatus{{Agent: "claude", Status: HookSkipped, Detail: "--claude=false"}}
+	if opts.Claude {
+		if claudeStatus, err = installClaudeHooks(hookPath, opts); err != nil {
+			return HookReport{}, err
+		}
+	}
+	codexStatus := HookInstallStatus{Agent: "codex", Status: HookSkipped, Detail: "--codex=false"}
+	if opts.Codex {
+		if codexStatus, err = installCodexNotify(hookPath, opts.URL); err != nil {
+			return HookReport{}, err
+		}
+	}
+	return hookReport(append(claudeStatus, codexStatus), hookPath, opts.URL)
 }
 
-// RunHookMonitorInstall installs the session-monitoring hooks user-wide:
-// Claude Code lifecycle hooks in ~/.claude/settings.json and codex's notify
-// program in ~/.codex/config.toml.
-func RunHookMonitorInstall(opts HookMonitorInstallOptions) (any, error) {
-	captainPath, err := os.Executable()
-	if err != nil {
-		captainPath = "captain"
-	}
+// installClaudeHooks installs every catalog hook, then the cost status line
+// when asked, reporting the hooks as one row and the status line as another.
+func installClaudeHooks(hookPath string, opts HookMonitorInstallOptions) ([]HookInstallStatus, error) {
 	statusLineTarget := ""
 	if opts.CaptureCost {
 		projectStatusLine, alreadyInstalled, err := higherPrecedenceClaudeStatusLine()
@@ -124,54 +121,101 @@ func RunHookMonitorInstall(opts HookMonitorInstallOptions) (any, error) {
 		}
 		statusLineTarget = projectStatusLine
 	}
-	urlSuffix := ""
-	if opts.URL != "" {
-		urlSuffix = " --url " + opts.URL
-	}
-
 	target, err := ensureUserClaudeSettings()
 	if err != nil {
 		return nil, err
 	}
-	var results []string
-	if opts.CaptureCost {
-		statusLineCommand := shellQuote(captainPath) + " hook monitor statusline"
-		if opts.URL != "" {
-			statusLineCommand += " --url " + shellQuote(opts.URL)
+	actions := map[HookInstallAction]int{}
+	for _, h := range hook.ClaudeHooks {
+		entry := claudeHookEntry{
+			Event: h.Event, Command: h.Command(hookPath, opts.URL), Timeout: h.Timeout,
+			Async: h.Async, AsyncRewake: h.AsyncRewake,
+			Owns: []string{strings.Join(h.Args, " "), hook.LegacyClaudeCommand},
 		}
-		if statusLineTarget == "" {
-			statusLineTarget = target
+		if opts.Timeout > 0 && !h.Async {
+			entry.Timeout = opts.Timeout
 		}
-		statusLineResult, err := installClaudeStatusLine(statusLineTarget, statusLineCommand)
+		action, err := installHook(target, entry)
 		if err != nil {
 			return nil, err
 		}
-		results = append(results, statusLineResult)
+		actions[action]++
 	}
-	claudeCommand := fmt.Sprintf("%s hook monitor notify --provider claude%s", captainPath, urlSuffix)
-	for _, event := range monitorHookEvents {
-		result, err := installHook(target, string(event), "", claudeCommand, "hook monitor notify --provider claude", opts.Timeout)
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, result)
+	statuses := []HookInstallStatus{{Agent: "claude", Status: overallAction(actions), Target: target, Detail: hookActionDetail(actions)}}
+	if !opts.CaptureCost {
+		return statuses, nil
 	}
-
-	codexArgv := []string{captainPath, "hook", "monitor", "notify", "--provider", "codex"}
-	if opts.URL != "" {
-		codexArgv = append(codexArgv, "--url", opts.URL)
+	if statusLineTarget == "" {
+		statusLineTarget = target
 	}
-	codexResult, err := codexconfig.SetNotify(codexArgv)
+	action, err := installClaudeStatusLine(statusLineTarget, hook.StatusLineCommand(hookPath, opts.URL))
 	if err != nil {
 		return nil, err
 	}
-	results = append(results, codexResult)
+	return append(statuses, HookInstallStatus{
+		Agent: "claude statusline", Status: action, Target: statusLineTarget,
+		Detail: "cost estimate; a missed report retries on Claude's next refresh",
+	}), nil
+}
 
-	results = append(results, "Events are delivered to a running `captain serve`; when it is down they are dropped and the daily recon backfills them.")
-	if opts.CaptureCost {
-		results = append(results, "Claude CLI cost estimate capture uses a custom status line; missed delivery retries on Claude's next refresh.")
+func installCodexNotify(hookPath, url string) (HookInstallStatus, error) {
+	change, err := codexconfig.SetNotify(hook.CodexNotify(hookPath, url))
+	if err != nil {
+		return HookInstallStatus{}, err
 	}
-	return strings.Join(results, "\n"), nil
+	status := HookInstallStatus{Agent: "codex", Target: change.Path}
+	switch change.Action {
+	case codexconfig.NotifyCreated:
+		status.Status, status.Detail = HookInstalled, "notify set in a new config.toml"
+	case codexconfig.NotifyInstalled:
+		status.Status, status.Detail = HookInstalled, "notify set"
+	case codexconfig.NotifyUpdated:
+		status.Status, status.Detail = HookUpdated, "notify updated"
+	case codexconfig.NotifyForeign:
+		status.Status = HookConflict
+		status.Detail = fmt.Sprintf("notify already runs %s; codex allows one notify program, so captain-hook was not installed (remove it, or pass --codex=false)",
+			foreignProgram(change.Current))
+	default:
+		status.Status, status.Detail = HookUnchanged, "notify unchanged"
+	}
+	return status, nil
+}
+
+// foreignProgram names a notify argv by its executable.
+func foreignProgram(argv []string) string {
+	if len(argv) == 0 {
+		return "another program"
+	}
+	return filepath.Base(argv[0])
+}
+
+// overallAction summarises per-hook actions: installed or unchanged when every
+// hook was, updated when the install changed some but not all from scratch.
+func overallAction(actions map[HookInstallAction]int) HookInstallAction {
+	switch {
+	case len(actions) == 1 && actions[HookInstalled] > 0:
+		return HookInstalled
+	case len(actions) == 1 && actions[HookUnchanged] > 0:
+		return HookUnchanged
+	default:
+		return HookUpdated
+	}
+}
+
+// hookActionDetail is e.g. "8 hooks installed" or "8 hooks: 1 updated, 7 unchanged".
+func hookActionDetail(actions map[HookInstallAction]int) string {
+	total := 0
+	var parts []string
+	for _, action := range []HookInstallAction{HookInstalled, HookUpdated, HookUnchanged} {
+		if n := actions[action]; n > 0 {
+			total += n
+			parts = append(parts, fmt.Sprintf("%d %s", n, action))
+		}
+	}
+	if len(parts) == 1 {
+		return fmt.Sprintf("%d hooks %s", total, strings.TrimPrefix(parts[0], fmt.Sprintf("%d ", total)))
+	}
+	return fmt.Sprintf("%d hooks: %s", total, strings.Join(parts, ", "))
 }
 
 // higherPrecedenceClaudeStatusLine returns the effective project status-line
@@ -212,7 +256,7 @@ func higherPrecedenceClaudeStatusLine() (string, bool, error) {
 		}
 		statusLine, _ := raw.(map[string]any)
 		command, _ := statusLine["command"].(string)
-		return target, strings.Contains(command, "hook monitor statusline"), nil
+		return target, statusLineMarker(command) >= 0, nil
 	}
 	return "", false, nil
 }
@@ -220,7 +264,7 @@ func higherPrecedenceClaudeStatusLine() (string, bool, error) {
 // installClaudeStatusLine wraps an existing command as the downstream side of
 // a pipeline. Captain passes stdin through byte-for-byte, preserving the user's
 // rendered status line; without an existing command its output is discarded.
-func installClaudeStatusLine(target, captainCommand string) (string, error) {
+func installClaudeStatusLine(target, captainCommand string) (HookInstallAction, error) {
 	data, err := os.ReadFile(target)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", target, err)
@@ -229,14 +273,14 @@ func installClaudeStatusLine(target, captainCommand string) (string, error) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return "", fmt.Errorf("parsing %s: %w", target, err)
 	}
-	action := "installed"
+	action := HookInstalled
 	if raw, exists := settings["statusLine"]; exists {
 		statusLine, ok := raw.(map[string]any)
 		if !ok {
 			return "", fmt.Errorf("%s statusLine is not a command object; cannot compose session cost capture", target)
 		}
 		command, _ := statusLine["command"].(string)
-		if marker := strings.Index(command, "hook monitor statusline"); marker >= 0 {
+		if marker := statusLineMarker(command); marker >= 0 {
 			var suffix string
 			if separator := strings.Index(command, " | ("); separator > marker {
 				suffix = command[separator:]
@@ -247,10 +291,10 @@ func installClaudeStatusLine(target, captainCommand string) (string, error) {
 			}
 			updatedCommand := captainCommand + suffix
 			if command == updatedCommand {
-				return fmt.Sprintf("StatusLine cost capture: already installed in %s", target), nil
+				return HookUnchanged, nil
 			}
 			statusLine["command"] = updatedCommand
-			action = "updated"
+			action = HookUpdated
 		} else {
 			if kind, _ := statusLine["type"].(string); kind != "command" || strings.TrimSpace(command) == "" {
 				return "", fmt.Errorf("%s statusLine must have type=command and a command to compose session cost capture", target)
@@ -269,7 +313,7 @@ func installClaudeStatusLine(target, captainCommand string) (string, error) {
 	if err := os.WriteFile(target, append(out, '\n'), 0o644); err != nil {
 		return "", fmt.Errorf("writing %s: %w", target, err)
 	}
-	return fmt.Sprintf("StatusLine cost capture: %s in %s", action, target), nil
+	return action, nil
 }
 
 // ensureUserClaudeSettings returns the user-level settings.json path, creating
@@ -288,20 +332,13 @@ func ensureUserClaudeSettings() (string, error) {
 	return target, nil
 }
 
-func readHookNotifyEvent(provider string, args []string) (monitor.HookEvent, error) {
-	switch provider {
-	case "claude":
-		if !claude.IsStdinPiped() {
-			return monitor.HookEvent{}, fmt.Errorf("claude hook payload must be piped on stdin")
+// statusLineMarker is the offset of the captain-owned part of a statusLine
+// command, or -1 when captain does not own it.
+func statusLineMarker(command string) int {
+	for _, marker := range hook.StatusLineMarkers {
+		if at := strings.Index(command, marker); at >= 0 {
+			return at
 		}
-		data, err := os.ReadFile("/dev/stdin")
-		if err != nil {
-			return monitor.HookEvent{}, fmt.Errorf("reading stdin: %w", err)
-		}
-		return monitor.ParseClaudeHookPayload(data)
-	case "codex":
-		return monitor.ParseCodexNotifyPayload(args)
-	default:
-		return monitor.HookEvent{}, fmt.Errorf("unknown hook provider %q", provider)
 	}
+	return -1
 }

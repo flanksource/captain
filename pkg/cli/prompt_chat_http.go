@@ -12,7 +12,6 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session"
-	"github.com/flanksource/captain/pkg/session/deliver"
 	"github.com/google/uuid"
 )
 

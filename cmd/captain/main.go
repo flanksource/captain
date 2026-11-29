@@ -332,7 +332,7 @@ func newRootCommand() *cobra.Command {
 	monitorNotifyCmd := &cobra.Command{
 		Use:   "notify",
 		Short: "Forward one provider hook event to captain serve",
-		Long: "Hook receiver for session monitoring: Claude Code lifecycle hooks pipe their JSON payload " +
+		Long: "Runs captain-hook's notify in-process for hook entries installed before captain-hook existed: Claude Code lifecycle hooks pipe their JSON payload " +
 			"on stdin, codex notify appends its payload as the final argument. The event is POSTed to the " +
 			"running captain serve instance ($CAPTAIN_SERVER_URL or http://localhost:9020) with a 1s timeout " +
 			"and always exits 0 — when serve is unreachable the event is dropped and the daily recon reconciles it.",
@@ -357,8 +357,18 @@ func newRootCommand() *cobra.Command {
 	}
 	monitorStatusLineCmd.Flags().String("url", "", "Captain serve base URL (default $CAPTAIN_SERVER_URL or http://localhost:9020)")
 	monitorHookCmd.AddCommand(monitorStatusLineCmd)
+	matrixCmd := clicky.AddNamedCommand("matrix", hookCmd, cli.HookMatrixOptions{}, cli.RunHookMatrix)
+	matrixCmd.Short = "Print what captain-hook gives each agent: state, pull, wake, push and read receipts"
+	installCmd := clicky.AddNamedCommand("install", hookCmd, cli.HookMonitorInstallOptions{}, cli.RunHookMonitorInstall)
+	installCmd.Short = "Install captain-hook into ~/.claude/settings.json and ~/.codex/config.toml"
+	uninstallCmd := clicky.AddNamedCommand("uninstall", hookCmd, cli.HookUninstallOptions{}, cli.RunHookUninstall)
+	uninstallCmd.Short = "Remove captain-hook from ~/.claude/settings.json and ~/.codex/config.toml"
+	statusCmd := clicky.AddNamedCommand("status", hookCmd, cli.HookStatusOptions{}, cli.RunHookStatus)
+	statusCmd.Short = "Show what captain-hook is installed into, and where its hooks write: state files, inboxes and the serve URL"
 	monitorInstallCmd := clicky.AddNamedCommand("install", monitorHookCmd, cli.HookMonitorInstallOptions{}, cli.RunHookMonitorInstall)
-	monitorInstallCmd.Short = "Install session-monitoring hooks into ~/.claude/settings.json and ~/.codex/config.toml"
+	monitorInstallCmd.Short = "Alias of `captain hook install`"
+	monitorUninstallCmd := clicky.AddNamedCommand("uninstall", monitorHookCmd, cli.HookUninstallOptions{}, cli.RunHookUninstall)
+	monitorUninstallCmd.Short = "Alias of `captain hook uninstall`"
 
 	projectsCmd := &cobra.Command{Use: "projects", Short: "Manage Claude Code project sessions"}
 	rootCmd.AddCommand(projectsCmd)

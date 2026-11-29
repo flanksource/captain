@@ -37,6 +37,8 @@ tasks:
       # from modernc.org/sqlite), so a cross-compile for image:lab produces the
       # same binary the host build does, with no linux cgo toolchain needed.
       - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "{{.LDFLAGS}}" -o {{.OUTPUT}} ./cmd/captain'
+      # captain-hook sits next to captain: hook.ResolveBinary looks there first.
+      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "-s -w" -o {{dir .OUTPUT}}/captain-hook ./cmd/captain-hook'
 
   www:build:
     desc: Build the embedded Captain web UI
@@ -163,6 +165,7 @@ tasks:
       LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.dirty={{.DIRTY}}
     cmds:
       - go install -ldflags "{{.LDFLAGS}}" ./cmd/captain
+      - go install -ldflags "-s -w" ./cmd/captain-hook
 
   fmt:
     desc: Format Go code

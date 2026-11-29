@@ -198,7 +198,7 @@ func buildClaudeCLIArgsWithMCP(model string, req ai.Request, mcpConfigs []string
 		args = append(args, "--strict-mcp-config")
 	}
 	monitorBinary := ""
-	if binary, ok := captainBinary(); ok && api.MonitorHooksEnabled(req) {
+	if binary, ok := hookBinary(); ok && api.MonitorHooksEnabled(req) {
 		monitorBinary = binary
 	}
 	settings, err := claudeSettingsDocument(req, monitorBinary)

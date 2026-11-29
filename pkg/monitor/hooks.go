@@ -13,29 +13,17 @@ import (
 	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/captain/pkg/session/hook"
 )
 
 const (
-	// CodexEventTurnComplete is the only event codex's notify mechanism emits.
-	CodexEventTurnComplete = "agent-turn-complete"
-	// ClaudeEventStatusLine carries Claude Code's client-estimated session total.
-	ClaudeEventStatusLine = "StatusLine"
+	CodexEventTurnComplete = hook.CodexEventTurnComplete
+	ClaudeEventStatusLine  = hook.ClaudeEventStatusLine
 )
 
-// HookEvent is one normalized real-time signal: a Claude Code lifecycle or
-// status-line event, or codex's notify agent-turn-complete. Events carry exact
-// session identity and transcript location, replacing ps-based discovery for
-// sessions that have hooks installed.
-type HookEvent struct {
-	Provider         string    `json:"provider,omitempty"` // claude | codex
-	Event            string    `json:"event"`
-	SessionID        string    `json:"sessionId,omitempty"` // provider session id / codex thread id
-	TranscriptPath   string    `json:"transcriptPath,omitempty"`
-	CWD              string    `json:"cwd,omitempty"`
-	Detail           string    `json:"detail,omitempty"` // SessionStart source / SessionEnd reason
-	ClaudeCLICostUSD *float64  `json:"claudeCliCostUsd,omitempty"`
-	ReceivedAt       time.Time `json:"-"`
-}
+// HookEvent is the hook protocol's event (pkg/session/hook), the wire shape
+// captain-hook posts and the monitor ingests.
+type HookEvent = hook.Event
 
 // NotifyHookEvent enqueues a hook event without blocking. Status-line refreshes
 // use a separate queue so they cannot displace lifecycle events. Events are

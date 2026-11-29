@@ -27,6 +27,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/commons/logger"
 )
@@ -524,6 +525,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		ApprovalMode:       approvalMode,
 		OutputSchema:       p.sessionSchema,
 		MonitorURL:         monitorHooksURL(req),
+		MonitorEvents:      monitorHookEvents(req),
 		MCPServers:         callerToolServers(p.callerTools),
 		StrictMCPConfig:    req.Permissions.MCP.Disabled,
 		CallerToolUseIDKey: callerToolUseIDKey(p.callerTools),
@@ -538,7 +540,16 @@ func monitorHooksURL(req ai.Request) string {
 	if !api.MonitorHooksEnabled(req) {
 		return ""
 	}
-	return api.ServeBaseURL()
+	return hook.ServeURL()
+}
+
+// monitorHookEvents are the hook catalog's Claude events the SDK subscribes to
+// alongside monitorHooksURL.
+func monitorHookEvents(req ai.Request) []string {
+	if !api.MonitorHooksEnabled(req) {
+		return nil
+	}
+	return hook.ClaudeNotifyEvents()
 }
 
 func (p *Provider) setInitResult(err error) {

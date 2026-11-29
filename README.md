@@ -105,12 +105,15 @@ History filters include tool, category, path, time range and session. Changes de
 
 ```sh
 captain hook bash-check install --user
-captain hook monitor install
-captain hook monitor install --capture-cost
+captain hook install
+captain hook install --capture-cost
+captain hook install --codex=false
+captain hook uninstall
+captain hook status
 captain browser install --global --dry-run
 ```
 
-The bash-check hook scans shell calls. Monitor hooks track session lifecycle; `--capture-cost` opts into Claude's custom status line and records its client-side estimate separately from provider billing. Installation refuses a higher-precedence project status line that would override it. Browser installation previews/merges an agent-browser launch plugin; see [browser attribution](docs/src/pages/sessions/index.mdx#browser-sessions).
+The bash-check hook scans shell calls. Monitor hooks run `captain-hook`, a small binary built and installed next to `captain` (`task build`, `task install`); the install uses the one next to `captain`, else the first on `PATH`: it records each live session's state file (PID, messaging socket, cmux pane) under `$XDG_CACHE_HOME/captain/session`, reports lifecycle events to `captain serve`, and drains the session's captain inbox so `captain sessions deliver` reaches agents captain did not launch, including idle ones. `captain hook matrix` lists what each agent gets. `--capture-cost` opts into Claude's custom status line and records its client-side estimate separately from provider billing. Installation refuses a higher-precedence project status line that would override it. Browser installation previews/merges an agent-browser launch plugin; see [browser attribution](docs/src/pages/sessions/index.mdx#browser-sessions).
 
 `captain cmux info` accepts copied surface IDs, a PID or stdin and reports process trees, resource use and listening ports; `--stack` requests Go stacks through gops. `captain cmux screenshot` captures the active browser surface. `captain port kill PORT` stops the port's listener. `projects list` and `projects clean` inspect and maintain stored Claude project history.
 

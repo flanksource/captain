@@ -4,20 +4,21 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
-	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/captain/pkg/session/hook"
 )
 
-// fakeCaptainOnPath makes captainBinary() resolve deterministically in tests:
-// the test binary is not captain-named, so PATH lookup finds this fake.
-func fakeCaptainOnPath(t *testing.T) string {
+// fakeCaptainHookOnPath makes hook.ResolveBinary resolve deterministically in
+// tests: no captain-hook sits next to the test binary, so PATH finds this fake.
+func fakeCaptainHookOnPath(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "captain")
+	path := filepath.Join(dir, hook.Binary)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -26,16 +27,8 @@ func fakeCaptainOnPath(t *testing.T) string {
 	return path
 }
 
-func monitorHookEventNames() []string {
-	names := make([]string, 0, len(monitorHookEvents))
-	for _, event := range monitorHookEvents {
-		names = append(names, string(event))
-	}
-	return names
-}
-
 func TestClaudeCLIMonitorHooksInjection(t *testing.T) {
-	binary := fakeCaptainOnPath(t)
+	binary := fakeCaptainHookOnPath(t)
 	req := ai.Request{Prompt: api.Prompt{User: "hi"}}
 
 	args, cleanup, err := buildClaudeCLIArgs("claude-sonnet-5", req)
@@ -48,19 +41,27 @@ func TestClaudeCLIMonitorHooksInjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read injected settings: %v", err)
 	}
-	var config claude.HooksConfig
+	var config struct {
+		Hooks map[string][]hook.ClaudeMatcher `json:"hooks"`
+	}
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatalf("parse injected settings: %v", err)
 	}
-	for _, event := range monitorHookEventNames() {
-		matchers := config.Hooks[claude.HookEventType(event)]
-		if len(matchers) != 1 || len(matchers[0].Hooks) != 1 {
-			t.Fatalf("event %s: expected exactly one hook, got %+v", event, matchers)
-		}
-		command := matchers[0].Hooks[0].Command
-		if command != binary+" hook monitor notify --provider claude" {
-			t.Fatalf("event %s: unexpected command %q", event, command)
-		}
+	notify := hook.ClaudeCommandHook{Type: "command", Command: binary + " claude notify", Timeout: 10}
+	wait := hook.ClaudeCommandHook{Type: "command", Command: binary + " claude wait", Timeout: 86400, Async: true, AsyncRewake: true}
+	one := func(h hook.ClaudeCommandHook) hook.ClaudeMatcher {
+		return hook.ClaudeMatcher{Hooks: []hook.ClaudeCommandHook{h}}
+	}
+	want := map[string][]hook.ClaudeMatcher{
+		"SessionStart":     {one(notify), one(wait)},
+		"UserPromptSubmit": {one(notify)},
+		"Stop":             {one(notify), one(wait)},
+		"StopFailure":      {one(wait)},
+		"SubagentStop":     {one(notify)},
+		"SessionEnd":       {one(notify)},
+	}
+	if !reflect.DeepEqual(config.Hooks, want) {
+		t.Fatalf("injected hooks = %+v\nwant %+v", config.Hooks, want)
 	}
 
 	cleanup()
@@ -91,7 +92,7 @@ func TestClaudeCLIMonitorHooksInjection(t *testing.T) {
 }
 
 func TestCodexCLIMonitorHooksInjection(t *testing.T) {
-	binary := fakeCaptainOnPath(t)
+	binary := fakeCaptainHookOnPath(t)
 	req := ai.Request{Prompt: api.Prompt{User: "hi"}}
 
 	args, cleanup, err := buildCodexCLIArgs(codexCLIConfig{Model: "gpt-5"}, req)
@@ -105,7 +106,7 @@ func TestCodexCLIMonitorHooksInjection(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(notify, "notify=")), &argv); err != nil {
 		t.Fatalf("notify override is not a JSON string array: %v", err)
 	}
-	want := []string{binary, "hook", "monitor", "notify", "--provider", "codex"}
+	want := []string{binary, "codex", "notify"}
 	if len(argv) != len(want) {
 		t.Fatalf("notify argv = %v, want %v", argv, want)
 	}
