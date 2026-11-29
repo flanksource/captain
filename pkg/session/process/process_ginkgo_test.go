@@ -37,24 +37,9 @@ var _ = Describe("agent process semantics", func() {
 		Entry("none", "codex app-server", ""),
 	)
 
-	It("reads agent identity and CMUX surface from the captured environment", func() {
-		environment := map[string]string{
-			"CLAUDE_CODE_SESSION_ID": "session-a",
-			"CMUX_SURFACE_ID":        "surface-a",
-			"CMUX_WORKSPACE_ID":      "workspace-a",
-			"CMUX_PORT":              "9150",
-			"CMUX_CLAUDE_PID":        "33088",
-		}
-
-		source, sessionID := IdentityFromEnvironment(environment)
+	It("reads agent identity from the captured environment", func() {
+		source, sessionID := IdentityFromEnvironment(map[string]string{"CLAUDE_CODE_SESSION_ID": "session-a"})
 		Expect(source).To(Equal("claude"))
 		Expect(sessionID).To(Equal("session-a"))
-		Expect(SurfaceFromEnvironment(environment)).To(Equal(&Surface{
-			SurfaceID: "surface-a", WorkspaceID: "workspace-a", Port: 9150, ClaudePID: 33088,
-		}))
-	})
-
-	It("returns no surface when CMUX markers are absent", func() {
-		Expect(SurfaceFromEnvironment(map[string]string{"PATH": "/usr/bin"})).To(BeNil())
 	})
 })

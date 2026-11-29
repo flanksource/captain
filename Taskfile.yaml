@@ -33,16 +33,13 @@ tasks:
     vars:
       OUTPUT: '{{.OUTPUT | default (printf "%s/%s" .BIN_DIR .BINARY)}}'
     cmds:
-      - task: '{{if or .GOOS (ne (base .OUTPUT) .BINARY)}}build:output{{else}}install:host{{end}}'
-        vars:
-          OUTPUT: '{{.OUTPUT}}'
-          GOBIN_DIR: '{{if isAbs .OUTPUT}}{{dir .OUTPUT}}{{else}}{{.ROOT_DIR}}/{{dir .OUTPUT}}{{end}}'
-
-  build:output:
-    internal: true
-    cmds:
-      - mkdir -p '{{dir .OUTPUT}}'
-      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "{{.LDFLAGS}}" -o "{{.OUTPUT}}" ./cmd/captain'
+      - mkdir -p {{dir .OUTPUT}}
+      # CGO_ENABLED=0 unconditionally: every dependency is pure Go (sqlite comes
+      # from modernc.org/sqlite), so a cross-compile for image:lab produces the
+      # same binary the host build does, with no linux cgo toolchain needed.
+      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "{{.LDFLAGS}}" -o {{.OUTPUT}} ./cmd/captain'
+      # captain-hook sits next to captain: hook.ResolveBinary looks there first.
+      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "-s -w" -o {{dir .OUTPUT}}/captain-hook ./cmd/captain-hook'
 
   www:build:
     desc: Build the embedded Captain web UI
@@ -166,21 +163,8 @@ tasks:
     desc: Build and install captain to the default Go bin
     deps: [www:build]
     cmds:
-      - task: install:host
-
-  install:host:
-    internal: true
-    vars:
-      GO_ENV: 'CGO_ENABLED=0 {{if .GOBIN_DIR}}GOBIN="{{.GOBIN_DIR}}"{{end}}'
-      GO_FLAGS: '-ldflags "{{.LDFLAGS}}" ./cmd/captain'
-    status:
-      # go install touches up-to-date binaries. Check their build IDs through go list first.
-      - |
-        set -e
-        stale=$({{.GO_ENV}} go list -f '{{`{{if .Stale}}{{.ImportPath}}{{end}}`}}' {{.GO_FLAGS}})
-        test -z "$stale"
-    cmds:
-      - '{{.GO_ENV}} go install {{.GO_FLAGS}}'
+      - go install -ldflags "{{.LDFLAGS}}" ./cmd/captain
+      - go install -ldflags "-s -w" ./cmd/captain-hook
 
   fmt:
     desc: Format Go code

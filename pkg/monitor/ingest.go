@@ -329,6 +329,7 @@ func (ing *ingestor) ingestFile(ctx context.Context, source, path string) error 
 		}
 		return err
 	}
+	ing.recordReceipts(persisted.ProviderSessionID, input.Messages)
 	modTime := input.Source.ObservedModTime
 	ing.recordSourceState(database.SessionSourceState{
 		SessionID: persisted.ID, SourceKind: source, Path: path, SourceIdentity: input.Source.SourceIdentity,

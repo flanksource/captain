@@ -70,6 +70,20 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	message.Responses["409"] = worktreeUnavailableResponse()
 	message.Responses["502"] = rpc.OpenAPIResponse{Description: "Live session delivery failed"}
 	spec.Paths["/api/captain/sessions/{id}/message"] = rpc.OpenAPIPath{"post": message}
+	spec.Paths["/api/captain/sessions/{id}/messages"] = rpc.OpenAPIPath{
+		"get": promptRunOperation("listSessionMessages", "List the session's captain inbox with each message's delivery state", session, nil, jsonResponse(sessionMessagesSchema())),
+	}
+	metadata := promptRunOperation("putSessionMetadata", "Store a host's JSON metadata on the session under its owner name", session, &rpc.OpenAPIRequestBody{
+		Required: true, Content: map[string]rpc.OpenAPIMediaType{"application/json": {Schema: &rpc.OpenAPISchema{Type: "object"}}},
+	}, rpc.OpenAPIResponse{Description: "Stored"})
+	delete(metadata.Responses, "200")
+	delete(metadata.Responses, "202")
+	metadata.Responses["204"] = rpc.OpenAPIResponse{Description: "Stored"}
+	metadata.Parameters = append(metadata.Parameters, rpc.OpenAPIParameter{
+		Name: "owner", In: "path", Required: true, Description: "Metadata namespace: lowercase letters, digits and dashes, e.g. gavel",
+		Schema: &rpc.OpenAPISchema{Type: "string"},
+	})
+	spec.Paths["/api/captain/sessions/{id}/metadata/{owner}"] = rpc.OpenAPIPath{"put": metadata}
 	spec.Paths["/api/captain/sessions/{id}/chat"] = rpc.OpenAPIPath{
 		"get": promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema())),
 	}
@@ -381,6 +395,31 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 			},
 		},
 	}}
+}
+
+func sessionMessagesSchema() *rpc.OpenAPISchema {
+	channels := []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelHookContext),
+		string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
+	message := &rpc.OpenAPISchema{
+		Type: "object", Required: []string{"id", "from", "text", "createdAt", "state"},
+		Properties: map[string]*rpc.OpenAPISchema{
+			"id":        {Type: "string"},
+			"from":      {Type: "string"},
+			"text":      {Type: "string"},
+			"replyTo":   {Type: "string"},
+			"createdAt": {Type: "string", Format: "date-time"},
+			"state":     {Type: "string", Enum: []any{"queued", "delivered", "read"}},
+			"delivery": {Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+				"channel": {Type: "string", Enum: channels},
+				"at":      {Type: "string", Format: "date-time"},
+			}},
+			"readAt": {Type: "string", Format: "date-time"},
+		},
+	}
+	return &rpc.OpenAPISchema{
+		Type: "object", Required: []string{"messages"},
+		Properties: map[string]*rpc.OpenAPISchema{"messages": {Type: "array", Items: message}},
+	}
 }
 
 func chatCapabilitiesSchema() *rpc.OpenAPISchema {

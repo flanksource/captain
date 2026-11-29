@@ -99,6 +99,9 @@ interface InitializeParams {
   // monitorUrl is the captain serve base URL session-monitoring lifecycle
   // hooks POST to. Empty/absent disables monitoring hook injection.
   monitorUrl?: string;
+  // monitorEvents are the Claude hook events captain's hook catalog subscribes
+  // to; required with monitorUrl.
+  monitorEvents?: string[];
   mcpServers?: Record<
     string,
     { type: "http"; url: string; headers?: Record<string, string> }
@@ -234,13 +237,10 @@ function buildOptions(params: InitializeParams): Options {
   // failure (serve down, slow) must never block or slow the agent turn.
   if (params.monitorUrl) {
     const monitorUrl = params.monitorUrl.replace(/\/+$/, "");
-    const monitorEvents = [
-      "SessionStart",
-      "UserPromptSubmit",
-      "Stop",
-      "SubagentStop",
-      "SessionEnd",
-    ] as const;
+    const monitorEvents = params.monitorEvents ?? [];
+    if (monitorEvents.length === 0) {
+      throw new Error("initialize: monitorUrl is set but monitorEvents is empty");
+    }
     const hooks = options.hooks as unknown as Record<string, unknown[]>;
     for (const event of monitorEvents) {
       hooks[event] = [

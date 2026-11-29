@@ -60,6 +60,9 @@ type Config struct {
 	ApprovalSweepInterval time.Duration
 	// DiscoverProcesses overrides ps-based agent-process discovery (tests).
 	DiscoverProcesses func() ([]Process, error)
+	// SessionStateDir holds captain-hook session state and inboxes (default
+	// state.DefaultDir); ingest records read receipts there.
+	SessionStateDir string
 }
 
 // activityWindow is how long after the last observed session activity (agent
