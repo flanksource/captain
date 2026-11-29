@@ -6,6 +6,7 @@ import type {
 import type {
   PromptBatchHandle,
   PromptBatchRunHandle,
+  PromptRunStreamState,
 } from "./hooks/usePromptRunStream";
 import type { SessionGetItem, SessionGetResult } from "./sessionData";
 
@@ -96,6 +97,27 @@ export function batchChatTargets(handle: PromptBatchHandle) {
         run.capabilities?.resume,
       ),
   );
+}
+
+/** Keys each run's lifecycle position on its SSE stream: the batch's saved
+ *  sessions are refetched when it changes. Streamed entries are left out, as
+ *  they already render live from the streams. */
+export function batchStreamRevision(
+  handle: PromptBatchHandle,
+  streams: Readonly<Record<string, PromptRunStreamState>>,
+) {
+  return handle.runs
+    .map((run) => {
+      const stream = streams[run.runId];
+      return [
+        run.runId,
+        stream?.status,
+        stream?.run?.sessionId,
+        stream?.chatState?.status,
+        stream?.chatState?.turn,
+      ].join(":");
+    })
+    .join("|");
 }
 
 export function batchChatTargetState(

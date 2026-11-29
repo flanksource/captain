@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { PromptBatchHandle } from "./hooks/usePromptRunStream";
+import type {
+  ChatStateFrame,
+  PromptBatchHandle,
+  PromptRunStreamState,
+} from "./hooks/usePromptRunStream";
 import {
   batchChatTargetState,
   batchChatTargets,
   batchSessionCollection,
+  batchStreamRevision,
 } from "./sessionCollection";
 
 const HANDLE: PromptBatchHandle = {
@@ -79,6 +84,61 @@ describe("batch session collection", () => {
     expect(batchChatTargets(HANDLE).map((run) => run.sessionId)).toEqual([
       "session-1",
     ]);
+  });
+
+  describe("batch stream revision", () => {
+    const capabilities = HANDLE.runs[0]!.capabilities!;
+    const stream = (
+      status: PromptRunStreamState["status"],
+      chatState?: Partial<ChatStateFrame>,
+      messages: PromptRunStreamState["messages"] = [],
+    ): PromptRunStreamState => ({
+      status,
+      messages,
+      verify: null,
+      ...(chatState
+        ? {
+            chatState: {
+              runId: "run-1",
+              status: "running",
+              turn: 1,
+              capabilities,
+              ...chatState,
+            },
+          }
+        : {}),
+    });
+    const revision = (streams: Record<string, PromptRunStreamState>) =>
+      batchStreamRevision(HANDLE, streams);
+
+    it("is unchanged by streamed transcript entries", () => {
+      expect(
+        revision({ "run-1": stream("streaming", { turn: 1 }) }),
+      ).toEqual(
+        revision({
+          "run-1": stream("streaming", { turn: 1 }, [
+            { id: "m1", role: "assistant", parts: [{ type: "text", text: "hi" }] },
+          ]),
+        }),
+      );
+    });
+
+    it.each([
+      ["a run finishes", stream("done", { turn: 1 })],
+      ["a chat turn advances", stream("streaming", { turn: 2 })],
+      ["a chat goes idle", stream("streaming", { turn: 1, status: "idle" })],
+    ])("changes when %s", (_, next) => {
+      expect(revision({ "run-1": next })).not.toEqual(
+        revision({ "run-1": stream("streaming", { turn: 1 }) }),
+      );
+    });
+
+    it("changes when a second run's stream reports", () => {
+      const first = { "run-1": stream("streaming", { turn: 1 }) };
+      expect(
+        revision({ ...first, "run-2": stream("error") }),
+      ).not.toEqual(revision(first));
+    });
   });
 
   it("hydrates a chat target from its polled child session state", () => {
