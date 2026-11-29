@@ -28,12 +28,6 @@ import {
   fetchSessionThroughput,
   formatCompactNumber,
   formatCost,
-  formatTime,
-  healthDotClassName,
-  healthRank,
-  projectLabel,
-  sessionSortTime,
-  sessionTitle,
   type SessionDashboard,
   type SessionRecord,
   type SessionThroughputGroup,
@@ -128,21 +122,6 @@ export function HomeDashboard({
     () => groupSessionsByProject(liveSessions),
     [liveSessions],
   );
-  const alertSessions = useMemo(
-    () =>
-      sessions
-        .filter((session) => (session.health?.length ?? 0) > 0)
-        .sort((left, right) => healthRank(right) - healthRank(left) || sessionSortTime(right) - sessionSortTime(left)),
-    [sessions],
-  );
-  const recentSessions = useMemo(
-    () =>
-      sessions
-        .filter((session) => !session.live && session.detailAvailable !== false)
-        .sort((left, right) => sessionSortTime(right) - sessionSortTime(left))
-        .slice(0, 6),
-    [sessions],
-  );
 
   const openSession = (session: SessionRecord) => {
     if (session.detailAvailable === false) return;
@@ -199,7 +178,7 @@ export function HomeDashboard({
           error={throughputQuery.error}
         />
 
-        <div className="grid min-h-0 gap-density-4 px-density-4 pb-density-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-h-0 px-density-4 pb-density-4">
           <section className="min-w-0">
             <div className="mb-density-2 flex min-w-0 items-center justify-between gap-density-2">
               <div className="min-w-0">
@@ -224,11 +203,6 @@ export function HomeDashboard({
               />
             )}
           </section>
-
-          <aside className="min-w-0 space-y-density-4">
-            <HealthPanel sessions={alertSessions} onOpen={openSession} />
-            <RecentPanel sessions={recentSessions} onOpen={openSession} />
-          </aside>
         </div>
       </div>
     </div>
@@ -641,107 +615,6 @@ function handleCardKeyDown(
   onOpen(session);
 }
 
-function HealthPanel({
-  sessions,
-  onOpen,
-}: {
-  sessions: SessionRecord[];
-  onOpen: (session: SessionRecord) => void;
-}) {
-  return (
-    <SidePanel title="Health" count={sessions.length}>
-      {sessions.length === 0 ? (
-        <PanelEmpty>Clear</PanelEmpty>
-      ) : (
-        <div className="divide-y divide-border">
-          {sessions.slice(0, 6).map((session) => {
-            const signal = session.health?.[0];
-            return (
-              <button
-                key={session.key}
-                type="button"
-                disabled={session.detailAvailable === false}
-                onClick={() => onOpen(session)}
-                className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-density-2 py-density-2 text-left disabled:cursor-default"
-              >
-                <span
-                  className={`mt-1 h-2 w-2 rounded-full ${healthDotClassName(signal?.severity ?? "info")}`}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-medium">
-                    {signal?.kind.replace(/_/g, " ") ?? "health"}
-                  </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {sessionTitle(session)}
-                  </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {signal?.message ?? formatTime(session.endedAt ?? session.startedAt)}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </SidePanel>
-  );
-}
-
-function RecentPanel({
-  sessions,
-  onOpen,
-}: {
-  sessions: SessionRecord[];
-  onOpen: (session: SessionRecord) => void;
-}) {
-  return (
-    <SidePanel title="Recent History" count={sessions.length}>
-      {sessions.length === 0 ? (
-        <PanelEmpty>None</PanelEmpty>
-      ) : (
-        <div className="divide-y divide-border">
-          {sessions.map((session) => (
-            <button
-              key={session.key}
-              type="button"
-              onClick={() => onOpen(session)}
-              className="block w-full min-w-0 py-density-2 text-left"
-            >
-              <span className="block truncate text-xs font-medium">{sessionTitle(session)}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {formatTime(session.endedAt ?? session.startedAt)}
-              </span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {projectLabel(session.cwd)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </SidePanel>
-  );
-}
-
-function SidePanel({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count: number;
-  children: ReactNode;
-}) {
-  return (
-    <section className="min-w-0 rounded border border-border bg-card px-density-3 py-density-2">
-      <div className="flex items-center justify-between gap-density-2">
-        <div className="truncate text-xs font-semibold uppercase text-muted-foreground">{title}</div>
-        <div className="shrink-0 text-xs text-muted-foreground">{count}</div>
-      </div>
-      <div className="mt-1 min-h-[2.5rem]">{children}</div>
-    </section>
-  );
-}
-
 function EmptyLiveSessions({ onNewAgent }: { onNewAgent: () => void }) {
   return (
     <div className="flex min-h-[16rem] flex-col items-center justify-center rounded border border-dashed border-border p-density-6 text-center">
@@ -753,10 +626,6 @@ function EmptyLiveSessions({ onNewAgent }: { onNewAgent: () => void }) {
       </Button>
     </div>
   );
-}
-
-function PanelEmpty({ children }: { children: ReactNode }) {
-  return <div className="py-density-2 text-xs text-muted-foreground">{children}</div>;
 }
 
 function MetricBox({ label, value }: { label: string; value: ReactNode }) {
