@@ -224,6 +224,7 @@ func (r *Recorder) bindTranscript(providerSessionID string) error {
 		return err
 	}
 	r.boundSession = providerSessionID
+	r.keep(r.recordLaunchState(providerSessionID, run, admission))
 	if transcript == nil {
 		return nil
 	}

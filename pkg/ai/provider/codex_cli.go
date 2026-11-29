@@ -247,7 +247,7 @@ func buildCodexCLIArgs(cfg codexCLIConfig, req ai.Request) ([]string, func(), er
 	if req.Memory.SkipProject || req.Memory.SkipHooks || req.Permissions.EffectiveAccess().ReadOnly() {
 		args = append(args, "--ignore-rules")
 	}
-	if binary, ok := captainBinary(); ok && api.MonitorHooksEnabled(req) {
+	if binary, ok := hookBinary(); ok && api.MonitorHooksEnabled(req) {
 		notify, err := codexNotifyOverride(binary)
 		if err != nil {
 			return nil, cleanup, err

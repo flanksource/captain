@@ -2,15 +2,20 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session/deliver"
 	sessionprocess "github.com/flanksource/captain/pkg/session/process"
+	sessionstate "github.com/flanksource/captain/pkg/session/state"
 	clickyprocess "github.com/flanksource/clicky/process"
 )
 
@@ -26,7 +31,6 @@ type SessionDeliverRequest struct {
 
 var (
 	readProcessEnvironment = clickyprocess.Environment
-	discoverProcesses      = clickyprocess.Discover
 	sessionDeliverer       = deliver.Deliverer{}
 	errSessionNotLive      = errors.New("no live process")
 )
@@ -83,9 +87,6 @@ func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver
 	if errors.Is(err, errSessionNotLive) {
 		err = newChatError(http.StatusConflict, err.Error())
 	}
-	if errors.Is(err, deliver.ErrNoChannel) {
-		err = newChatError(http.StatusUnprocessableEntity, err.Error())
-	}
 	return result, err
 }
 
@@ -114,7 +115,7 @@ func deliverLiveSession(ctx context.Context, item SessionGetItem, message liveMe
 	if err != nil && !errors.Is(err, deliver.ErrNoChannel) {
 		return deliver.Result{}, newChatError(http.StatusBadGateway, err.Error())
 	}
-	return result, err
+	return result, nil
 }
 
 // liveMessageMatches refuses, before anything is sent, a requested model or
@@ -220,6 +221,25 @@ func processDeliveryTarget(ctx context.Context, item SessionGetItem, process age
 			}
 		}
 	}
+	store, err := sessionDeliverer.StateStore()
+	if err != nil {
+		return deliver.Target{}, false, err
+	}
+	session, err := store.Load(item.ProviderSessionID)
+	if errors.Is(err, os.ErrNotExist) {
+		return deliver.Target{}, false, nil
+	}
+	if err != nil {
+		return deliver.Target{}, false, err
+	}
+	if session.Process == nil || session.EndedAt != nil || !sessionstate.Live(*session.Process) {
+		return deliver.Target{}, false, nil
+	}
+	return deliver.Target{Source: source, SessionID: item.ProviderSessionID, Surface: session.Surface}, true, nil
+}
+
+func processDeliveryTarget(ctx context.Context, item SessionGetItem, process agentProcess) (deliver.Target, error) {
+	env, err := readProcessEnvironment(ctx, process.PID, clickyprocess.EnvironmentOptions{Keys: deliver.MessagingKeys})
 	if err != nil {
 		// An unreadable environment falls back to the pane recorded at discovery
 		// only while that same process still runs: once it exits, the pane may

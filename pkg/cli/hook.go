@@ -73,11 +73,13 @@ func RunBashCheckInstall(opts HookInstallOptions) (any, error) {
 	}
 
 	hookCommand := fmt.Sprintf("%s hook bash-check", captainPath)
-	result, err := installHook(target, "PreToolUse", "Bash", hookCommand, "hook bash-check", opts.Timeout)
+	action, err := installHook(target, claudeHookEntry{
+		Event: "PreToolUse", Matcher: "Bash", Command: hookCommand, Owns: []string{"hook bash-check"}, Timeout: opts.Timeout,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
+	return HookInstallStatus{Agent: "claude", Status: action, Target: target, Detail: "PreToolUse Bash: " + hookCommand}, nil
 }
 
 func resolveSettingsTarget(userGlobal bool) (string, error) {
@@ -97,10 +99,78 @@ func resolveSettingsTarget(userGlobal bool) (string, error) {
 	return target, nil
 }
 
-// installHook idempotently ensures a hook command entry exists for the given event type.
-// matcher is used for PreToolUse tool matching (e.g. "Bash"); pass "" for Stop hooks.
-// existingCheck identifies the command entry Captain owns and may update.
-func installHook(target, eventType, matcher, hookCommand, existingCheck string, timeout int) (string, error) {
+// HookInstallAction is what an install did for one agent or hook entry.
+type HookInstallAction string
+
+const (
+	HookInstalled HookInstallAction = "installed"
+	HookUpdated   HookInstallAction = "updated"
+	HookUnchanged HookInstallAction = "unchanged"
+	HookSkipped   HookInstallAction = "skipped"
+	// HookConflict is an agent whose existing configuration captain will not overwrite.
+	HookConflict HookInstallAction = "conflict"
+	// HookMissing and HookPartial describe what `captain hook status` finds.
+	HookMissing HookInstallAction = "missing"
+	HookPartial HookInstallAction = "partial"
+)
+
+// HookInstallStatus is one agent's row in a hook install's report.
+type HookInstallStatus struct {
+	Agent  string            `json:"agent"`
+	Status HookInstallAction `json:"status"`
+	Target string            `json:"target,omitempty"`
+	Detail string            `json:"detail,omitempty"`
+}
+
+// claudeHookEntry is one command hook captain installs into a Claude settings
+// file. Owns lists substrings of commands captain wrote for this entry,
+// including earlier spellings, so an install replaces them instead of adding a
+// duplicate.
+type claudeHookEntry struct {
+	Event string
+	// Matcher is PreToolUse tool matching (e.g. "Bash"); "" for lifecycle hooks.
+	Matcher     string
+	Command     string
+	Owns        []string
+	Timeout     int
+	Async       bool
+	AsyncRewake bool
+}
+
+func (e claudeHookEntry) owns(command string) bool {
+	for _, marker := range e.Owns {
+		if strings.Contains(command, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// apply writes e onto an existing command entry, reporting whether it changed.
+func (e claudeHookEntry) apply(hook map[string]any) bool {
+	want := map[string]any{"command": e.Command, "timeout": float64(e.Timeout), "async": e.Async, "asyncRewake": e.AsyncRewake}
+	changed := false
+	for key, value := range want {
+		current, present := hook[key]
+		if flag, isFlag := value.(bool); isFlag && !flag {
+			if present {
+				delete(hook, key)
+				changed = true
+			}
+			continue
+		}
+		if current != value {
+			hook[key] = value
+			changed = true
+		}
+	}
+	return changed
+}
+
+// installHook idempotently ensures entry exists for its event, updating the
+// command entry captain owns in place when one exists.
+func installHook(target string, entry claudeHookEntry) (HookInstallAction, error) {
+	eventType := entry.Event
 	data, err := os.ReadFile(target)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", target, err)
@@ -118,7 +188,7 @@ func installHook(target, eventType, matcher, hookCommand, existingCheck string, 
 	}
 
 	existingHooks, _ := hooks[eventType].([]any)
-	action := "installed"
+	action := HookInstalled
 	updated := false
 findExisting:
 	for _, h := range existingHooks {
@@ -128,14 +198,11 @@ findExisting:
 		}
 		for _, ih := range asSlice(m["hooks"]) {
 			hook, _ := ih.(map[string]any)
-			if cmd, _ := hook["command"].(string); strings.Contains(cmd, existingCheck) {
-				existingTimeout, _ := hook["timeout"].(float64)
-				if cmd == hookCommand && existingTimeout == float64(timeout) {
-					return fmt.Sprintf("%s hook: already installed in %s", eventType, target), nil
+			if cmd, _ := hook["command"].(string); entry.owns(cmd) {
+				if !entry.apply(hook) {
+					return HookUnchanged, nil
 				}
-				hook["command"] = hookCommand
-				hook["timeout"] = timeout
-				action = "updated"
+				action = HookUpdated
 				updated = true
 				break findExisting
 			}
@@ -143,14 +210,11 @@ findExisting:
 	}
 
 	if !updated {
-		entry := map[string]any{
-			"type":    "command",
-			"command": hookCommand,
-			"timeout": timeout,
-		}
-		matcherEntry := map[string]any{"hooks": []any{entry}}
-		if matcher != "" {
-			matcherEntry["matcher"] = matcher
+		command := map[string]any{"type": "command"}
+		entry.apply(command)
+		matcherEntry := map[string]any{"hooks": []any{command}}
+		if entry.Matcher != "" {
+			matcherEntry["matcher"] = entry.Matcher
 		}
 
 		hooks[eventType] = append(existingHooks, matcherEntry)
@@ -163,7 +227,7 @@ findExisting:
 	if err := os.WriteFile(target, append(out, '\n'), 0644); err != nil {
 		return "", fmt.Errorf("writing %s: %w", target, err)
 	}
-	return fmt.Sprintf("%s hook: %s in %s (%s)", eventType, action, target, hookCommand), nil
+	return action, nil
 }
 
 func asSlice(v any) []any {

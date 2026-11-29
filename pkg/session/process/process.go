@@ -3,26 +3,16 @@ package process
 import (
 	"context"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/session/state"
 	clickyprocess "github.com/flanksource/clicky/process"
 )
 
-type Surface struct {
-	SurfaceID   string `json:"surfaceId,omitempty"`
-	SurfaceRef  string `json:"surfaceRef,omitempty"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-	TabID       string `json:"tabId,omitempty"`
-	PanelID     string `json:"panelId,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	AgentKind   string `json:"agentKind,omitempty"`
-	SocketPath  string `json:"socketPath,omitempty"`
-	ClaudePID   int    `json:"claudePid,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Workspace   string `json:"workspace,omitempty"`
-}
+// Surface is the cmux pane an agent runs in; the session state file records the
+// same shape.
+type Surface = state.Surface
 
 type Agent struct {
 	Source        string
@@ -84,7 +74,7 @@ func agentFrom(process clickyprocess.Process, source string) Agent {
 		CPUPercent: process.CPUPercent, MemoryPercent: process.MemoryPercent,
 		RSSBytes:  process.RSSBytes,
 		StartedAt: process.StartedAt, CWD: process.CWD, Command: process.Command,
-		Environment: process.Environment, Surface: SurfaceFromEnvironment(process.Environment),
+		Environment: process.Environment, Surface: state.SurfaceFromEnvironment(process.Environment),
 	}
 }
 
@@ -136,20 +126,6 @@ func IdentityFromEnvironment(environment map[string]string) (string, string) {
 		return "codex", threadID
 	}
 	return "", ""
-}
-
-func SurfaceFromEnvironment(environment map[string]string) *Surface {
-	surface := Surface{
-		SurfaceID: environment["CMUX_SURFACE_ID"], WorkspaceID: environment["CMUX_WORKSPACE_ID"],
-		TabID: environment["CMUX_TAB_ID"], PanelID: environment["CMUX_PANEL_ID"],
-		AgentKind: environment["CMUX_AGENT_LAUNCH_KIND"], SocketPath: environment["CMUX_SOCKET_PATH"],
-	}
-	surface.Port, _ = strconv.Atoi(environment["CMUX_PORT"])
-	surface.ClaudePID, _ = strconv.Atoi(environment["CMUX_CLAUDE_PID"])
-	if surface == (Surface{}) {
-		return nil
-	}
-	return &surface
 }
 
 func executableName(command string) string {

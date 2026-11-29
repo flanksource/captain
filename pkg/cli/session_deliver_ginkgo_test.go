@@ -12,7 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"time"
 
 	muxclient "github.com/flanksource/captain/pkg/ai/provider/cmux"
@@ -21,6 +21,8 @@ import (
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/flanksource/captain/pkg/session/deliver"
+	"github.com/flanksource/captain/pkg/session/hook"
+	sessionstate "github.com/flanksource/captain/pkg/session/state"
 	clickyprocess "github.com/flanksource/clicky/process"
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/google/uuid"
@@ -113,9 +115,8 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		ended    *database.Session
 		server   *httptest.Server
 		socket   string
+		store    sessionstate.Store
 		envByPID map[int]map[string]string
-		// withZombie adds an exited-but-unreaped child to the claude process.
-		withZombie bool
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -124,6 +125,9 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		db, err = database.Open(ctx, database.WithDSN(handle.DSN()), database.WithMigrations())
 		Expect(err).NotTo(HaveOccurred())
 		setCaptainDBForTest(db)
+		store = sessionstate.Store{Dir: filepath.Join(GinkgoT().TempDir(), "session")}
+		previousDeliverer := sessionDeliverer
+		sessionDeliverer = deliver.Deliverer{Store: store}
 		discoverSessionProcesses = func() ([]agentProcess, error) { return nil, nil }
 		readProcessEnvironment = func(_ context.Context, pid int, _ clickyprocess.EnvironmentOptions) (map[string]string, error) {
 			env, ok := envByPID[pid]
@@ -147,9 +151,9 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		}
 		DeferCleanup(func() {
 			setCaptainDBForTest(nil)
+			sessionDeliverer = previousDeliverer
 			discoverSessionProcesses = discoverAgentProcesses
 			readProcessEnvironment = clickyprocess.Environment
-			discoverProcesses = clickyprocess.Discover
 			Expect(db.Close()).To(Succeed())
 		})
 
@@ -178,20 +182,31 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		DeferCleanup(server.Close)
 	})
 
-	BeforeEach(func() {
-		withZombie = false
-		// Claude exports its messaging socket only to what it spawns, so the
-		// claude process's own environment carries none of it.
-		envByPID = map[int]map[string]string{
-			livePID:      {},
-			mcpServerPID: {},
-			inboxWaitPID: {
-				"CLAUDE_CODE_SESSION_ID":   live.ProviderSessionID,
-				deliver.EnvClaudePID:       strconv.Itoa(livePID),
-				deliver.EnvMessagingSocket: socket,
-				deliver.EnvMessagingToken:  "token-acme",
-			},
+	// hooked writes the state captain-hook records for the live session: this
+	// test process stands in for its claude, so its PID passes Live.
+	hooked := func(mutate func(*sessionstate.State)) {
+		GinkgoHelper()
+		self, err := sessionstate.CurrentProcess(os.Getpid())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = store.Update(live.ProviderSessionID, func(s *sessionstate.State) error {
+			*s = sessionstate.State{Provider: "claude", Process: &self,
+				Messaging: &sessionstate.Messaging{Socket: socket, Token: "token-acme"}}
+			mutate(s)
+			return nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	unhooked := func() {
+		GinkgoHelper()
+		err := os.Remove(filepath.Join(store.Dir, live.ProviderSessionID+".json"))
+		if !os.IsNotExist(err) {
+			Expect(err).NotTo(HaveOccurred())
 		}
+	}
+
+	BeforeEach(func() {
+		envByPID = map[int]map[string]string{livePID: {}}
+		hooked(func(*sessionstate.State) {})
 	})
 
 	deliverTo := func(ctx context.Context, id, body string) (int, string) {
@@ -225,17 +240,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		return received
 	}
 
-	It("delivers past a child that exited but was not reaped", func(ctx SpecContext) {
-		withZombie = true
-		received := listenOnSocket()
-
-		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"Handle thread acme-2"}`)
-
-		Expect(status).To(Equal(http.StatusAccepted), body)
-		Eventually(received).Should(Receive(ContainElement(ContainSubstring("Handle thread acme-2"))))
-	})
-
-	It("writes the message into the live claude session's messaging socket", func(ctx SpecContext) {
+	It("writes the framed message into the socket captain-hook recorded", func(ctx SpecContext) {
 		received := listenOnSocket()
 
 		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"Handle thread acme-1"}`)
@@ -243,11 +248,18 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		Expect(status).To(Equal(http.StatusAccepted), body)
 		var result deliver.Result
 		Expect(json.Unmarshal([]byte(body), &result)).To(Succeed())
-		Expect(result).To(Equal(deliver.Result{Channel: deliver.ChannelClaudeSocket, Status: deliver.StatusSent}))
-		Eventually(received).Should(Receive(Equal([]string{
-			`{"token":"token-acme","type":"auth"}`,
-			`{"message":{"role":"user","content":"Handle thread acme-1"},"type":"user"}`,
-		})))
+		Expect(result.Channel).To(Equal(deliver.ChannelClaudeSocket))
+		Expect(result.Status).To(Equal(deliver.StatusSent))
+		var lines []string
+		Eventually(received).Should(Receive(&lines))
+		Expect(lines).To(HaveLen(2))
+		Expect(lines[0]).To(Equal(`{"token":"token-acme","type":"auth"}`))
+		var user struct {
+			Message struct{ Content string } `json:"message"`
+		}
+		Expect(json.Unmarshal([]byte(lines[1]), &user)).To(Succeed())
+		Expect(user.Message.Content).To(ContainSubstring("Handle thread acme-1"))
+		Expect(hook.MessageIDs(user.Message.Content)).To(Equal([]string{result.MessageID}))
 	})
 
 	It("continues the live session over its socket through the message route", func(ctx SpecContext) {
@@ -319,7 +331,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			calls = append(calls, args)
 			return "", nil
 		}
-		sessionDeliverer = deliver.Deliverer{Cmux: client}
+		sessionDeliverer = deliver.Deliverer{Store: store, Cmux: client}
 		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ID.String()+"/message", `{"text":"Continue in the terminal"}`)
 		defer response.Body.Close()
 
@@ -364,7 +376,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 				return "", nil
 			}
 			var queueCalls [][]string
-			sessionDeliverer = deliver.Deliverer{Cmux: client, Codex: func(_ context.Context, _ string, args ...string) error {
+			sessionDeliverer = deliver.Deliverer{Store: store, Cmux: client, Codex: func(_ context.Context, _ string, args ...string) error {
 				queueCalls = append(queueCalls, args)
 				return queueErr
 			}}
@@ -391,20 +403,9 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		},
 		Entry("native queue first", true, nil, http.StatusAccepted, deliver.ChannelCodexQueue, ""),
 		Entry("cmux when the queue is unavailable", true, exec.ErrNotFound, http.StatusAccepted, deliver.ChannelCmuxMessage, ""),
-		Entry("resume after both channels are unavailable", false, exec.ErrNotFound, http.StatusUnprocessableEntity, deliver.Channel(""), "session has no working directory"),
+		Entry("refuse rather than resume a live thread with no reachable channel", false, exec.ErrNotFound, http.StatusUnprocessableEntity, deliver.Channel(""), "no live delivery channel"),
 		Entry("report an uncertain queue result without retrying", true, io.ErrUnexpectedEOF, http.StatusBadGateway, deliver.Channel(""), io.ErrUnexpectedEOF.Error()),
 	)
-
-	It("checks resume prerequisites after both live channels are unavailable", func(ctx SpecContext) {
-		envByPID[inboxWaitPID] = map[string]string{}
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message", `{"text":"Continue here"}`)
-		defer response.Body.Close()
-
-		body, err := io.ReadAll(response.Body)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(response.StatusCode).To(Equal(http.StatusUnprocessableEntity))
-		Expect(string(body)).To(ContainSubstring("session has no working directory"))
-	})
 
 	It("refuses a session with no live process rather than resuming it", func(ctx SpecContext) {
 		status, body := deliverTo(ctx, ended.ProviderSessionID, `{"text":"hello"}`)
@@ -413,30 +414,71 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	})
 
 	It("refuses a PID that now belongs to another session", func(ctx SpecContext) {
-		envByPID[inboxWaitPID]["CLAUDE_CODE_SESSION_ID"] = ended.ProviderSessionID
+		unhooked()
+		envByPID[livePID]["CLAUDE_CODE_SESSION_ID"] = ended.ProviderSessionID
 		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"hello"}`)
 		Expect(status).To(Equal(http.StatusConflict))
 		Expect(body).To(ContainSubstring("now runs session " + ended.ProviderSessionID))
 	})
 
-	It("ignores the messaging socket a nested claude inherited from its parent", func(ctx SpecContext) {
-		envByPID[livePID] = map[string]string{
-			"CLAUDE_CODE_SESSION_ID":   ended.ProviderSessionID,
-			deliver.EnvClaudePID:       "13579",
-			deliver.EnvMessagingSocket: socket,
-			deliver.EnvMessagingToken:  "token-parent",
-		}
-		envByPID[inboxWaitPID] = map[string]string{}
+	It("does not trust the state file of an agent process that has exited", func(ctx SpecContext) {
+		exited := exec.Command("true")
+		Expect(exited.Run()).To(Succeed())
+		hooked(func(s *sessionstate.State) {
+			s.Process = &sessionstate.Process{PID: exited.Process.Pid, StartedAt: time.Now()}
+		})
 		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"hello"}`)
 		Expect(status).To(Equal(http.StatusUnprocessableEntity), body)
-		Expect(body).To(ContainSubstring(deliver.EnvMessagingSocket))
+		Expect(body).To(ContainSubstring("no captain-hook state"))
 	})
 
-	It("answers 422 naming the missing channel for a live session outside cmux without a socket", func(ctx SpecContext) {
-		envByPID[inboxWaitPID] = map[string]string{}
+	It("answers 422 naming what is missing for a live session with neither captain-hook state nor a cmux pane", func(ctx SpecContext) {
+		unhooked()
 		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"hello"}`)
 		Expect(status).To(Equal(http.StatusUnprocessableEntity))
-		Expect(body).To(ContainSubstring(deliver.EnvMessagingSocket))
+		Expect(body).To(ContainSubstring("no captain-hook state"))
+	})
+
+	It("lists delivered messages with the channel that carried them", func(ctx SpecContext) {
+		hooked(func(s *sessionstate.State) { s.Messaging = nil })
+		status, body := deliverTo(ctx, live.ProviderSessionID, `{"text":"List me"}`)
+		Expect(status).To(Equal(http.StatusAccepted), body)
+		var delivered deliver.Result
+		Expect(json.Unmarshal([]byte(body), &delivered)).To(Succeed())
+
+		response, err := http.Get(server.URL + "/api/captain/sessions/" + live.ProviderSessionID + "/messages")
+		Expect(err).NotTo(HaveOccurred())
+		defer response.Body.Close()
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		var listed SessionMessagesResponse
+		Expect(json.NewDecoder(response.Body).Decode(&listed)).To(Succeed())
+		last := listed.Messages[len(listed.Messages)-1]
+		Expect(last.ID).To(Equal(delivered.MessageID))
+		Expect(last.Text).To(Equal("List me"))
+		Expect(last.State).To(Equal(sessionstate.MessageQueued))
+	})
+
+	It("stores a host's metadata under its own owner beside the other owners'", func(ctx SpecContext) {
+		put := func(owner, body string) int {
+			request, err := http.NewRequestWithContext(ctx, http.MethodPut,
+				server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/metadata/"+owner, strings.NewReader(body))
+			Expect(err).NotTo(HaveOccurred())
+			response, err := http.DefaultClient.Do(request)
+			Expect(err).NotTo(HaveOccurred())
+			defer response.Body.Close()
+			return response.StatusCode
+		}
+		Expect(put("gavel", `{"threads":["e7d54364"]}`)).To(Equal(http.StatusNoContent))
+		Expect(put("acme-ui", `{"tab":"review"}`)).To(Equal(http.StatusNoContent))
+		Expect(put("gavel", `{"threads":["e7d54364","66b33809"]}`)).To(Equal(http.StatusNoContent))
+		Expect(put("Not Valid", `{}`)).To(Equal(http.StatusBadRequest))
+		Expect(put("gavel", `not json`)).To(Equal(http.StatusBadRequest))
+
+		saved, err := store.Load(live.ProviderSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved.Metadata).To(HaveLen(2))
+		Expect(saved.Metadata["gavel"]).To(MatchJSON(`{"threads":["e7d54364","66b33809"]}`))
+		Expect(saved.Metadata["acme-ui"]).To(MatchJSON(`{"tab":"review"}`))
 	})
 
 	It("requires message text", func(ctx SpecContext) {
@@ -500,6 +542,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	)
 
 	It("targets the current workspace when a live terminal has moved", func(ctx SpecContext) {
+		unhooked()
 		previousDiscovery, previousSurfaces := discoverSessionProcesses, discoverCmuxSurfaces
 		DeferCleanup(func() {
 			discoverSessionProcesses, discoverCmuxSurfaces = previousDiscovery, previousSurfaces
@@ -514,7 +557,6 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 				ID: "surface-moved", Ref: "surface:42", WorkspaceID: "workspace-current", Workspace: "Current",
 			}}, nil
 		}
-		envByPID[inboxWaitPID] = map[string]string{}
 
 		item, err := resolveSessionItem(ctx, live.ProviderSessionID)
 		Expect(err).NotTo(HaveOccurred())
@@ -524,6 +566,5 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		Expect(target.Surface).To(Equal(&CmuxSurface{
 			SurfaceID: "surface-moved", SurfaceRef: "surface:42", WorkspaceID: "workspace-current", Workspace: "Current",
 		}))
-		Expect(deliver.ChooseChannel(target)).To(Equal(deliver.ChannelCmuxMessage))
 	})
 })

@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/aichat"
-	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/budgets"
 	"github.com/flanksource/captain/pkg/captaintoken"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/gitagent"
 	"github.com/flanksource/captain/pkg/monitor"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
@@ -250,7 +250,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// Export the serve URL so every captain-launched agent (and the hook
 	// receiver subprocesses its sessions spawn) delivers hook events to this
 	// instance even off the default port.
-	if err := os.Setenv(api.ServeURLEnv, scheme+"://"+addr); err != nil {
+	if err := os.Setenv(hook.ServeURLEnv, scheme+"://"+addr); err != nil {
 		return err
 	}
 	// Auth sits outside the database-context middleware so an unauthenticated

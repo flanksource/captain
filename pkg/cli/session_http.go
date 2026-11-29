@@ -51,6 +51,11 @@ type sessionReadResponse struct {
 //     process through its own channel (claude messaging socket, codex queue, or
 //     cmux pane) and answers 202 with a deliver.Result. It never resumes: a
 //     session with no live process is a 409, one with no channel a 422.
+//   - GET /{id}/messages lists the session's captain inbox, oldest first, each
+//     message with its state (queued, delivered or read) and the channel that
+//     carried it: a SessionMessagesResponse.
+//   - PUT /{id}/metadata/{owner} stores a JSON body under owner (e.g. "gavel")
+//     in the session's state file, beside the live-process facts, and answers 204.
 //   - GET /{id}/chat answers the SessionChat projection of the session's live
 //     chat run in this process.
 //   - POST /{id}/interrupt pauses the live chat's active turn (a
@@ -66,6 +71,8 @@ func SessionHandler() http.Handler {
 	mux.HandleFunc("POST /{id}/tokens", handleSessionTokens)
 	mux.Handle("POST /{id}/message", handleSessionMessage(promptChats))
 	mux.HandleFunc("POST /{id}/deliver", handleSessionDeliver)
+	mux.HandleFunc("GET /{id}/messages", handleSessionMessages)
+	mux.HandleFunc("PUT /{id}/metadata/{owner}", handleSessionMetadataPut)
 	mux.Handle("GET /{id}/chat", handleSessionChat(promptChats))
 	mux.Handle("POST /{id}/interrupt", handleSessionChatControl(promptChats, interruptChat))
 	mux.Handle("POST /{id}/permission-mode", handleSessionChatControl(promptChats, switchChatPermissionMode))

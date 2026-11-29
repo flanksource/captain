@@ -8,11 +8,12 @@ import (
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
 )
 
-// messageSender is the --from name the agent sees on a cmux agent message. It
-// is fixed so delivery never depends on the sender itself running in cmux.
+// messageSender is the --from name the agent sees on a cmux agent message and
+// the sender of inbox messages. It is fixed so delivery never depends on the
+// sender itself running in cmux.
 const messageSender = "captain"
 
-func (d Deliverer) messageCmux(ctx context.Context, target Target, text string) error {
+func (d Deliverer) messageCmux(ctx context.Context, surfaceID, text string) error {
 	client := d.Cmux
 	if client == nil {
 		client = cmux.NewClient("")
