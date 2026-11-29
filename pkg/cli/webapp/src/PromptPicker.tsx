@@ -9,6 +9,7 @@ import type { PromptSelectionSummary, PromptSourceFilter, PromptSummary } from "
 import type { NamedPrompt } from "./promptNames";
 import { promptOptions } from "./promptWorkbenchHelpers";
 import { errorMessage } from "./promptWorkbenchApi";
+import { SCRATCH_PROMPT } from "./promptDetailState";
 
 const SOURCE_OPTIONS = [
   { id: "all", label: "All" },
@@ -17,7 +18,7 @@ const SOURCE_OPTIONS = [
   { id: "executed", label: "Executed" },
 ] satisfies Array<{ id: PromptSourceFilter; label: string }>;
 
-export function PromptSidebar({
+export function PromptPicker({
   source,
   onSourceChange,
   onQueryChange,
@@ -40,106 +41,60 @@ export function PromptSidebar({
   error: unknown;
   onSelect: (id: string) => void;
   onRefresh: () => void;
-  onCreate: () => void;
+  onCreate?: () => void;
 }) {
   const options = useMemo(
-    () => promptOptions(prompts, selected, executedPrompts),
+    () => promptOptions([...prompts, SCRATCH_PROMPT], selected, executedPrompts),
     [prompts, selected, executedPrompts],
   );
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="shrink-0 space-y-density-2 border-b border-border p-density-3">
-        <div className="flex items-center justify-between gap-density-2">
-          <div className="text-sm font-semibold">Prompts</div>
-          <div className="flex items-center gap-density-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onRefresh}
-              title="Refresh prompts"
-            >
-              <Icon icon={UiRefresh} className="size-4" />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onCreate}
-              title="Create prompt"
-            >
-              <Icon icon={UiAdd} className="size-4" />
-            </Button>
-          </div>
-        </div>
-        <Combobox
-          value={selected?.id ?? ""}
-          onChange={onSelect}
-          options={options}
-          onSearch={onQueryChange}
-          loading={loading}
-          allowCustomValue={false}
-          placeholder="Select a prompt"
-          ariaLabel="Prompt"
-          size="sm"
-          className="w-full"
-        />
+    <div className="space-y-density-2">
+      <div className="flex flex-wrap items-center justify-between gap-density-2">
         <SegmentedControl
           value={source}
           options={SOURCE_OPTIONS}
           onChange={onSourceChange}
           size="sm"
           aria-label="Prompt source"
-          className="w-full"
         />
-        <div className="text-xs text-muted-foreground">
-          {loading ? "Loading..." : `${prompts.length + executedPrompts.length} prompts`}
+        <div className="flex items-center gap-density-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRefresh}
+            aria-label="Refresh prompts"
+            title="Refresh prompts"
+          >
+            <Icon icon={UiRefresh} className="size-4" />
+          </Button>
+          {onCreate && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onCreate}
+            >
+              <Icon icon={UiAdd} className="size-4" />
+              Create prompt
+            </Button>
+          )}
         </div>
       </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {error ? (
-          <div className="p-density-3 text-sm text-destructive">
-            {errorMessage(error)}
-          </div>
-        ) : !selected ? (
-          <div className="p-density-3 text-sm text-muted-foreground">
-            No prompt selected.
-          </div>
-        ) : (
-          <div className="space-y-density-2 p-density-3">
-            <div className="flex min-w-0 items-center justify-between gap-density-2">
-              <span className="min-w-0 truncate text-sm font-medium">
-                {selected.name}
-              </span>
-              <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] uppercase text-muted-foreground">
-                {selected.sourceKind}
-              </span>
-            </div>
-            {selected.sourceKind !== "executed" && (
-              <div className="truncate text-xs text-muted-foreground">
-                {selected.model || selected.mode || "no model"}
-                {selected.variables?.length
-                  ? ` - ${selected.variables.length} vars`
-                  : ""}
-              </div>
-            )}
-            {selected.relPath && (
-              <div className="truncate text-xs text-muted-foreground">
-                {selected.relPath}
-              </div>
-            )}
-            {selected.description && (
-              <div className="text-xs text-muted-foreground">
-                {selected.description}
-              </div>
-            )}
-            {selected.parseError && (
-              <div className="text-xs text-destructive">
-                {selected.parseError}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <Combobox
+        label="Prompt"
+        value={selected?.id ?? ""}
+        onChange={onSelect}
+        options={options}
+        onSearch={onQueryChange}
+        loading={loading}
+        allowCustomValue={false}
+        placeholder="Select a prompt"
+        clearable={false}
+        size="sm"
+        className="w-full"
+      />
+      {Boolean(error) && (
+        <p role="alert" className="text-sm text-destructive">{errorMessage(error)}</p>
+      )}
     </div>
   );
 }
