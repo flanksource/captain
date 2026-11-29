@@ -152,7 +152,7 @@ func newRootCommand() *cobra.Command {
 	clicky.AddNamedCommandWithContext("tokens", sessionsCmd, cli.SessionTokensOptions{}, cli.RunSessionTokens).Short = "Size canonical transcript rows without changing recorded usage"
 	deliverCmd := clicky.AddNamedCommandWithContext("deliver", sessionsCmd, cli.SessionDeliverOptions{}, cli.RunSessionDeliver)
 	deliverCmd.Short = "Send a message into a live session through its own channel"
-	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process."
+	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process.\n\nGiven an Amp thread ID (T-…) or ampcode.com thread URL instead, captain posts --text to that thread through Amp's API. The thread must be an unarchived Orb thread owned by the account whose personal access token was saved with `captain configure amp`, or else is in AMP_API_KEY."
 
 	rootCmd.AddCommand(cli.NewBrowserCommand())
 	rootcmd.RegisterLintCommand(rootCmd, isStdinAvailable)
@@ -300,7 +300,7 @@ func newRootCommand() *cobra.Command {
 	configureCmd := clicky.AddNamedCommandWithContext("configure", rootCmd, cli.ConfigureOptions{}, cli.RunConfigure)
 	configureCmd.Use = "configure [provider]"
 	configureCmd.Short = "Configure provider defaults or validate and save an API token"
-	configureCmd.Long = "Run without a provider for the interactive ~/.captain.yaml wizard. Run `captain configure <provider>` to securely prompt for, validate, and save an API token in ~/.config/captain/vault, or pass --agent, --model, --effort, and --active to save provider-specific runtime defaults. Token flags and runtime-default flags cannot be combined. Automation may pass the hidden --token flag, but command-line arguments can be retained in shell history or process listings. Use --test to validate the effective token without saving."
+	configureCmd.Long = "Run without a provider for the interactive ~/.captain.yaml wizard. Run `captain configure <provider>` to securely prompt for, validate, and save an API token in ~/.config/captain/vault, or pass --agent, --model, --effort, and --active to save provider-specific runtime defaults. Token flags and runtime-default flags cannot be combined. Automation may pass the hidden --token flag, but command-line arguments can be retained in shell history or process listings. Use --test to validate the effective token without saving.\n\n`captain configure amp` saves an Amp personal access token the same way, for `captain sessions deliver` to Amp threads; it takes no runtime-default flags."
 
 	// Local-only for the same reason as the git-agent group: published as REST it
 	// lets a request start a nested server inside the running one.

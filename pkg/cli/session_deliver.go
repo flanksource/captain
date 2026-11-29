@@ -6,13 +6,14 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flanksource/captain/pkg/session/amp"
 	"github.com/flanksource/captain/pkg/session/deliver"
 	sessionprocess "github.com/flanksource/captain/pkg/session/process"
 	clickyprocess "github.com/flanksource/clicky/process"
 )
 
 type SessionDeliverOptions struct {
-	ID   string `args:"true" help:"Captain session ID or provider session ID of a live session"`
+	ID   string `args:"true" help:"Captain or provider session ID of a live session, or an Amp Orb thread ID (T-…) or URL"`
 	Text string `flag:"text" help:"Message to deliver into the session"`
 }
 
@@ -58,13 +59,16 @@ func claudeMessagingEnvironment(ctx context.Context, pid int) (map[string]string
 // RunSessionDeliver sends text into a live claude or codex session that captain
 // did not launch, through its messaging socket, cmux agent inbox or codex queue (see
 // deliver.ChooseChannel). Unlike POST /{id}/message it never resumes the session
-// in a second process: a session that is not live is a 409.
+// in a second process: a session that is not live is a 409. An Amp thread ID or
+// URL is sent to that Amp Orb thread through Amp's API instead.
 func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver.Result, error) {
 	if strings.TrimSpace(opts.Text) == "" {
 		return deliver.Result{}, newChatError(http.StatusBadRequest, "message text is required")
 	}
-	target, err := liveDeliveryTarget(ctx, opts.ID)
-	if err != nil {
+	var target deliver.Target
+	if threadID, err := amp.ParseThreadRef(opts.ID); err == nil {
+		target = deliver.Target{Source: "amp", SessionID: threadID}
+	} else if target, err = liveDeliveryTarget(ctx, opts.ID); err != nil {
 		return deliver.Result{}, err
 	}
 	if _, err := deliver.ChooseChannel(target); err != nil {

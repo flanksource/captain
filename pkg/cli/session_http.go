@@ -47,7 +47,8 @@ type sessionReadResponse struct {
 //   - POST /{id}/deliver sends a SessionDeliverRequest into the session's live
 //     process through its own channel (claude messaging socket, codex queue, or
 //     cmux pane) and answers 202 with a deliver.Result. It never resumes: a
-//     session with no live process is a 409, one with no channel a 422.
+//     session with no live process is a 409, one with no channel a 422. An
+//     Amp thread ID (T-…) as {id} is sent to that Amp Orb thread instead.
 //   - GET /{id}/chat answers the SessionChat projection of the session's live
 //     chat run in this process.
 //   - POST /{id}/interrupt pauses the live chat's active turn (a

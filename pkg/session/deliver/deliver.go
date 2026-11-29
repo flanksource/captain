@@ -1,7 +1,7 @@
 // Package deliver sends a message into an agent session that is already running
 // and that captain did not launch, through the channel that agent listens on:
 // Claude Code's messaging socket, cmux's hook-delivered agent inbox,
-// or the Codex message queue. It never types into the
+// the Codex message queue, or an Amp Orb thread's message API. It never types into the
 // agent's prompt and never resumes the session in a second process.
 package deliver
 
@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
+	"github.com/flanksource/captain/pkg/session/amp"
 	"github.com/flanksource/captain/pkg/session/process"
 )
 
@@ -21,11 +22,12 @@ const (
 	ChannelClaudeSocket Channel = "claude-socket"
 	ChannelCodexQueue   Channel = "codex-queue"
 	ChannelCmuxMessage  Channel = "cmux-message"
+	ChannelAmpThread    Channel = "amp-thread"
 )
 
 // Status is how far delivery is known to have got: sent into the agent's input
-// (the socket acknowledges no more), or queued by cmux or codex for the agent to
-// read at its next step.
+// (the socket acknowledges no more), or queued by cmux, codex or Amp for the
+// agent to read at its next step.
 type Status string
 
 const (
@@ -64,9 +66,10 @@ func ClaudeMessagingEnvironment(claudePID int, children []map[string]string) map
 
 // Target is the live agent a message goes to.
 type Target struct {
-	// Source is the agent: claude or codex.
+	// Source is the agent: claude, codex, or amp.
 	Source string
-	// SessionID is the provider's session id (claude session, codex thread).
+	// SessionID is the provider's session id (claude session, codex thread,
+	// Amp thread T-…).
 	SessionID string
 	// Environment is the live process's MessagingKeys.
 	Environment map[string]string
@@ -85,15 +88,19 @@ type CodexRunner func(ctx context.Context, args ...string) error
 type Deliverer struct {
 	Cmux  *cmux.Client
 	Codex CodexRunner
-	Dial  func(ctx context.Context, socket string) (net.Conn, error)
+	// Amp defaults to a client with the token from amp.ResolveToken.
+	Amp  *amp.Client
+	Dial func(ctx context.Context, socket string) (net.Conn, error)
 }
 
-// ChooseChannel picks Claude's messaging socket, the Codex queue, or the cmux
-// inbox. Codex can run in a cmux pane with its inbox hooks disabled, and cmux
+// ChooseChannel picks an Amp thread's message API, Claude's messaging socket,
+// the Codex queue, or the cmux inbox. Codex can run in a cmux pane with its inbox hooks disabled, and cmux
 // exposes no per-session drain readiness check.
 func ChooseChannel(target Target) (Channel, error) {
 	env := target.Environment
 	switch {
+	case target.Source == "amp":
+		return ChannelAmpThread, nil
 	case target.Source == "claude" && env[EnvMessagingSocket] != "":
 		if env[EnvMessagingToken] == "" {
 			return "", fmt.Errorf("claude session %s has %s but no %s", target.SessionID, EnvMessagingSocket, EnvMessagingToken)
@@ -124,6 +131,9 @@ func (d Deliverer) Deliver(ctx context.Context, target Target, text string) (Res
 		return Result{Channel: channel, Status: StatusSent}, err
 	case ChannelCmuxMessage:
 		err = d.messageCmux(ctx, target, text)
+		return Result{Channel: channel, Status: StatusQueued}, err
+	case ChannelAmpThread:
+		err = d.sendAmpThread(ctx, target.SessionID, text)
 		return Result{Channel: channel, Status: StatusQueued}, err
 	default:
 		err = d.queueCodex(ctx, target.SessionID, text)

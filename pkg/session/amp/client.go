@@ -8,12 +8,32 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/flanksource/captain/pkg/credentials"
 )
 
 const ThreadURLPrefix = "https://ampcode.com/threads/"
+
+const (
+	// CredentialName is the key of the Amp token in captain's credential vault.
+	CredentialName = "amp"
+	// EnvAPIKey is the fallback for a token not saved in the vault.
+	EnvAPIKey = "AMP_API_KEY"
+)
+
+// ResolveToken returns the Amp token saved by `captain configure amp`, or else
+// the one in EnvAPIKey, with where it came from.
+func ResolveToken() (credentials.Resolved, error) {
+	vault, err := credentials.DefaultVault()
+	if err != nil {
+		return credentials.Resolved{}, err
+	}
+	return vault.Resolve(CredentialName, []string{EnvAPIKey}, os.Getenv)
+}
 
 var threadID = regexp.MustCompile(`^T-[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`)
 
@@ -86,26 +106,38 @@ func (c *Client) List(ctx context.Context) ([]Thread, error) {
 	}
 }
 
+// AccountID returns the ID of the Amp account the token authenticates as.
+func (c *Client) AccountID(ctx context.Context) (string, error) {
+	var identity struct {
+		Actor struct{ ID string } `json:"actor"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/api/v2/actor", "", http.StatusOK, &identity); err != nil {
+		return "", fmt.Errorf("verify Amp account: %w", err)
+	}
+	if identity.Actor.ID == "" {
+		return "", fmt.Errorf("verify Amp account: invalid account metadata from Amp")
+	}
+	return identity.Actor.ID, nil
+}
+
 // OwnedOrb checks whether the current account can use a thread as an Orb target.
 func (c *Client) OwnedOrb(ctx context.Context, ref string) (Thread, error) {
 	id, err := ParseThreadRef(ref)
 	if err != nil {
 		return Thread{}, err
 	}
-	var identity struct {
-		Actor struct{ ID string } `json:"actor"`
-	}
-	if err := c.request(ctx, http.MethodGet, "/api/v2/actor", "", http.StatusOK, &identity); err != nil {
-		return Thread{}, fmt.Errorf("verify Amp account: %w", err)
+	actorID, err := c.AccountID(ctx)
+	if err != nil {
+		return Thread{}, err
 	}
 	var thread Thread
 	if err := c.request(ctx, http.MethodGet, "/api/v2/threads/"+id+"/metadata", "", http.StatusOK, &thread); err != nil {
 		return Thread{}, fmt.Errorf("look up Amp thread %s: %w", id, err)
 	}
 	switch {
-	case identity.Actor.ID == "" || thread.ID != id:
+	case thread.ID != id:
 		return Thread{}, fmt.Errorf("invalid account or thread metadata from Amp for %s", id)
-	case thread.CreatorID != identity.Actor.ID:
+	case thread.CreatorID != actorID:
 		return Thread{}, fmt.Errorf("the Amp account does not own thread %s", id)
 	case thread.Archived:
 		return Thread{}, fmt.Errorf("thread %s is archived in Amp", id)
@@ -137,7 +169,7 @@ func (c *Client) Send(ctx context.Context, ref, message string) (string, error) 
 
 func (c *Client) request(ctx context.Context, method, path, message string, expected int, out any) error {
 	if c.token == "" {
-		return fmt.Errorf("set AMP_API_KEY to an Amp personal access token")
+		return fmt.Errorf("no Amp personal access token: run `captain configure amp` or set %s", EnvAPIKey)
 	}
 	var body io.Reader
 	if method == http.MethodPost {
