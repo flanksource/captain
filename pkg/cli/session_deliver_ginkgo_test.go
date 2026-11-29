@@ -54,6 +54,49 @@ var _ = DescribeTable("live delivery permits a requested model or permission mod
 		liveMessage{PermissionMode: api.PermissionDefault}, "an unrecorded permission mode"),
 )
 
+var _ = DescribeTable("a codex delivery target is accepted only while the discovered process still runs",
+	func(ctx SpecContext, current *clickyprocess.Process, conflict string) {
+		const codexPID = 9_900_700
+		discovered := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+		previousRead, previousSnapshot := readProcessEnvironment, discoverProcesses
+		DeferCleanup(func() { readProcessEnvironment, discoverProcesses = previousRead, previousSnapshot })
+		// The environment of a PID reused by a process that is not codex
+		// declares no thread, so only the start time can tell them apart.
+		readProcessEnvironment = func(context.Context, int, clickyprocess.EnvironmentOptions) (map[string]string, error) {
+			return map[string]string{}, nil
+		}
+		discoverProcesses = func(context.Context, clickyprocess.SnapshotOptions) (*clickyprocess.Snapshot, error) {
+			if current == nil {
+				return clickyprocess.NewSnapshot(nil), nil
+			}
+			process := *current
+			process.PID = codexPID
+			if process.StartedAt == nil {
+				process.StartedAt = &discovered
+			}
+			return clickyprocess.NewSnapshot([]clickyprocess.Process{process}), nil
+		}
+		item := SessionGetItem{CaptainID: "session-acme", ProviderSessionID: "thread-acme"}
+
+		target, err := processDeliveryTarget(ctx, item, agentProcess{PID: codexPID, Source: "codex", StartedAt: &discovered})
+
+		if conflict == "" {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(target.SessionID).To(Equal("thread-acme"))
+			return
+		}
+		Expect(chatErrorStatus(err)).To(Equal(http.StatusConflict))
+		Expect(err).To(MatchError(ContainSubstring(conflict)))
+	},
+	Entry("the same process", &clickyprocess.Process{Status: "sleeping"}, ""),
+	Entry("a later process that reused the PID",
+		&clickyprocess.Process{Status: "sleeping", StartedAt: ptrTime(time.Date(2026, 11, 29, 9, 5, 0, 0, time.UTC))},
+		"no longer running"),
+	Entry("a process that exited", nil, "no longer running"),
+)
+
+func ptrTime(at time.Time) *time.Time { return &at }
+
 var _ = Describe("SessionHandler deliver", Ordered, func() {
 	// Above every OS's pid limit, so PopulateEnvironments finds them gone and
 	// keeps the environments the stubbed snapshot carries.
@@ -62,6 +105,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		inboxWaitPID = 9_900_690
 		mcpServerPID = 9_900_691
 		zombiePID    = 9_900_692
+		codexPID     = livePID + 2
 	)
 	var (
 		db       *database.DB
@@ -89,7 +133,10 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			return env, nil
 		}
 		discoverProcesses = func(context.Context, clickyprocess.SnapshotOptions) (*clickyprocess.Snapshot, error) {
-			processes := []clickyprocess.Process{{PID: livePID, PPID: 1, Environment: envByPID[livePID]}}
+			processes := []clickyprocess.Process{
+				{PID: livePID, PPID: 1, Environment: envByPID[livePID]},
+				{PID: codexPID, PPID: 1, Environment: envByPID[codexPID]},
+			}
 			for _, child := range []int{inboxWaitPID, mcpServerPID} {
 				processes = append(processes, clickyprocess.Process{PID: child, PPID: livePID, Environment: envByPID[child]})
 			}
@@ -299,7 +346,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 				ProviderSessionID: uuid.NewString(), Source: "codex", Provider: "openai", HostID: captainHostID(),
 			})
 			Expect(err).NotTo(HaveOccurred())
-			const pid = livePID + 2
+			const pid = codexPID
 			envByPID[pid] = map[string]string{"CODEX_THREAD_ID": thread.ProviderSessionID}
 			process := agentProcess{PID: pid, Source: "codex", Environment: envByPID[pid]}
 			if inCmux {

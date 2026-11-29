@@ -98,13 +98,65 @@ describe("settleDeliveries", () => {
     const afterSecond = settleDeliveries(
       [...first, userText("t3", "retry"), assistantText("t4", "again")],
       afterFirst.pending,
+      afterFirst.reserved,
     );
 
     expect({ settled: [...afterFirst.settled], pending: afterFirst.pending }).toEqual({
       settled: ["m1"],
-      pending: [{ id: "m2", text: "retry", seen: 1 }],
+      pending: [{ id: "m2", text: "retry", seen: 0 }],
     });
     expect([...afterSecond.settled]).toEqual(["m2"]);
+  });
+
+  it("does not settle a later identical delivery against the copy an earlier settled one claimed", () => {
+    const transcript = [userText("t1", "retry"), assistantText("t2", "on it")];
+    const first = settleDeliveries(transcript, [{ id: "m1", text: "retry", seen: 0 }]);
+
+    const later = settleDeliveries(transcript, [{ id: "m2", text: "retry", seen: 0 }], first.reserved);
+
+    expect({ first: [...first.settled], later: [...later.settled], pending: later.pending }).toEqual({
+      first: ["m1"],
+      later: [],
+      pending: [{ id: "m2", text: "retry", seen: 0 }],
+    });
+  });
+
+  it("gives a wrapped copy to only one of two deliveries whose texts it holds", () => {
+    const transcript = [userText("t1", "hello world"), assistantText("t2", "hi")];
+    const delivered = [
+      { id: "m1", text: "hello", seen: 0 },
+      { id: "m2", text: "hello world", seen: 0 },
+    ];
+
+    const { settled, pending } = settleDeliveries(transcript, delivered);
+
+    expect({ settled: [...settled], pending }).toEqual({
+      settled: ["m2"],
+      pending: [{ id: "m1", text: "hello", seen: 0 }],
+    });
+  });
+
+  it("settles a delivery the provider wrapped in extra text", () => {
+    const transcript = [userText("t1", "<context>acme</context>\nhello"), assistantText("t2", "hi")];
+
+    const { settled } = settleDeliveries(transcript, [{ id: "m1", text: "hello", seen: 0 }]);
+
+    expect([...settled]).toEqual(["m1"]);
+  });
+
+  it("keeps the copy a waiting delivery claimed when an identical one is sent after it", () => {
+    const written = [userText("t1", "retry")];
+    const waiting = settleDeliveries(written, [{ id: "m1", text: "retry", seen: 0 }]);
+
+    const both = settleDeliveries(
+      [...written, userText("t3", "retry"), assistantText("t4", "done")],
+      [...waiting.pending, { id: "m2", text: "retry", seen: 1 }],
+    );
+
+    expect({ claim: waiting.pending[0]?.claim, settled: [...both.settled] }).toEqual({
+      claim: "t1",
+      settled: ["m1", "m2"],
+    });
   });
 
   it("waits for the agent's reply after the delivered copy", () => {
@@ -241,6 +293,36 @@ describe("useSessionChat send()", () => {
     });
 
     expect(result.current.messages).toEqual([]);
+  });
+
+  it("keeps showing a repeated message whose request was in flight when the earlier identical one settled", async () => {
+    usePromptRunStreamMock.mockReturnValue(streamState());
+    const delivery = () =>
+      jsonResponse({ messageId: "m", status: "sent", channel: "claude-socket", capabilities: liveCapabilities });
+    let respondLater!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(delivery())
+      .mockReturnValueOnce(new Promise<Response>((resolve) => (respondLater = resolve))));
+    const { result, rerender } = renderHook(
+      ({ transcript }: { transcript: SessionUIMessage[] }) =>
+        useSessionChat({ sessionID: "session-1", onTerminal: vi.fn().mockResolvedValue(undefined), transcript }),
+      { initialProps: { transcript: [] as SessionUIMessage[] } },
+    );
+
+    await act(async () => {
+      await result.current.send("retry");
+    });
+    let later!: Promise<void>;
+    act(() => {
+      later = result.current.send("retry");
+    });
+    rerender({ transcript: [userText("t1", "retry"), assistantText("t2", "on it")] });
+    await act(async () => {
+      respondLater(delivery());
+      await later;
+    });
+
+    expect(result.current.messages).toMatchObject([{ role: "user", parts: [{ type: "text", text: "retry" }] }]);
   });
 
   it("keeps refreshing and showing a delivered message until the transcript holds it and a reply", async () => {

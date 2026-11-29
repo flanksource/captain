@@ -207,6 +207,13 @@ func processDeliveryTarget(ctx context.Context, item SessionGetItem, process age
 		env, err = claudeMessagingEnvironment(ctx, process.PID, process.StartedAt)
 	} else {
 		env, err = readProcessEnvironment(ctx, process.PID, clickyprocess.EnvironmentOptions{Keys: deliver.MessagingKeys})
+		if err == nil {
+			// Checked after the read, so the environment cannot belong to a
+			// later process that reused the PID.
+			if err := requireStillRunning(ctx, item, process); err != nil {
+				return deliver.Target{}, err
+			}
+		}
 	}
 	if err != nil {
 		// An unreadable environment falls back to the pane recorded at discovery
@@ -238,6 +245,18 @@ func processDeliveryTarget(ctx context.Context, item SessionGetItem, process age
 		Source: process.Source, SessionID: item.ProviderSessionID,
 		Environment: env, Surface: process.Surface,
 	}, nil
+}
+
+func requireStillRunning(ctx context.Context, item SessionGetItem, process agentProcess) error {
+	snapshot, err := discoverProcesses(ctx, clickyprocess.SnapshotOptions{})
+	if err != nil {
+		return fmt.Errorf("checking session %s's process %d is still running: %w", item.CaptainID, process.PID, err)
+	}
+	if !stillRunning(snapshot, process.PID, process.StartedAt) {
+		return newChatError(http.StatusConflict,
+			fmt.Sprintf("session %s's process %d is no longer running", item.CaptainID, process.PID))
+	}
+	return nil
 }
 
 // stillRunning reports whether snapshot still holds the process discovered as

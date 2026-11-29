@@ -36,33 +36,66 @@ export type UseSessionChatOptions = {
  *  waits for its provider to write it and a reply. */
 export const DELIVERY_REFRESH_MS = 2_000;
 
-/** A message an external live session accepted, and the first transcript
- *  occurrence of its text it may claim: those already there before it was sent
- *  belong to earlier messages. */
-export type DeliveredMessage = { id: string; text: string; seen: number };
+/** A message an external live session accepted. `seen` copies of its text were
+ *  already in the transcript when it was sent and belong to earlier messages;
+ *  `claim` keys the transcript message it has matched since. */
+export type DeliveredMessage = { id: string; text: string; seen: number; claim?: string };
 
 /** Splits pending deliveries into those the transcript now holds, followed by
  *  a message the agent wrote after them, and those still waiting. Providers
  *  file a message under their own id and may wrap its text, so each delivery
- *  claims its own user-message occurrence of the text, in send order; a
- *  waiting delivery keeps the occurrence it claimed. */
+ *  claims a distinct user message holding its text, in send order, preferring
+ *  an exact copy over a wrapped one. `reserved` keys the messages earlier
+ *  settled deliveries claimed, and is returned with this call's additions so
+ *  no later delivery settles against them. */
 export function settleDeliveries(
   transcript: SessionUIMessage[] | undefined,
   delivered: DeliveredMessage[],
-): { settled: Set<string>; pending: DeliveredMessage[] } {
-  const claimed = new Map<string, number>();
+  reserved: ReadonlySet<string> = new Set(),
+): { settled: Set<string>; pending: DeliveredMessage[]; reserved: Set<string> } {
+  const messages = transcript ?? [];
+  const keys = messages.map(transcriptKey);
+  const taken = new Set(reserved);
+  const claims = new Map<string, number>();
+  for (const item of delivered) {
+    const index = item.claim === undefined ? -1 : keys.indexOf(item.claim);
+    if (index === -1 || taken.has(item.claim!)) continue;
+    taken.add(item.claim!);
+    claims.set(item.id, index);
+  }
+  for (const exact of [true, false]) {
+    for (const item of delivered) {
+      if (claims.has(item.id)) continue;
+      const index = deliveredTextIndexes(messages, item.text)
+        .slice(item.seen)
+        .find((candidate) => !taken.has(keys[candidate]!) && (!exact || holdsExactText(messages[candidate]!, item.text)));
+      if (index === undefined) continue;
+      taken.add(keys[index]!);
+      claims.set(item.id, index);
+    }
+  }
   const settled = new Set<string>();
   const pending: DeliveredMessage[] = [];
+  const nextReserved = new Set(reserved);
   for (const item of delivered) {
-    const occurrence = Math.max(item.seen, (claimed.get(item.text) ?? -1) + 1);
-    claimed.set(item.text, occurrence);
-    const index = deliveredTextIndexes(transcript, item.text)[occurrence];
-    const replied =
-      index !== undefined && transcript!.slice(index + 1).some((message) => message.role !== "user");
-    if (replied) settled.add(item.id);
-    else pending.push({ ...item, seen: occurrence });
+    const index = claims.get(item.id);
+    const claim = index === undefined ? undefined : keys[index];
+    if (index !== undefined && messages.slice(index + 1).some((message) => message.role !== "user")) {
+      settled.add(item.id);
+      nextReserved.add(claim!);
+    } else {
+      pending.push({ ...item, claim });
+    }
   }
-  return { settled, pending };
+  return { settled, pending, reserved: nextReserved };
+}
+
+function transcriptKey(message: SessionUIMessage, index: number) {
+  return message.id ?? `#${index}`;
+}
+
+function holdsExactText(message: SessionUIMessage, text: string) {
+  return message.parts.some((part) => part.type === "text" && part.text?.trim() === text.trim());
 }
 
 function deliveredTextIndexes(
@@ -113,6 +146,9 @@ export function useSessionChat(options: UseSessionChatOptions) {
         options.initialPermissionMode,
   );
   const [delivered, setDelivered] = useState<DeliveredMessage[]>([]);
+  // Transcript copies settled deliveries claimed, kept so a later message with
+  // the same text never settles against them.
+  const reservedCopies = useRef<ReadonlySet<string>>(new Set());
   const terminalHandled = useRef<string | undefined>(undefined);
   const stream = usePromptRunStream(activeRunID);
   const onTerminal = useRef(options.onTerminal);
@@ -130,10 +166,15 @@ export function useSessionChat(options: UseSessionChatOptions) {
   // reply, refreshed meanwhile: nothing else refetches an external session.
   useEffect(() => {
     if (delivered.length === 0) return;
-    const { settled, pending } = settleDeliveries(options.transcript, delivered);
-    if (settled.size === 0) return;
-    setOptimistic((current) => current.filter((item) => !item.id || !settled.has(item.id)));
-    setDelivered(pending);
+    const result = settleDeliveries(options.transcript, delivered, reservedCopies.current);
+    reservedCopies.current = result.reserved;
+    const pending = new Map(result.pending.map((item) => [item.id, item]));
+    const claimed = delivered.some((item) => pending.has(item.id) && pending.get(item.id)!.claim !== item.claim);
+    if (result.settled.size === 0 && !claimed) return;
+    setOptimistic((current) => current.filter((item) => !item.id || !result.settled.has(item.id)));
+    setDelivered((current) =>
+      current.flatMap((item) => (result.settled.has(item.id) ? [] : [pending.get(item.id) ?? item])),
+    );
   }, [delivered, options.transcript]);
 
   const awaitingDelivery = delivered.length > 0;
