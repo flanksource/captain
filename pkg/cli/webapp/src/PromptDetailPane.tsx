@@ -51,6 +51,7 @@ export function PromptDetailPane({
   detail,
   hasSelection,
   emptyState,
+  promptPicker,
   loading,
   error,
   tab,
@@ -89,6 +90,7 @@ export function PromptDetailPane({
   detail?: PromptDetail;
   hasSelection: boolean;
   emptyState?: ReactNode;
+  promptPicker?: ReactNode;
   loading: boolean;
   error: unknown;
   tab: DetailTab;
@@ -126,26 +128,19 @@ export function PromptDetailPane({
   previewEnabled: boolean;
   runEnabled: boolean;
 }) {
-  if (!hasSelection) {
+  if (!hasSelection || !detail) {
     return (
-      emptyState ?? (
-        <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-          Select a prompt.
-        </div>
-      )
-    );
-  }
-  if (loading && !detail) {
-    return (
-      <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-        Loading prompt...
-      </div>
-    );
-  }
-  if (!detail) {
-    return (
-      <div className="h-full overflow-auto p-density-4 text-sm text-destructive">
-        {error ? errorMessage(error) : "Prompt not found."}
+      <div className="flex h-full flex-col gap-density-4 overflow-auto p-density-4">
+        {promptPicker}
+        {!hasSelection ? emptyState ?? (
+          <p className="text-sm text-muted-foreground">Select a prompt.</p>
+        ) : loading ? (
+          <p className="text-sm text-muted-foreground">Loading prompt...</p>
+        ) : (
+          <p role="alert" className="text-sm text-destructive">
+            {error ? errorMessage(error) : "Prompt not found."}
+          </p>
+        )}
       </div>
     );
   }
@@ -164,6 +159,7 @@ export function PromptDetailPane({
     : scratch && tab !== "runner" && tab !== "runs"
       ? "runner"
       : tab;
+  const showRunEditor = activeTab === "runner" && !activeBatch;
   const fanout = !scratch && promptDeclaresFanOut(draft);
   const schema = scratch
     ? undefined
@@ -190,6 +186,7 @@ export function PromptDetailPane({
         <Tabs value={activeTab} onChange={onTabChange} tabs={tabs} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-density-4">
+        {!showRunEditor && promptPicker && <div className="mb-density-4">{promptPicker}</div>}
         {Boolean(error) && (
           <div className="mb-density-3 text-sm text-destructive">
             {errorMessage(error)}
@@ -236,11 +233,12 @@ export function PromptDetailPane({
             {draftDirty && <p className="text-xs text-muted-foreground">This prompt has unsaved changes.</p>}
           </div>
         ) : (
-          <div className="grid min-h-full gap-density-4 xl:grid-cols-[minmax(340px,0.9fr)_minmax(0,1.1fr)]">
+          <div className="grid min-h-full grid-cols-1 gap-density-4 xl:grid-cols-[minmax(340px,0.9fr)_minmax(0,1.1fr)]">
             <div className="space-y-density-4">
               {previewResult && <Field label="Resolution"><span className="text-sm text-muted-foreground">{[effectiveRuntime.model, effectiveRuntime.mode].filter(Boolean).join(' · ')}</span></Field>}
               <PromptRunEditor
                 key={detail.id}
+                header={promptPicker}
                 value={runRequest}
                 onChange={onRunRequestChange}
                 families={runtimeFamilies}
