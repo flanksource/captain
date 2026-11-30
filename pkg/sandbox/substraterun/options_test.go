@@ -55,6 +55,16 @@ func TestACredentialCanBeGivenInFull(t *testing.T) {
 	}}, options.egress.Credentials)
 }
 
+func TestACredentialWhoseClientSendsItsHeaderItselfNeedsNoVariable(t *testing.T) {
+	options, err := decodeOptions(backend(map[string]any{"credentials": []any{map[string]any{
+		"host": "github.com", "header": "Authorization", "prefix": "Basic ", "uri": "ate-secret://gavel/beta/run-1/github",
+	}}}))
+	require.NoError(t, err)
+	assert.Equal(t, []substrate.Credential{{
+		Host: "github.com", Header: "Authorization", Prefix: "Basic ", URI: "ate-secret://gavel/beta/run-1/github",
+	}}, options.egress.Credentials)
+}
+
 func TestEgressReachesHostsOverTLSOrInCleartextOnTheirPorts(t *testing.T) {
 	options, err := decodeOptions(backend(map[string]any{"egress": []any{"proxy.golang.org", "git.example:8443", "http://gavel.gavel.svc:8080"}}))
 	require.NoError(t, err)
@@ -99,8 +109,8 @@ func TestABackendsMistakesNameTheirKey(t *testing.T) {
 		"a negative lifetime":          {map[string]any{"maxLifetime": "-1h"}, `sandbox backend "beta-substrate": maxLifetime must be positive, got "-1h"`},
 		"an egress port":               {map[string]any{"egress": []any{"git.example:http"}}, `sandbox backend "beta-substrate": egress "git.example:http": the port must be a number`},
 		"an egress scheme":             {map[string]any{"egress": []any{"ftp://files.example"}}, `sandbox backend "beta-substrate": egress "ftp://files.example": a host, host:port, or http://host[:port]`},
-		"a credential half given":      {map[string]any{"credentials": []any{map[string]any{"host": "api.anthropic.com", "uri": "ate-secret://x"}}}, `sandbox backend "beta-substrate": credentials[0] names the host, header and env the gateway injects into, or a provider and auth, not some of them`},
-		"a credential given both ways": {map[string]any{"credentials": []any{map[string]any{"provider": "anthropic", "auth": "api-key", "host": "api.anthropic.com", "header": "x-api-key", "env": "ANTHROPIC_API_KEY", "uri": "ate-secret://x"}}}, `sandbox backend "beta-substrate": credentials[0] names the host, header and env the gateway injects into, or a provider and auth, not some of them`},
+		"a credential half given":      {map[string]any{"credentials": []any{map[string]any{"host": "api.anthropic.com", "uri": "ate-secret://x"}}}, `sandbox backend "beta-substrate": credentials[0] names the host and header the gateway injects into, with the env its client reads, or a provider and auth, not some of them`},
+		"a credential given both ways": {map[string]any{"credentials": []any{map[string]any{"provider": "anthropic", "auth": "api-key", "host": "api.anthropic.com", "header": "x-api-key", "env": "ANTHROPIC_API_KEY", "uri": "ate-secret://x"}}}, `sandbox backend "beta-substrate": credentials[0] names the host and header the gateway injects into, with the env its client reads, or a provider and auth, not some of them`},
 		"an environment ID":            {map[string]any{"environment": "Gavel Run"}, `sandbox backend "beta-substrate": environment "Gavel Run" must be lowercase letters, digits and '-', starting with a letter`},
 	} {
 		t.Run(name, func(t *testing.T) {
