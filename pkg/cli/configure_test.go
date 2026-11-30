@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
@@ -268,6 +269,38 @@ func TestTogglesFromConfig_RoundTripsThroughBuildConfig(t *testing.T) {
 				t.Errorf("togglesFromConfig() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildConfigFromForm_PermissionMode(t *testing.T) {
+	for _, mode := range []string{"", string(api.PermissionPlan), string(api.PermissionAcceptEdits)} {
+		got := buildConfigFromForm(formInputs{Provider: api.Anthropic, Mode: "agent", Model: "claude-sonnet-5-5", PermissionMode: mode, Enabled: allToggles})
+		if got.AI.PermissionMode != mode {
+			t.Errorf("PermissionMode = %q, want %q", got.AI.PermissionMode, mode)
+		}
+	}
+}
+
+func TestPermissionModeHuhOptionsFor(t *testing.T) {
+	values := func(opts []huh.Option[string]) []string {
+		out := make([]string, len(opts))
+		for i, o := range opts {
+			out[i] = o.Value
+		}
+		return out
+	}
+	// A runtime that honours every posture offers each one after the unset row,
+	// in the canonical order.
+	want := []string{""}
+	for _, m := range api.AllPermissionModes() {
+		want = append(want, string(m))
+	}
+	if got := values(permissionModeHuhOptionsFor(api.Anthropic, api.ModeAgent)); !reflect.DeepEqual(got, want) {
+		t.Errorf("claude agent options = %v, want %v", got, want)
+	}
+	// A runtime with no permission postures offers only the unset row.
+	if got := values(permissionModeHuhOptionsFor(api.Anthropic, api.ModeAPI)); !reflect.DeepEqual(got, []string{""}) {
+		t.Errorf("claude api options = %v, want only the unset row", got)
 	}
 }
 

@@ -138,6 +138,35 @@ var _ = Describe("Saved spec defaults", func() {
 		Expect(result.Spec.Permissions.MCP.Modes["example"]).To(Equal(ResourceEnabled))
 	})
 
+	It("fills the saved permission mode with provenance and yields to an authored one", func() {
+		saved := captainconfig.AIDefaults{PermissionMode: string(PermissionAcceptEdits)}
+		result, err := ComposeSpecLayers(ResolveSpecOptions{Saved: &saved})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Spec.Permissions.Mode).To(Equal(PermissionAcceptEdits))
+		Expect(result.Provenance["/permissions/mode"].Source.Key).To(Equal("ai.permissionMode"))
+		request := RequestSpecLayer("request", Spec{Permissions: Permissions{Mode: PermissionPlan}})
+		result, err = ComposeSpecLayers(ResolveSpecOptions{Saved: &saved, Layers: []SpecLayer{request}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Spec.Permissions.Mode).To(Equal(PermissionPlan))
+		Expect(result.Provenance["/permissions/mode"].Source.Name).To(Equal("request"))
+	})
+
+	It("leaves the permission mode unset when none is saved", func() {
+		result, err := ComposeSpecLayers(ResolveSpecOptions{Saved: &captainconfig.AIDefaults{}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Spec.Permissions.Mode).To(BeEmpty())
+		Expect(result.Provenance).NotTo(HaveKey("/permissions/mode"))
+	})
+
+	It("rejects an unknown saved permission mode as a saved-defaults error", func() {
+		saved := captainconfig.AIDefaults{PermissionMode: "yolo"}
+		_, err := ResolveSpecLayers(ResolveSpecOptions{Saved: &saved, Layers: []SpecLayer{RequestSpecLayer("request", Spec{Model: Model{Name: "agent:sonnet"}})}})
+		var configured *SavedDefaultsError
+		Expect(errors.As(err, &configured)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring("ai.permissionMode")))
+		Expect(err).To(MatchError(ContainSubstring("yolo")))
+	})
+
 	It("attributes invalid saved declarations even when a request replaces them", func() {
 		for _, saved := range []captainconfig.AIDefaults{{Temperature: 3}, {DefaultModel: "unknown-example-model"}} {
 			_, err := ResolveSpecLayers(ResolveSpecOptions{Saved: &saved, Layers: []SpecLayer{RequestSpecLayer("request", Spec{Model: Model{Name: "agent:sonnet", Temperature: floatPtr(1)}})}})
