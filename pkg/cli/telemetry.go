@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/flanksource/commons-db/otel"
@@ -25,34 +23,11 @@ func BindTelemetryFlags(flags *pflag.FlagSet) {
 		"OpenTelemetry collector to export run traces to: http(s)://host:4318 for OTLP/HTTP or host:4317 for OTLP/gRPC (default: $OTEL_EXPORTER_OTLP_ENDPOINT; tracing is off when neither is set)")
 }
 
-// telemetryConfig resolves the tracer from the flag and the standard OTEL_*
-// environment. ok is false when no collector is configured.
-func telemetryConfig(flag string, getenv func(string) string) (tracer otel.Tracer, ok bool, err error) {
-	url := flag
-	if url == "" {
-		url = getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	}
-	if url == "" {
-		return otel.Tracer{}, false, nil
-	}
-	service := getenv("OTEL_SERVICE_NAME")
-	if service == "" {
-		service = "captain"
-	}
-	var insecure bool
-	if v := getenv("OTEL_EXPORTER_OTLP_INSECURE"); v != "" {
-		if insecure, err = strconv.ParseBool(v); err != nil {
-			return otel.Tracer{}, false, fmt.Errorf("OTEL_EXPORTER_OTLP_INSECURE=%q: %w", v, err)
-		}
-	}
-	return otel.Tracer{ServiceName: service, CollectorURL: url, Insecure: insecure}, true, nil
-}
-
 // InitTelemetry installs the global OpenTelemetry tracer provider when a
 // collector is configured, so run, model-call, tool and database spans are
 // exported. cmd/captain wires it from PersistentPreRun.
 func InitTelemetry(ctx context.Context) error {
-	tracer, ok, err := telemetryConfig(otelCollector, os.Getenv)
+	tracer, ok, err := otel.TracerFromEnv("captain", otelCollector, os.Getenv)
 	if err != nil || !ok {
 		return err
 	}
