@@ -40,7 +40,7 @@ verify:
   fixtureRunner: [gavel, fixtures, run, --format, captain-verify-report]
 ```
 
-The `ai` block also supports `budgetUSD`, `maxTokens`, `temperature`, `noCache`, `noMCP`, `noHooks`, `noSkills`, `noUser`, `noProject` and `noMemory`. Defaults fill missing fields after authored layers have been composed; intentional zero or false values remain explicit. See [Runtime overlay](/prompts/runtime/) for layer order, restrictive budgets and provenance.
+The `ai` block also supports `budgetUSD`, `maxTokens`, `temperature`, `permissionMode` (one of `acceptEdits`, `auto`, `bypassPermissions`, `default`, `dontAsk`, `plan`; `captain configure` offers the ones the chosen runtime honours), `noCache`, `noMCP`, `noHooks`, `noSkills`, `noUser`, `noProject` and `noMemory`. Defaults fill missing fields after authored layers have been composed; intentional zero or false values remain explicit. See [Runtime overlay](/prompts/runtime/) for layer order, restrictive budgets and provenance.
 
 ## Provider credentials
 

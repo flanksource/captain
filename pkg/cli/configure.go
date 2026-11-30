@@ -33,6 +33,7 @@ type ConfigureResult struct {
 	Mode            string `json:"mode" pretty:"label=Mode"`
 	Model           string `json:"model" pretty:"label=Model"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty" pretty:"label=Reasoning Effort"`
+	PermissionMode  string `json:"permissionMode,omitempty" pretty:"label=Permission Mode"`
 	BudgetUSD       string `json:"budgetUSD,omitempty" pretty:"label=Budget (USD)"`
 	MaxTokens       string `json:"maxTokens,omitempty" pretty:"label=Max Tokens"`
 	Timeout         string `json:"timeout,omitempty" pretty:"label=Timeout"`
@@ -83,6 +84,7 @@ func runConfigureWizard() (any, error) {
 	runtimeKey := runtimeOptionKey(activeProvider.Name, currentDefaults.Mode)
 	model := currentDefaults.Model
 	effort := defaultString(currentDefaults.Effort, "high")
+	permissionMode := current.AI.PermissionMode
 	budget := floatToInput(current.AI.BudgetUSD)
 	maxTokens := intToInput(current.AI.MaxTokens)
 	timeout := defaultString(current.AI.Timeout, "120s")
@@ -112,6 +114,13 @@ func runConfigureWizard() (any, error) {
 					return effortHuhOptionsFor(p, mode, model)
 				}, []any{&runtimeKey, &model}).
 				Value(&effort),
+			huh.NewSelect[string]().
+				Title("Permission mode").
+				Description("Used when --permission-mode is not passed. Only the postures the chosen runtime honours are listed.").
+				OptionsFunc(func() []huh.Option[string] {
+					return permissionModeHuhOptionsFor(splitRuntimeOptionKey(runtimeKey))
+				}, &runtimeKey).
+				Value(&permissionMode),
 			huh.NewInput().
 				Title("Budget (USD)").
 				Description("Stop after spending this much; 0 disables.").
@@ -147,6 +156,7 @@ func runConfigureWizard() (any, error) {
 		Mode:            string(formMode),
 		Model:           model,
 		ReasoningEffort: effort,
+		PermissionMode:  permissionMode,
 		BudgetUSD:       budget,
 		MaxTokens:       maxTokens,
 		Timeout:         timeout,
@@ -171,6 +181,7 @@ func runConfigureWizard() (any, error) {
 		Mode:            string(formMode),
 		Model:           model,
 		ReasoningEffort: effort,
+		PermissionMode:  permissionMode,
 		BudgetUSD:       budget,
 		MaxTokens:       maxTokens,
 		Timeout:         cfg.AI.Timeout,
@@ -208,6 +219,7 @@ type formInputs struct {
 	Mode            string
 	Model           string
 	ReasoningEffort string
+	PermissionMode  string
 	BudgetUSD       string
 	MaxTokens       string
 	Timeout         string
@@ -229,16 +241,17 @@ func buildConfigFromForm(in formInputs) captainconfig.Config {
 			Providers: map[string]captainconfig.ProviderDefaults{
 				in.Provider.Name: {Mode: in.Mode, Model: in.Model, ReasoningEffort: in.ReasoningEffort},
 			},
-			BudgetUSD: budget,
-			MaxTokens: maxTokens,
-			Timeout:   strings.TrimSpace(in.Timeout),
-			NoCache:   !enabled[toggleCaching],
-			NoMCP:     !enabled[toggleMCP],
-			NoHooks:   !enabled[toggleHooks],
-			NoSkills:  !enabled[toggleSkills],
-			NoUser:    !enabled[toggleUser],
-			NoProject: !enabled[toggleProject],
-			NoMemory:  !enabled[toggleMemory],
+			BudgetUSD:      budget,
+			MaxTokens:      maxTokens,
+			Timeout:        strings.TrimSpace(in.Timeout),
+			PermissionMode: strings.TrimSpace(in.PermissionMode),
+			NoCache:        !enabled[toggleCaching],
+			NoMCP:          !enabled[toggleMCP],
+			NoHooks:        !enabled[toggleHooks],
+			NoSkills:       !enabled[toggleSkills],
+			NoUser:         !enabled[toggleUser],
+			NoProject:      !enabled[toggleProject],
+			NoMemory:       !enabled[toggleMemory],
 		},
 	}
 }
@@ -392,6 +405,16 @@ func effortHuhOptionsFor(p *ai.ModelProvider, mode ai.RuntimeMode, model string)
 		return effortOptions(supported)
 	}
 	return effortHuhOptions()
+}
+
+// permissionModeHuhOptionsFor offers the runtime's honoured postures behind an
+// unset row, so the saved default can be cleared as well as chosen.
+func permissionModeHuhOptionsFor(p *ai.ModelProvider, mode ai.RuntimeMode) []huh.Option[string] {
+	out := []huh.Option[string]{huh.NewOption("Runtime default", "")}
+	for _, posture := range api.SupportedPermissionModes(p, mode) {
+		out = append(out, huh.NewOption(string(posture), string(posture)))
+	}
+	return out
 }
 
 func effortOptions(efforts []api.Effort) []huh.Option[string] {
