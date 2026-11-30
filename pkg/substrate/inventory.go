@@ -28,6 +28,8 @@ type Actor struct {
 	Worker string `json:"worker,omitempty"`
 	Pool   string `json:"pool,omitempty"`
 	Node   string `json:"node,omitempty"`
+	// Crash is why a crashed actor crashed, as Substrate says; empty otherwise.
+	Crash string `json:"crash,omitempty"`
 }
 
 // Worker is one of substrate's workers, the pods that actors run on. Name is Substrate's name for
@@ -93,6 +95,7 @@ func actorOf(actor *ateapipb.Actor) Actor {
 		Atespace: metadata.GetAtespace(), Name: metadata.GetName(), Template: actor.GetActorTemplate().GetName(),
 		State:  stateName(status.GetState().String(), "ACTOR_STATE_"),
 		Worker: assignment.GetWorker().GetName(), Pool: assignment.GetWorkerPool(), Node: assignment.GetNodeName(),
+		Crash: status.GetCrash().GetMessage(),
 	}
 	if metadata.GetCreateTime() != nil {
 		read.Created = metadata.GetCreateTime().AsTime()

@@ -41,6 +41,10 @@ type backendOptions struct {
 	// checkout.
 	Environment string `json:"environment"`
 	Ref         string `json:"ref"`
+	// KeepEnvironment runs in Environment, which the caller created and keeps between runs, as
+	// it is, caches and all: the run opens it rather than creating it, starts in an empty run
+	// directory, and leaves it running when it ends.
+	KeepEnvironment bool `json:"keepEnvironment"`
 	// Branch is a run's own: the branch its commits come back on, in the run's repository.
 	Branch string `json:"branch"`
 	// Env is a run's own variables for the environment's program, such as a host's run token. It
@@ -86,6 +90,8 @@ type options struct {
 	command []string
 	// environment is the run's environment ID; empty names it after the run.
 	environment string
+	// keep runs in environment as the caller keeps it, opening it and leaving it running.
+	keep bool
 	// ref is the commit the run starts from; empty starts it from the caller's checkout.
 	ref string
 	// maxLifetime is the longest a run may last, after which its environment may be swept.
@@ -142,6 +148,8 @@ func decode(raw map[string]any) (options, error) {
 		return options{}, errors.New("command, when set, names the program the environment runs")
 	case in.Environment != "" && !environmentID.MatchString(in.Environment):
 		return options{}, fmt.Errorf("environment %q must be lowercase letters, digits and '-', starting with a letter", in.Environment)
+	case in.KeepEnvironment && in.Environment == "":
+		return options{}, errors.New("keepEnvironment names no environment: set environment to the one the caller keeps")
 	}
 	maxLifetime := defaultMaxLifetime
 	if in.MaxLifetime != "" {
@@ -161,6 +169,7 @@ func decode(raw map[string]any) (options, error) {
 		},
 		command:     runTask,
 		environment: in.Environment,
+		keep:        in.KeepEnvironment,
 		ref:         in.Ref,
 		maxLifetime: maxLifetime,
 		env:         in.Env,

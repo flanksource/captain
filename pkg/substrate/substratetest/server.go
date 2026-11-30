@@ -80,6 +80,8 @@ type Environment struct {
 	Created time.Time
 	// actor is its actor's state, running unless Place says otherwise, and the worker it is on.
 	actor substrate.Actor
+	// suspensions counts how often its actor was suspended.
+	suspensions int
 
 	mu        sync.Mutex
 	processes map[string]*process
@@ -136,6 +138,16 @@ func (s *Server) Place(atespace, id string, actor substrate.Actor) {
 	if env, ok := s.envs[atespace+"/"+id]; ok {
 		env.actor = actor
 	}
+}
+
+// Suspensions is how often the actor of the live environment id in atespace was suspended.
+func (s *Server) Suspensions(atespace, id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if env, ok := s.envs[atespace+"/"+id]; ok {
+		return env.suspensions
+	}
+	return 0
 }
 
 // Policy returns the egress policy set for the actor id in atespace.
@@ -292,6 +304,21 @@ func (e environments) DeleteEnvironment(_ context.Context, req *ateenvv1alpha.De
 	return &ateenvv1alpha.DeleteEnvironmentResponse{}, nil
 }
 
+// GetEnvironment returns a live environment.
+func (e environments) GetEnvironment(_ context.Context, req *ateenvv1alpha.GetEnvironmentRequest) (*ateenvv1alpha.GetEnvironmentResponse, error) {
+	s := e.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := req.GetAtespace() + "/" + req.GetId()
+	env, ok := s.envs[key]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "environment %s not found", key)
+	}
+	return &ateenvv1alpha.GetEnvironmentResponse{Environment: &ateenvv1alpha.Environment{
+		Id: env.ID, Atespace: env.Atespace, Template: &ateenvv1alpha.Template{Name: env.Template, Atespace: env.Atespace},
+	}}, nil
+}
+
 type control struct {
 	ateapipb.UnimplementedControlServer
 	s *Server
@@ -346,6 +373,63 @@ func (c control) GetActor(_ context.Context, req *ateapipb.GetActorRequest) (*at
 		return nil, status.Errorf(codes.NotFound, "actor %s/%s not found", ref.GetAtespace(), ref.GetName())
 	}
 	return env.actorMessage(), nil
+}
+
+// SuspendActor suspends a live environment's actor, taking it off its worker, and counts the
+// suspension; its processes and files stay as they are. A suspended actor is left as it is.
+func (c control) SuspendActor(_ context.Context, req *ateapipb.SuspendActorRequest) (*ateapipb.SuspendActorResponse, error) {
+	return moveActor(c, req.GetActor(), func(env *Environment) error {
+		switch env.actor.State {
+		case "", "running", "suspended":
+		default:
+			return status.Errorf(codes.FailedPrecondition, "actor %s is %s", env.ID, env.actor.State)
+		}
+		if env.actor.State != "suspended" {
+			env.suspensions++
+		}
+		env.actor = substrate.Actor{State: "suspended"}
+		return nil
+	}, func(actor *ateapipb.Actor) *ateapipb.SuspendActorResponse {
+		return &ateapipb.SuspendActorResponse{Actor: actor}
+	})
+}
+
+// ResumeActor resumes a suspended environment's actor, running it on no worker in particular.
+func (c control) ResumeActor(_ context.Context, req *ateapipb.ResumeActorRequest) (*ateapipb.ResumeActorResponse, error) {
+	return moveActor(c, req.GetActor(), func(env *Environment) error {
+		if env.actor.State != "suspended" {
+			return status.Errorf(codes.FailedPrecondition, "actor %s is not suspended", env.ID)
+		}
+		env.actor = substrate.Actor{State: "running"}
+		return nil
+	}, func(*ateapipb.Actor) *ateapipb.ResumeActorResponse { return &ateapipb.ResumeActorResponse{} })
+}
+
+// RevertActor returns a crashed or running environment's actor to suspended.
+func (c control) RevertActor(_ context.Context, req *ateapipb.RevertActorRequest) (*ateapipb.RevertActorResponse, error) {
+	return moveActor(c, req.GetActor(), func(env *Environment) error {
+		if env.actor.State == "suspended" {
+			return status.Errorf(codes.FailedPrecondition, "actor %s is already at its durable snapshot", env.ID)
+		}
+		env.actor = substrate.Actor{State: "suspended"}
+		return nil
+	}, func(*ateapipb.Actor) *ateapipb.RevertActorResponse { return &ateapipb.RevertActorResponse{} })
+}
+
+// moveActor applies move to the live environment ref names, answering with respond's message.
+func moveActor[T any](c control, ref *ateapipb.ObjectRef, move func(*Environment) error, respond func(*ateapipb.Actor) T) (T, error) {
+	var zero T
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env, ok := s.envs[ref.GetAtespace()+"/"+ref.GetName()]
+	if !ok {
+		return zero, status.Errorf(codes.NotFound, "actor %s/%s not found", ref.GetAtespace(), ref.GetName())
+	}
+	if err := move(env); err != nil {
+		return zero, err
+	}
+	return respond(env.actorMessage()), nil
 }
 
 // actorMessage is the environment's actor as Substrate returns it.
