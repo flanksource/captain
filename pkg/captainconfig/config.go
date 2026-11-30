@@ -184,7 +184,10 @@ type AIDefaults struct {
 	MaxTokens   int     `yaml:"maxTokens,omitempty"`
 	Temperature float64 `yaml:"temperature,omitempty"`
 	Timeout     string  `yaml:"timeout,omitempty"`
-	NoCache     bool    `yaml:"noCache,omitempty"`
+	// PermissionMode is the permission posture applied when neither the flag, the
+	// prompt nor the request names one. Empty leaves the runtime's own default.
+	PermissionMode string `yaml:"permissionMode,omitempty"`
+	NoCache        bool   `yaml:"noCache,omitempty"`
 	NoMCP       bool    `yaml:"noMCP,omitempty"`
 	NoHooks     bool    `yaml:"noHooks,omitempty"`
 	NoSkills    bool    `yaml:"noSkills,omitempty"`
