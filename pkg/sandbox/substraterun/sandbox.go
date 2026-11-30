@@ -84,9 +84,10 @@ func (s *substrateSandbox) IsolatesWorkspace() bool { return true }
 // real keys into its requests.
 func (s *substrateSandbox) ProvidesEgressProxy() bool { return true }
 
-// RunRemote runs in in an environment created for it, from the caller's checkout as it is, and
-// fetches what the run committed into the checkout's repository as captain/substrate/<run>. The
-// environment is deleted however the run ends.
+// RunRemote runs in in an environment created for it, or the one the backend keeps, from the
+// caller's checkout as it is, and fetches what the run committed into the checkout's repository as
+// captain/substrate/<run>. An environment created for the run is deleted however the run ends; a
+// kept one is left running, with nothing of the run's still running in it.
 func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
 	spec := in.Resolved.Spec
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
@@ -135,19 +136,18 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	defer func() { _ = client.Close() }()
-	if s.options.environment == "" {
-		s.sweepNow(ctx, client)
-	}
-	env, err := client.Create(ctx, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: s.options.egress})
+	env, err := s.environment(ctx, client, run)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
 	defer output.wait()
-	defer func() {
-		if err := env.Delete(context.WithoutCancel(ctx)); err != nil {
-			logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", run, err)
-		}
-	}()
+	if !s.options.keep {
+		defer func() {
+			if err := env.Delete(context.WithoutCancel(ctx)); err != nil {
+				logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", run, err)
+			}
+		}()
+	}
 	if err := writeFile(ctx, env, TaskFile, bytes.NewReader(task)); err != nil {
 		return promptrun.Result{}, err
 	}
@@ -158,6 +158,15 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	proc, err := env.Start(ctx, process)
 	if err != nil {
 		return promptrun.Result{}, err
+	}
+	if s.options.keep {
+		// The environment outlives the run, so nothing the run started may: the next run would
+		// share it with what this one left running.
+		defer func() {
+			if err := proc.Kill(context.WithoutCancel(ctx)); err != nil {
+				logger.Warnf("substrate run %s ended, but killing its program in kept environment %s failed: %v", run, env.ID(), err)
+			}
+		}()
 	}
 	if err := output.copy(ctx, proc); err != nil {
 		return promptrun.Result{}, err
@@ -189,6 +198,41 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	}
 	return result, err
 }
+
+// environment is the run's environment: the one the caller keeps, opened with an empty run
+// directory, or else one created for the run, after sweeping what earlier runs left behind when
+// captain names it.
+func (s *substrateSandbox) environment(ctx context.Context, client *substrate.Client, run string) (*substrate.Env, error) {
+	if !s.options.keep {
+		if s.options.environment == "" {
+			s.sweepNow(ctx, client)
+		}
+		return client.Create(ctx, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: s.options.egress})
+	}
+	env, err := client.Open(ctx, substrate.Environment{ID: s.options.environment, Egress: s.options.egress})
+	if err != nil {
+		return nil, err
+	}
+	// An earlier run left its task, bundles and checkout in the run directory; what the
+	// environment keeps for runs, such as caches, lives outside it.
+	// Named relative to the root it runs in, which substratetest maps into its environment as it
+	// maps a cwd.
+	wipe, err := env.Start(ctx, substrate.Process{Command: []string{"rm", "-rf", "--", strings.TrimPrefix(RunDir, "/")}, Cwd: "/", Timeout: clearTimeout})
+	if err != nil {
+		return nil, fmt.Errorf("clear the run directory of kept environment %s for substrate run %s: %w", env.ID(), run, err)
+	}
+	code, err := wipe.Wait(ctx)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("rm exited %d", code)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("clear the run directory of kept environment %s for substrate run %s: %w", env.ID(), run, err)
+	}
+	return env, nil
+}
+
+// clearTimeout is the longest clearing a kept environment's run directory may take.
+const clearTimeout = 5 * time.Minute
 
 // environmentPrefix starts the ID of every environment captain names, which a sweep deletes once
 // it is older than the backend's maxLifetime. A caller that names its environments sweeps its own.

@@ -4,6 +4,7 @@ package substrate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -140,6 +141,9 @@ func (c *Client) Close() error {
 type Environment struct {
 	ID     string
 	Egress Egress
+	// Template is the actor template it is created from, in the client's atespace; empty is the
+	// client's Options.Template.
+	Template string
 }
 
 // TrustedCABundle is where, in an environment the gateway puts credentials into requests from,
@@ -176,8 +180,8 @@ func (c *Client) Create(ctx context.Context, environment Environment) (*Env, err
 		return nil, err
 	}
 	create := &ateenvv1alpha.CreateEnvironmentRequest{Id: environment.ID, Atespace: c.options.Atespace}
-	if c.options.Template != "" {
-		create.Template = &ateenvv1alpha.Template{Name: c.options.Template, Atespace: c.options.Atespace}
+	if template := cmp.Or(environment.Template, c.options.Template); template != "" {
+		create.Template = &ateenvv1alpha.Template{Name: template, Atespace: c.options.Atespace}
 	}
 	env := &Env{client: c, id: environment.ID, credentials: environment.Egress.Credentials}
 	if _, err := c.envs.CreateEnvironment(ctx, create); err != nil {
@@ -197,6 +201,23 @@ func (c *Client) Create(ctx context.Context, environment Environment) (*Env, err
 				fmt.Errorf("trust the egress gateway in substrate environment %s: %w", env.name(), err),
 				env.Delete(context.WithoutCancel(ctx)),
 			)
+		}
+	}
+	return env, nil
+}
+
+// Open is environment, which already exists, as Create would have returned it: a caller that keeps
+// an environment between runs opens it for each. Its egress policy is the one it was created with;
+// environment.Egress names the credentials its processes get placeholders for. An environment
+// that doesn't exist is a NOT_FOUND error.
+func (c *Client) Open(ctx context.Context, environment Environment) (*Env, error) {
+	env := &Env{client: c, id: environment.ID, credentials: environment.Egress.Credentials}
+	if _, err := c.envs.GetEnvironment(ctx, &ateenvv1alpha.GetEnvironmentRequest{Id: environment.ID, Atespace: c.options.Atespace}); err != nil {
+		return nil, fmt.Errorf("open substrate environment %s: %w", env.name(), err)
+	}
+	if c.options.TrustBundle != "" && len(env.credentials) > 0 {
+		if err := env.trustGateway(ctx); err != nil {
+			return nil, fmt.Errorf("trust the egress gateway in substrate environment %s: %w", env.name(), err)
 		}
 	}
 	return env, nil
