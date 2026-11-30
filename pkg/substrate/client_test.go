@@ -134,6 +134,7 @@ func TestOutputReconnectsWhenTheRouterEndsTheStream(t *testing.T) {
 
 func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 	server := substratetest.Start(t)
+	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
 	ctx := testContext(t)
 	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
 	env, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
@@ -145,6 +146,53 @@ func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 
 	_, err = env.Start(ctx, substrate.Process{Command: []string{"true"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api-real"}})
 	require.EqualError(t, err, "ANTHROPIC_API_KEY would enter substrate environment ate-env/run-1; the egress gateway injects api.anthropic.com's credential, so the process gets a placeholder")
+}
+
+func TestTheProcessTrustsTheGatewaysCAAlongsideTheImagesOwn(t *testing.T) {
+	server := substratetest.Start(t)
+	server.ImageFiles = map[string]string{
+		"/etc/pki/tls/certs/ca-bundle.crt":              "the image's CAs\n",
+		"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n",
+	}
+	ctx := testContext(t)
+	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
+	env, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.NoError(t, err)
+
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c",
+		`echo "$SSL_CERT_FILE $GIT_SSL_CAINFO $CURL_CA_BUNDLE $REQUESTS_CA_BUNDLE"`}})
+	require.NoError(t, err)
+	bundle := substrate.TrustedCABundle
+	assert.Equal(t, bundle+" "+bundle+" "+bundle+" "+bundle+"\n", readAll(t, proc.Output(ctx)),
+		"Go, git, curl and Python trust the gateway, which decrypts the hosts it puts credentials into")
+	// This substrate's processes run outside the environment's root, so the bundle is read as
+	// the environment holds it.
+	trusted, err := env.ReadFile(ctx, bundle)
+	require.NoError(t, err)
+	assert.Equal(t, "the image's CAs\nthe gateway's CA\n", readAll(t, trusted), "and every host the image trusts")
+
+	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
+	bare, err := client.Create(ctx, substrate.Environment{ID: "run-2", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.NoError(t, err)
+	trusted, err = bare.ReadFile(ctx, bundle)
+	require.NoError(t, err)
+	assert.Equal(t, "the gateway's CA\n", readAll(t, trusted), "an image with no CAs of its own trusts the gateway alone")
+
+	keyless, err := client.Create(ctx, substrate.Environment{ID: "run-3"})
+	require.NoError(t, err)
+	proc, err = keyless.Start(ctx, substrate.Process{Command: []string{"sh", "-c", `echo "[$SSL_CERT_FILE]"`}})
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", readAll(t, proc.Output(ctx)), "without credentials nothing is decrypted, so the image's CAs are left as they are")
+}
+
+func TestCreateDeletesTheEnvironmentWhoseGatewayCAIsMissing(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
+	_, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trust the egress gateway in substrate environment ate-env/run-1: read /run/ate/egress-trust-bundle/trust-bundle.pem")
+	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted())
 }
 
 func TestKillStopsTheProcessAndToleratesOneThatExited(t *testing.T) {
