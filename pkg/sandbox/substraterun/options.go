@@ -50,7 +50,8 @@ type backendOptions struct {
 
 // credentialOptions names a model key the egress gateway injects, and the URI the cluster's
 // credential provider resolves it from: by whose it is and what kind (provider, auth), or in full
-// (host, header, prefix, env), for a host whose keys aren't one of substrate's kinds.
+// (host, header, prefix, and the env its client reads, if any), for a host whose keys aren't one
+// of substrate's kinds.
 type credentialOptions struct {
 	Provider string `json:"provider"`
 	Auth     string `json:"auth"`
@@ -62,13 +63,14 @@ type credentialOptions struct {
 }
 
 // errCredentialHalfNamed is a credential named neither by kind nor in full.
-var errCredentialHalfNamed = errors.New("names the host, header and env the gateway injects into, or a provider and auth, not some of them")
+var errCredentialHalfNamed = errors.New("names the host and header the gateway injects into, with the env its client reads, or a provider and auth, not some of them")
 
 // credential is the credential named, without its URI.
 func (c credentialOptions) credential() (substrate.Credential, error) {
 	byKind := c.Provider != "" || c.Auth != ""
 	inFull := c.Host != "" || c.Header != "" || c.Prefix != "" || c.Env != ""
-	if byKind == inFull || (inFull && (c.Host == "" || c.Header == "" || c.Env == "")) {
+	// A client that sends the header itself, as git does from its config, reads no variable.
+	if byKind == inFull || (inFull && (c.Host == "" || c.Header == "")) {
 		return substrate.Credential{}, errCredentialHalfNamed
 	}
 	if inFull {
