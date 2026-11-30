@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 
 	ateapipb "github.com/flanksource/captain/pkg/substrate/internal/ateapi"
 )
@@ -40,7 +41,7 @@ type Egress struct {
 
 // egressPolicy is the policy that allows egress, in atespace. Hosts sharing a port share a rule.
 func egressPolicy(atespace string, egress Egress) (*ateapipb.EgressPolicy, error) {
-	passthrough, err := byPort(egress.Passthrough)
+	passthrough, err := byPort(decrypted(egress.Passthrough, egress.Credentials))
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +74,19 @@ func egressPolicy(atespace string, egress Egress) (*ateapipb.EgressPolicy, error
 		Metadata: &ateapipb.ResourceMetadata{Atespace: atespace, Name: "default"},
 		Rules:    rules,
 	}, nil
+}
+
+// decrypted is passthrough without the hosts on 443 a credential is put into: the gateway
+// decrypts those to put it in, and substrate allows one rule per host and port.
+func decrypted(passthrough []HostPort, credentials []Credential) []HostPort {
+	kept := make([]HostPort, 0, len(passthrough))
+	for _, hostPort := range passthrough {
+		if hostPort.Port == 443 && slices.ContainsFunc(credentials, func(c Credential) bool { return c.Host == hostPort.Host }) {
+			continue
+		}
+		kept = append(kept, hostPort)
+	}
+	return kept
 }
 
 type portGroup struct {
