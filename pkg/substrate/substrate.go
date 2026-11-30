@@ -3,6 +3,7 @@
 package substrate
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -51,7 +52,8 @@ type Options struct {
 	// env's default-template.
 	Template string
 	// TrustBundle is the path, inside an environment, of the egress gateway's CA, which a process
-	// must trust to reach a host whose requests carry an injected credential.
+	// must trust to reach a host whose requests carry an injected credential. Node adds it to the
+	// CAs it trusts; Go, git, curl and Python trust TrustedCABundle, which holds it.
 	TrustBundle string
 }
 
@@ -140,11 +142,30 @@ type Environment struct {
 	Egress Egress
 }
 
+// TrustedCABundle is where, in an environment the gateway puts credentials into requests from,
+// the CAs its processes trust are: the image's own and the gateway's, which decrypts those hosts.
+const TrustedCABundle = "/tmp/captain-egress-ca-bundle.pem"
+
+// systemCABundles are where images keep their CAs, in the order Go looks for them on Linux.
+var systemCABundles = []string{
+	"/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Gentoo
+	"/etc/pki/tls/certs/ca-bundle.crt",                  // Fedora, RHEL 6
+	"/etc/ssl/ca-bundle.pem",                            // OpenSUSE
+	"/etc/pki/tls/cacert.pem",                           // OpenELEC
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // CentOS, RHEL 7
+	"/etc/ssl/cert.pem",                                 // Alpine
+}
+
+// caBundleEnv are the variables Go, git, curl and Python's requests read the CAs they trust from.
+var caBundleEnv = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"}
+
 // Env is a created environment.
 type Env struct {
 	client      *Client
 	id          string
 	credentials []Credential
+	// caBundle is the CA bundle its processes trust, when it isn't the image's own.
+	caBundle string
 }
 
 // Create creates environment and sets its actor's egress policy. An environment whose policy
@@ -170,7 +191,55 @@ func (c *Client) Create(ctx context.Context, environment Environment) (*Env, err
 			env.Delete(context.WithoutCancel(ctx)),
 		)
 	}
+	if c.options.TrustBundle != "" && len(env.credentials) > 0 {
+		if err := env.trustGateway(ctx); err != nil {
+			return nil, errors.Join(
+				fmt.Errorf("trust the egress gateway in substrate environment %s: %w", env.name(), err),
+				env.Delete(context.WithoutCancel(ctx)),
+			)
+		}
+	}
 	return env, nil
+}
+
+// trustGateway writes TrustedCABundle, the image's CAs, when it has them, and the gateway's, so
+// clients that read one CA bundle reach the hosts the gateway decrypts and every other host.
+func (e *Env) trustGateway(ctx context.Context) error {
+	var bundle bytes.Buffer
+	for _, path := range systemCABundles {
+		cas, err := e.readAll(ctx, path)
+		if status.Code(errors.Unwrap(err)) == codes.NotFound {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		bundle.Write(cas)
+		if len(cas) > 0 && cas[len(cas)-1] != '\n' {
+			bundle.WriteByte('\n')
+		}
+		break
+	}
+	gateway, err := e.readAll(ctx, e.client.options.TrustBundle)
+	if err != nil {
+		return err
+	}
+	bundle.Write(gateway)
+	if err := e.WriteFile(ctx, TrustedCABundle, 0o644, &bundle); err != nil {
+		return err
+	}
+	e.caBundle = TrustedCABundle
+	return nil
+}
+
+// readAll is the whole of path in the environment.
+func (e *Env) readAll(ctx context.Context, path string) ([]byte, error) {
+	file, err := e.ReadFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
 }
 
 // ID is the environment's ID in its atespace.
@@ -350,6 +419,11 @@ func (e *Env) Start(ctx context.Context, process Process) (*Proc, error) {
 	}
 	if e.client.options.TrustBundle != "" && len(e.credentials) > 0 {
 		env["NODE_EXTRA_CA_CERTS"] = e.client.options.TrustBundle
+	}
+	if e.caBundle != "" {
+		for _, name := range caBundleEnv {
+			env[name] = e.caBundle
+		}
 	}
 	request := &ateenvv1alpha.StartProcessRequest{Command: process.Command, Cwd: process.Cwd, Env: env, Stdin: process.Stdin}
 	if process.Timeout > 0 {

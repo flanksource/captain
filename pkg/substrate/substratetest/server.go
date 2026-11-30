@@ -55,6 +55,9 @@ type Server struct {
 	// ListPageSize, when positive, caps every ListActors and ListWorkers page, so a client has to
 	// page.
 	ListPageSize int
+	// ImageFiles are the files, by absolute path, every environment created starts with, as its
+	// image and the template's mounts give them.
+	ImageFiles map[string]string
 
 	envAddr, controlAddr string
 	root                 string
@@ -253,10 +256,20 @@ func (e environments) CreateEnvironment(_ context.Context, req *ateenvv1alpha.Cr
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	s.envs[key] = &Environment{
+	env := &Environment{
 		ID: req.GetId(), Atespace: req.GetAtespace(), Template: req.GetTemplate().GetName(),
 		Dir: dir, Created: time.Now(), processes: map[string]*process{},
 	}
+	for name, content := range s.ImageFiles {
+		path := env.path(name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	s.envs[key] = env
 	return &ateenvv1alpha.CreateEnvironmentResponse{}, nil
 }
 

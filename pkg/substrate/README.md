@@ -17,9 +17,12 @@ is deleted. Everything the policy doesn't name is denied:
 - `Egress.Credentials`: hosts reached over HTTPS, where the egress gateway replaces a header with
   the credential a URI names (`ate-secret://…`), which the cluster's credential provider
   resolves. The key never enters the environment. A process gets `Placeholder` in the
-  credential's `Env` variable instead, and the gateway's CA in `NODE_EXTRA_CA_CERTS` when
-  `Options.TrustBundle` names where the template mounts it. `CredentialFor(provider, auth)` gives
-  the host, header and variable of the keys captain knows.
+  credential's `Env` variable, when it has one, instead. When `Options.TrustBundle` names where
+  the template mounts the gateway's CA, a process gets it in `NODE_EXTRA_CA_CERTS`, and
+  `TrustedCABundle`, the image's CAs with the gateway's, in `SSL_CERT_FILE`, `GIT_SSL_CAINFO`,
+  `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE`. A credential's host on 443 is left out of
+  `Egress.Passthrough`, since the gateway decrypts it. `CredentialFor(provider, auth)` gives the
+  host, header and variable of the keys captain knows.
 
 An `Env` moves files in and out (`WriteFile`, `ReadFile`, both streamed) and starts processes
 (`Start`). A `Proc` follows its output, interleaved (`Output`) or one stream at a time (`Stdout`,
