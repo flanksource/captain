@@ -26,6 +26,7 @@ import (
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/promptrun/remoterun"
 	"github.com/flanksource/captain/pkg/substrate"
+	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -554,9 +555,12 @@ func (o *outputLog) wait() {
 	}
 }
 
-// gitOutput runs git in dir with the caller's git environment scrubbed, as git-agent runs it.
+// gitOutput runs git in dir with the caller's git environment scrubbed, as git-agent runs it. A git
+// whose context ends, as a stopped or timed-out run's does, is asked to stop, so it removes the lock
+// files it holds in serve's repository, and is killed only if it doesn't.
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	commonsgit.StopOnCancel(cmd)
 	cmd.Dir = dir
 	cmd.Env = gitagent.ScrubGitEnv(os.Environ())
 	var stderr bytes.Buffer
