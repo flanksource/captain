@@ -266,6 +266,9 @@ func (e *Env) readAll(ctx context.Context, path string) ([]byte, error) {
 // ID is the environment's ID in its atespace.
 func (e *Env) ID() string { return e.id }
 
+// Atespace is the atespace the environment is in.
+func (e *Env) Atespace() string { return e.client.options.Atespace }
+
 // Actor is the environment's SPIFFE ID, which the egress gateway names it by.
 func (e *Env) Actor() string { return SPIFFEID(e.client.options.Atespace, e.id) }
 
