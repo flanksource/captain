@@ -44,6 +44,31 @@ func TestListActorsListsOneAtespaceOrEveryAtespace(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), all[0].Created, time.Minute)
 }
 
+func TestGetActorReportsWhereAnActorRunsAndWhatItWasSnapshottedAs(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server)
+	_, err := client.Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	placed := substrate.Actor{
+		State: "running", Worker: "pool-a-0", Pool: "pool-a", Node: "node-1",
+		AssignedNode: "node-1", WorkerPod: "worker-pool-a-0", WorkerNamespace: "ate-workers", SandboxRuntime: "gvisor",
+		Generation: 3, SourceTag: "golden",
+		Snapshots: []substrate.Snapshot{{Generation: 2, Locality: "node-1", Durable: true}, {Generation: 3, Locality: "node-1"}},
+	}
+	server.Place("ate-env", "run-1", placed)
+
+	actor, err := client.GetActor(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, placed.AssignedNode, actor.AssignedNode)
+	assert.Equal(t, placed.WorkerPod, actor.WorkerPod)
+	assert.Equal(t, placed.WorkerNamespace, actor.WorkerNamespace)
+	assert.Equal(t, placed.SandboxRuntime, actor.SandboxRuntime)
+	assert.Equal(t, placed.Generation, actor.Generation)
+	assert.Equal(t, placed.SourceTag, actor.SourceTag)
+	assert.Equal(t, placed.Snapshots, actor.Snapshots)
+}
+
 func TestListWorkersReportsTheirCapacityAndWhatActorsUse(t *testing.T) {
 	server := substratetest.Start(t)
 	server.ListPageSize = 1
