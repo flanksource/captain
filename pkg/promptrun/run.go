@@ -34,6 +34,15 @@ import (
 	"github.com/flanksource/commons/logger"
 )
 
+// EnvironmentEvent is one thing that happened to a whole run's environment: Kind names it (such as
+// created, workspace, commits, exited, stopped, deleted), Message says it to a person, and Data
+// holds its details. Data never holds a secret.
+type EnvironmentEvent struct {
+	Kind    string
+	Message string
+	Data    map[string]any
+}
+
 // Input is everything one run needs.
 type Input struct {
 	// Resolved is the rendered prompt's spec and the layer trace it was resolved
@@ -76,6 +85,10 @@ type Input struct {
 	// program's own log, for a caller that shows it; nil leaves it to the
 	// sandbox, which keeps a log of its own.
 	EnvironmentOutput io.Writer
+	// OnEnvironmentEvent receives what happens to a whole run's environment as it happens: created
+	// or opened, the workspace written into it, the commits brought back, the program's exit, and
+	// whether the environment was deleted or kept. nil drops them.
+	OnEnvironmentEvent func(EnvironmentEvent)
 	// OnTranscript receives a whole run's transcript files as its agent writes
 	// them in its environment, each whole as it is now: source is the agent
 	// (claude, codex) and name the file's path under that agent's transcript

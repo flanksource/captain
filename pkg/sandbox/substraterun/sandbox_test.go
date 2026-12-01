@@ -264,6 +264,47 @@ func TestAWholeRunOnSubstrateComesBackAsABranch(t *testing.T) {
 	assert.Equal(t, `{"type":"user"}`+"\n", string(transcript))
 }
 
+func TestAWholeRunReportsWhatHappensToItsEnvironment(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	var events []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { events = append(events, event) }
+
+	result, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	kinds := make([]string, len(events))
+	for index, event := range events {
+		kinds[index] = event.Kind
+		assert.NotEmpty(t, event.Message, event.Kind)
+	}
+	require.Equal(t, []string{"created", "workspace", "commits", "deleted"}, kinds)
+	environment := events[0].Data["environment"]
+	assert.Regexp(t, `^captain-run-[0-9a-f]{12}$`, environment)
+	assert.Equal(t, "ate-env", events[0].Data["atespace"])
+	assert.Equal(t, "captain-runner", events[0].Data["template"])
+	worktree := result.Response.Workspace.Worktree
+	assert.Equal(t, worktree.Setup, events[1].Data["commit"], "the run starts from the snapshot of the caller's work")
+	assert.Greater(t, events[1].Data["bundleBytes"], int64(0))
+	assert.Equal(t, map[string]any{"branch": worktree.Branch, "head": worktree.Head}, events[2].Data)
+	assert.Equal(t, environment, events[3].Data["environment"])
+}
+
+func TestARunThatEndsWithoutAResultReportsItsExit(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("exit without a result")
+	var exits []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "exited" {
+			exits = append(exits, event)
+		}
+	}
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	require.Len(t, exits, 1)
+	assert.Equal(t, 3, exits[0].Data["code"])
+}
+
 func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 	home := "/home/me"
 	path, err := transcriptPath(home, "codex", "2026/11/04/rollout-1.jsonl")
