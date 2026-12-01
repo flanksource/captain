@@ -25,9 +25,91 @@ export type UseSessionChatOptions = {
   initialState?: ChatStateFrame;
   clearOnTerminal?: boolean;
   onTerminal?: () => Promise<unknown>;
+  /** The session's persisted transcript, which a message delivered to an
+   *  external live session reaches only once its provider writes it. */
+  transcript?: SessionUIMessage[];
   initialPermissionMode?: SpecPermissionMode;
   permissionModes?: SpecPermissionMode[];
 };
+
+/** How often the transcript is refreshed while a channel-delivered message
+ *  waits for its provider to write it and a reply. */
+export const DELIVERY_REFRESH_MS = 2_000;
+
+/** A message an external live session accepted. `seen` copies of its text were
+ *  already in the transcript when it was sent and belong to earlier messages;
+ *  `claim` keys the transcript message it has matched since. */
+export type DeliveredMessage = { id: string; text: string; seen: number; claim?: string };
+
+/** Splits pending deliveries into those the transcript now holds, followed by
+ *  a message the agent wrote after them, and those still waiting. Providers
+ *  file a message under their own id and may wrap its text, so each delivery
+ *  claims a distinct user message holding its text, in send order, preferring
+ *  an exact copy over a wrapped one. `reserved` keys the messages earlier
+ *  settled deliveries claimed, and is returned with this call's additions so
+ *  no later delivery settles against them. */
+export function settleDeliveries(
+  transcript: SessionUIMessage[] | undefined,
+  delivered: DeliveredMessage[],
+  reserved: ReadonlySet<string> = new Set(),
+): { settled: Set<string>; pending: DeliveredMessage[]; reserved: Set<string> } {
+  const messages = transcript ?? [];
+  const keys = messages.map(transcriptKey);
+  const taken = new Set(reserved);
+  const claims = new Map<string, number>();
+  for (const item of delivered) {
+    const index = item.claim === undefined ? -1 : keys.indexOf(item.claim);
+    if (index === -1 || taken.has(item.claim!)) continue;
+    taken.add(item.claim!);
+    claims.set(item.id, index);
+  }
+  for (const exact of [true, false]) {
+    for (const item of delivered) {
+      if (claims.has(item.id)) continue;
+      const index = deliveredTextIndexes(messages, item.text)
+        .slice(item.seen)
+        .find((candidate) => !taken.has(keys[candidate]!) && (!exact || holdsExactText(messages[candidate]!, item.text)));
+      if (index === undefined) continue;
+      taken.add(keys[index]!);
+      claims.set(item.id, index);
+    }
+  }
+  const settled = new Set<string>();
+  const pending: DeliveredMessage[] = [];
+  const nextReserved = new Set(reserved);
+  for (const item of delivered) {
+    const index = claims.get(item.id);
+    const claim = index === undefined ? undefined : keys[index];
+    if (index !== undefined && messages.slice(index + 1).some((message) => message.role !== "user")) {
+      settled.add(item.id);
+      nextReserved.add(claim!);
+    } else {
+      pending.push({ ...item, claim });
+    }
+  }
+  return { settled, pending, reserved: nextReserved };
+}
+
+function transcriptKey(message: SessionUIMessage, index: number) {
+  return message.id ?? `#${index}`;
+}
+
+function holdsExactText(message: SessionUIMessage, text: string) {
+  return message.parts.some((part) => part.type === "text" && part.text?.trim() === text.trim());
+}
+
+function deliveredTextIndexes(
+  transcript: SessionUIMessage[] | undefined,
+  text: string,
+): number[] {
+  const needle = text.trim();
+  return (transcript ?? []).flatMap((message, index) =>
+    message.role === "user" &&
+    message.parts.some((part) => part.type === "text" && part.text?.includes(needle))
+      ? [index]
+      : [],
+  );
+}
 
 /** Picks the permission mode a not-yet-live session should start selected on:
  *  the caller's initial mode when the runtime still honours it, else
@@ -54,8 +136,53 @@ export function useSessionChat(options: UseSessionChatOptions) {
       options.permissionModes,
     ),
   );
+  // A posture is sent only once it is known — recorded on the session, picked,
+  // or carried over from a live run — because a session that is still live
+  // refuses any posture it is not already running under.
+  const [permissionModeKnown, setPermissionModeKnown] = useState(
+    () =>
+      Boolean(options.initialPermissionMode) &&
+      selectInitialPermissionMode(options.initialPermissionMode, options.permissionModes) ===
+        options.initialPermissionMode,
+  );
+  const [delivered, setDelivered] = useState<DeliveredMessage[]>([]);
+  // Transcript copies settled deliveries claimed, kept so a later message with
+  // the same text never settles against them.
+  const reservedCopies = useRef<ReadonlySet<string>>(new Set());
   const terminalHandled = useRef<string | undefined>(undefined);
   const stream = usePromptRunStream(activeRunID);
+  const onTerminal = useRef(options.onTerminal);
+  onTerminal.current = options.onTerminal;
+  const transcript = useRef(options.transcript);
+  transcript.current = options.transcript;
+
+  const refreshDelivered = useCallback(() => {
+    void onTerminal.current?.().catch((error: unknown) =>
+      setActionError(`Message accepted. Could not refresh the session. ${errorMessage(error)}`),
+    );
+  }, []);
+
+  // A delivered message stays visible until the transcript holds it and a
+  // reply, refreshed meanwhile: nothing else refetches an external session.
+  useEffect(() => {
+    if (delivered.length === 0) return;
+    const result = settleDeliveries(options.transcript, delivered, reservedCopies.current);
+    reservedCopies.current = result.reserved;
+    const pending = new Map(result.pending.map((item) => [item.id, item]));
+    const claimed = delivered.some((item) => pending.has(item.id) && pending.get(item.id)!.claim !== item.claim);
+    if (result.settled.size === 0 && !claimed) return;
+    setOptimistic((current) => current.filter((item) => !item.id || !result.settled.has(item.id)));
+    setDelivered((current) =>
+      current.flatMap((item) => (result.settled.has(item.id) ? [] : [pending.get(item.id) ?? item])),
+    );
+  }, [delivered, options.transcript]);
+
+  const awaitingDelivery = delivered.length > 0;
+  useEffect(() => {
+    if (!awaitingDelivery) return;
+    const timer = setInterval(refreshDelivered, DELIVERY_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [awaitingDelivery, refreshDelivered]);
 
   useEffect(() => {
     if (options.initialRunID) setActiveRunID(options.initialRunID);
@@ -119,8 +246,11 @@ export function useSessionChat(options: UseSessionChatOptions) {
 
   // The next resumed run should continue in whatever posture the live run ended on.
   useEffect(() => {
-    if (livePermissionMode) setLocalPermissionMode(livePermissionMode);
+    if (!livePermissionMode) return;
+    setLocalPermissionMode(livePermissionMode);
+    setPermissionModeKnown(true);
   }, [livePermissionMode]);
+  const sessionPermissionMode = permissionModeKnown ? permissionMode : undefined;
 
   const send = useCallback(
     async (text: string) => {
@@ -128,6 +258,9 @@ export function useSessionChat(options: UseSessionChatOptions) {
       const message = userMessage(messageID, text);
       setOptimistic((current) => mergeSessionMessages(current, [message]));
       setActionError(undefined);
+      // Counted before sending, so a copy written while the request is in
+      // flight counts as this message's.
+      const seen = deliveredTextIndexes(transcript.current, text).length;
       try {
         const sessionID = options.sessionID ?? stream.summary?.sessionId;
         const active =
@@ -151,7 +284,7 @@ export function useSessionChat(options: UseSessionChatOptions) {
               `/api/captain/sessions/${encodeURIComponent(sessionID)}/message`,
               text,
               messageID,
-              permissionMode,
+              sessionPermissionMode,
             );
           }
         } else {
@@ -160,10 +293,14 @@ export function useSessionChat(options: UseSessionChatOptions) {
             `/api/captain/sessions/${encodeURIComponent(sessionID)}/message`,
             text,
             messageID,
-            permissionMode,
+            sessionPermissionMode,
           );
         }
-        if (response.runId !== activeRunID) {
+        if (response.channel) {
+          setActiveRunID(undefined);
+          setDelivered((current) => [...current, { id: messageID, text, seen }]);
+          refreshDelivered();
+        } else if (response.runId !== activeRunID) {
           terminalHandled.current = undefined;
           setActiveRunID(response.runId);
         }
@@ -177,7 +314,8 @@ export function useSessionChat(options: UseSessionChatOptions) {
     [
       activeRunID,
       options.sessionID,
-      permissionMode,
+      refreshDelivered,
+      sessionPermissionMode,
       stream.status,
       stream.summary?.sessionId,
     ],
@@ -187,6 +325,7 @@ export function useSessionChat(options: UseSessionChatOptions) {
     async (mode: SpecPermissionMode) => {
       if (!isLiveRun) {
         setLocalPermissionMode(mode);
+        setPermissionModeKnown(true);
         return;
       }
       if (!activeRunID) return;
