@@ -438,17 +438,32 @@ func (env *Environment) actorMessage() *ateapipb.Actor {
 	if env.actor.State != "" {
 		state = ateapipb.ActorState(ateapipb.ActorState_value["ACTOR_STATE_"+strings.ToUpper(env.actor.State)])
 	}
-	actorStatus := &ateapipb.ActorStatus{State: state}
+	actorStatus := &ateapipb.ActorStatus{State: state, AssignedNode: env.actor.AssignedNode, LastAssignedGeneration: int32(env.actor.Generation)}
 	if env.actor.Worker != "" {
 		actorStatus.WorkerAssignment = &ateapipb.WorkerAssignment{
 			Worker: &ateapipb.ObjectRef{Name: env.actor.Worker}, WorkerPool: env.actor.Pool, NodeName: env.actor.Node,
+			WorkerPod: env.actor.WorkerPod, WorkerNamespace: env.actor.WorkerNamespace,
+		}
+		if env.actor.SandboxRuntime != "" {
+			actorStatus.WorkerAssignment.SandboxRuntime = &ateapipb.ActorSandboxRuntime{SandboxClass: env.actor.SandboxRuntime}
 		}
 	}
-	return &ateapipb.Actor{
+	for _, snapshot := range env.actor.Snapshots {
+		message := &ateapipb.Snapshot{Generation: int32(snapshot.Generation), Locality: snapshot.Locality}
+		if snapshot.Durable {
+			message.DurableSnapshot = &ateapipb.SnapshotStorage{State: ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED}
+		}
+		actorStatus.Snapshots = append(actorStatus.Snapshots, message)
+	}
+	actor := &ateapipb.Actor{
 		Metadata:      &ateapipb.ResourceMetadata{Atespace: env.Atespace, Name: env.ID, CreateTime: timestamppb.New(env.Created)},
 		ActorTemplate: &ateapipb.ObjectRef{Atespace: env.Atespace, Name: env.Template},
 		Status:        actorStatus,
 	}
+	if env.actor.SourceTag != "" {
+		actor.SourceTag = &ateapipb.ObjectRef{Atespace: env.Atespace, Name: env.actor.SourceTag}
+	}
+	return actor
 }
 
 // ListWorkers lists the workers added with AddWorker, in the order they were added, a page at a

@@ -132,6 +132,11 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		}
 	}
 
+	report := func(kind, message string, data map[string]any) {
+		if in.OnEnvironmentEvent != nil {
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: kind, Message: message, Data: data})
+		}
+	}
 	client, err := substrate.Dial(s.options.client)
 	if err != nil {
 		return promptrun.Result{}, err
@@ -141,20 +146,41 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	defer output.wait()
-	if !s.options.keep {
-		defer func() {
-			if err := env.Delete(context.WithoutCancel(ctx)); err != nil {
-				logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", run, err)
-			}
-		}()
+	if s.options.keep {
+		report("opened", "opened kept environment "+env.ID(), map[string]any{"environment": env.ID(), "atespace": env.Atespace()})
+	} else {
+		report("created", "created environment "+env.ID(), map[string]any{
+			"environment": env.ID(), "atespace": env.Atespace(), "template": s.options.client.Template,
+		})
 	}
+	defer output.wait()
+	defer func() {
+		if s.options.keep {
+			report("kept", "left environment "+env.ID()+" running for the next run", map[string]any{"environment": env.ID()})
+			return
+		}
+		if err := env.Delete(context.WithoutCancel(ctx)); err != nil {
+			logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", run, err)
+			report("delete-failed", "deleting environment "+env.ID()+" failed, so it is left behind until it is swept",
+				map[string]any{"environment": env.ID(), "error": err.Error()})
+			return
+		}
+		report("deleted", "deleted environment "+env.ID(), map[string]any{"environment": env.ID()})
+	}()
 	if err := writeFile(ctx, env, TaskFile, bytes.NewReader(task)); err != nil {
 		return promptrun.Result{}, err
 	}
 	if err := writeBundle(ctx, env, workspace); err != nil {
 		return promptrun.Result{}, err
 	}
+	written := map[string]any{"repository": repo, "base": start.base, "commit": start.setup, "runDirectory": "created"}
+	if s.options.keep {
+		written["runDirectory"] = "reused"
+	}
+	if info, err := os.Stat(workspace); err == nil {
+		written["bundleBytes"] = info.Size()
+	}
+	report("workspace", "wrote the workspace at "+start.setup+" into environment "+env.ID(), written)
 	process := substrate.Process{Command: s.options.command, Cwd: RunDir, Env: s.options.env, Stdin: true, Timeout: lifetime}
 	proc, err := env.Start(ctx, process)
 	if err != nil {
@@ -185,17 +211,26 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		if killErr := proc.Kill(context.WithoutCancel(ctx)); killErr != nil {
 			logger.Warnf("substrate run %s stopped, but killing it failed: %v", run, killErr)
 		}
+		report("stopped", "the run was stopped: "+context.Cause(ctx).Error(), map[string]any{"reason": context.Cause(ctx).Error()})
 		return result, fmt.Errorf("substrate run %s stopped: %w", run, context.Cause(ctx))
 	}
 	if errors.Is(err, remoterun.ErrNoResult) {
 		code, waitErr := proc.Wait(ctx)
+		if waitErr == nil {
+			report("exited", fmt.Sprintf("the run's program exited %d without a result", code), map[string]any{"code": code})
+		}
 		if waitErr != nil {
 			return result, fmt.Errorf("substrate run %s ended without a result, and its exit code is unknown (%v); its output %s", run, waitErr, output.where())
 		}
 		return result, fmt.Errorf("substrate run %s exited %d without a result; its output %s", run, code, output.where())
 	}
-	if fetchErr := fetchCommits(ctx, env, repo, run, firstNonEmpty(s.options.branch, branch(run)), start, &result); fetchErr != nil {
+	into := firstNonEmpty(s.options.branch, branch(run))
+	head, fetchErr := fetchCommits(ctx, env, repo, run, into, start, &result)
+	if fetchErr != nil {
 		return result, errors.Join(err, fetchErr)
+	}
+	if head != "" {
+		report("commits", "brought the run's commits back on "+into+" at "+head, map[string]any{"branch": into, "head": head})
 	}
 	return result, err
 }
@@ -410,22 +445,23 @@ func writeBundle(ctx context.Context, env *substrate.Env, bundle string) error {
 	return writeFile(ctx, env, WorkspaceBundle, file)
 }
 
-// fetchCommits fetches what the run committed into repo as branch into, and points the result's
-// workspace at that branch. A run that committed nothing leaves no branch.
-func fetchCommits(ctx context.Context, env *substrate.Env, repo, run, into string, start start, result *promptrun.Result) error {
+// fetchCommits fetches what the run committed into repo as branch into, points the result's
+// workspace at that branch, and returns the branch's head. A run that committed nothing leaves no
+// branch, and no head.
+func fetchCommits(ctx context.Context, env *substrate.Env, repo, run, into string, start start, result *promptrun.Result) (string, error) {
 	file, err := env.ReadFile(ctx, path.Join(RunDir, CommitsBundle))
 	if err == nil {
 		err = saveBundle(ctx, file, repo, run, into)
 	}
 	if status.Code(err) == codes.NotFound {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("bring back the commits of substrate run %s: %w", run, err)
+		return "", fmt.Errorf("bring back the commits of substrate run %s: %w", run, err)
 	}
 	head, err := gitOutput(ctx, repo, "rev-parse", "refs/heads/"+into)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if result.Response == nil {
 		result.Response = &api.Response{}
@@ -442,7 +478,7 @@ func fetchCommits(ctx context.Context, env *substrate.Env, repo, run, into strin
 	}
 	workspace.Cwd, workspace.Repo, workspace.Worktree = repo, repo, &worktree
 	result.Response.Workspace = &workspace
-	return nil
+	return head, nil
 }
 
 // saveBundle fetches the commits bundle file holds into repo as branch into.

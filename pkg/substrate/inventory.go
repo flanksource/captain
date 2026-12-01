@@ -30,6 +30,28 @@ type Actor struct {
 	Node   string `json:"node,omitempty"`
 	// Crash is why a crashed actor crashed, as Substrate says; empty otherwise.
 	Crash string `json:"crash,omitempty"`
+	// AssignedNode is the node Substrate assigned the actor to, which it keeps while suspended so
+	// it resumes where its snapshot is.
+	AssignedNode string `json:"assignedNode,omitempty"`
+	// WorkerPod and WorkerNamespace are the Kubernetes pod of the worker the actor runs on, and its
+	// namespace; SandboxRuntime is the sandbox class it runs in, such as gvisor or microvm.
+	WorkerPod       string `json:"workerPod,omitempty"`
+	WorkerNamespace string `json:"workerNamespace,omitempty"`
+	SandboxRuntime  string `json:"sandboxRuntime,omitempty"`
+	// Generation is the snapshot generation the actor was last assigned to a worker from.
+	Generation int `json:"generation,omitempty"`
+	// SourceTag is the snapshot tag the actor was created from; empty when it wasn't.
+	SourceTag string `json:"sourceTag,omitempty"`
+	// Snapshots are the actor's snapshots, oldest first.
+	Snapshots []Snapshot `json:"snapshots,omitempty"`
+}
+
+// Snapshot is one snapshot of an actor: its generation, the node holding it, and whether it was
+// also stored durably, so the actor can resume elsewhere.
+type Snapshot struct {
+	Generation int    `json:"generation"`
+	Locality   string `json:"locality,omitempty"`
+	Durable    bool   `json:"durable,omitempty"`
 }
 
 // Worker is one of substrate's workers, the pods that actors run on. Name is Substrate's name for
@@ -95,7 +117,16 @@ func actorOf(actor *ateapipb.Actor) Actor {
 		Atespace: metadata.GetAtespace(), Name: metadata.GetName(), Template: actor.GetActorTemplate().GetName(),
 		State:  stateName(status.GetState().String(), "ACTOR_STATE_"),
 		Worker: assignment.GetWorker().GetName(), Pool: assignment.GetWorkerPool(), Node: assignment.GetNodeName(),
-		Crash: status.GetCrash().GetMessage(),
+		Crash:        status.GetCrash().GetMessage(),
+		AssignedNode: status.GetAssignedNode(), WorkerPod: assignment.GetWorkerPod(), WorkerNamespace: assignment.GetWorkerNamespace(),
+		SandboxRuntime: assignment.GetSandboxRuntime().GetSandboxClass(), Generation: int(status.GetLastAssignedGeneration()),
+		SourceTag: actor.GetSourceTag().GetName(),
+	}
+	for _, snapshot := range status.GetSnapshots() {
+		read.Snapshots = append(read.Snapshots, Snapshot{
+			Generation: int(snapshot.GetGeneration()), Locality: snapshot.GetLocality(),
+			Durable: snapshot.GetDurableSnapshot().GetState() == ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED,
+		})
 	}
 	if metadata.GetCreateTime() != nil {
 		read.Created = metadata.GetCreateTime().AsTime()
