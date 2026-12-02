@@ -246,7 +246,10 @@ func (p *Plugin) Post(hc *agent.HookContext, _ agent.Phase) error {
 	cleanup, ws, moved, wt := p.prepared.Cleanup, p.prepared.Workspace, p.relocation, p.worktree
 	p.prepared, p.relocation, p.worktree = nil, nil, nil
 	if wt != nil {
-		if err := teardownWorktree(dbcontext.NewContext(hc), ws, wt, moved, cleanup); err != nil {
+		// Succeeded: the loop ran, verification passed and no earlier Post hook (a
+		// workflow.after landing step such as a promote or a push) failed.
+		succeeded := !hc.Failed && hc.Verified && hc.PostErr == nil
+		if err := teardownWorktree(dbcontext.NewContext(hc), ws, wt, moved, cleanup, succeeded); err != nil {
 			return err
 		}
 		hc.Notify("%s", teardownNotice(wt))
