@@ -45,9 +45,12 @@ type WorktreeState struct {
 	KeptReason string   `json:"keptReason,omitempty" yaml:"keptReason,omitempty"`
 	Dirty      []string `json:"dirty,omitempty" yaml:"dirty,omitempty"`
 	// Removed is set when teardown removed the worktree; BranchDeleted when it
-	// also deleted a branch that held nothing past Setup.
-	Removed       bool `json:"removed,omitempty" yaml:"removed,omitempty"`
-	BranchDeleted bool `json:"branchDeleted,omitempty" yaml:"branchDeleted,omitempty"`
+	// also deleted the branch: one that held nothing past Setup, or, after a run
+	// that succeeded, one whose every commit another ref holds (a landed
+	// promote, a pushed rebase). BranchKeptReason says why such a prune kept it.
+	Removed          bool   `json:"removed,omitempty" yaml:"removed,omitempty"`
+	BranchDeleted    bool   `json:"branchDeleted,omitempty" yaml:"branchDeleted,omitempty"`
+	BranchKeptReason string `json:"branchKeptReason,omitempty" yaml:"branchKeptReason,omitempty"`
 }
 
 // WorkspaceRecord is the durable projection of a run's Workspace: where it ran,
