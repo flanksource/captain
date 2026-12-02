@@ -245,6 +245,28 @@ func mergeHostMetadata(metadata, host map[string]any) error {
 	return nil
 }
 
+// RecordHostMetadata merges a host's own facts about a run it learned after
+// admitting it (where a remote sandbox ran it, say) into the run's metadata,
+// as Recording.Metadata does at admission. Each key replaces the one stored
+// under it, and a key the host leaves out is kept; a key Captain records
+// itself is refused, writing nothing. A finished run still takes them.
+func RecordHostMetadata(ctx context.Context, db *database.DB, runID uuid.UUID, metadata map[string]any) error {
+	host := map[string]any{}
+	if err := mergeHostMetadata(host, metadata); err != nil {
+		return err
+	}
+	if len(host) == 0 {
+		return nil
+	}
+	_, err := updateRun(ctx, db, runID, func(*database.PromptRun) (database.UpdatePromptRunInput, bool) {
+		return database.UpdatePromptRunInput{Metadata: &host}, true
+	})
+	if err != nil {
+		return fmt.Errorf("promptrun: record host metadata on run %s: %w", runID, err)
+	}
+	return nil
+}
+
 func jsonObject(what string, value any) (map[string]any, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {

@@ -547,6 +547,40 @@ var _ = Describe("a recorded prompt run", func() {
 		})
 	})
 
+	Describe("RecordHostMetadata, for a host that learns facts about a run after admitting it", func() {
+		It("merges the host's keys into the run's metadata, replacing each one it wrote before, even once the run finished", func(ctx SpecContext) {
+			rec := recording(nil)
+			rec.Metadata = map[string]any{"headSHA": "head-a", "sandbox": "pending"}
+			admitted, err := promptrun.Admit(ctx, promptrun.Input{Resolved: resolved, Record: rec})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = promptrun.Fail(ctx, db, admitted.ID, "sandbox exited")
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(promptrun.RecordHostMetadata(ctx, db, admitted.ID, map[string]any{
+				"sandbox": map[string]any{"worker": "worker-a", "exit": 1},
+			})).To(Succeed())
+
+			stored, err := db.GetPromptRun(ctx, admitted.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.Metadata).To(HaveKeyWithValue("sandbox", map[string]any{"worker": "worker-a", "exit": float64(1)}))
+			Expect(stored.Metadata).To(HaveKeyWithValue("headSHA", "head-a"), "a key the host leaves out is kept")
+			Expect(stored.Metadata["specTrace"]).To(HaveLen(2), "host metadata must not replace Captain's")
+		})
+
+		It("refuses a key Captain records, writing nothing", func(ctx SpecContext) {
+			admitted, err := promptrun.Admit(ctx, promptrun.Input{Resolved: resolved, Record: recording(nil)})
+			Expect(err).NotTo(HaveOccurred())
+
+			err = promptrun.RecordHostMetadata(ctx, db, admitted.ID, map[string]any{"sandbox": "a", "specTrace": "forged"})
+
+			Expect(err).To(MatchError(ContainSubstring(`"specTrace"`)))
+			stored, err := db.GetPromptRun(ctx, admitted.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.Metadata).NotTo(HaveKey("sandbox"))
+			Expect(stored.Version).To(Equal(admitted.Version))
+		})
+	})
+
 	Describe("Track, for a host whose run executes elsewhere", func() {
 		It("files the run live from the events and progress the host relays, then its finish", func(ctx SpecContext) {
 			rec := recording(nil)
