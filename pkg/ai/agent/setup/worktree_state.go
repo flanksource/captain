@@ -8,6 +8,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/exec"
 	dbcontext "github.com/flanksource/commons-db/context"
+	cdbgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons-db/workspace"
 )
 
@@ -106,7 +107,10 @@ func inspectWorktree(dir string) (branch, repo string, err error) {
 // A clean tree is removed, and its branch deleted when it holds nothing past
 // Setup: the setup snapshot alone is not work worth a branch — unless the run
 // continued on a branch that already existed, which is never the run's to delete.
-func teardownWorktree(ctx dbcontext.Context, ws *workspace.Workspace, wt *api.WorktreeState, moved *relocation, cleanup func() error) error {
+// A branch with commits is pruned only after a run that succeeded, and only
+// when another ref already holds every commit (commons-db's PruneBranch): a
+// landed promote or a pushed rebase leaves nothing the branch alone carries.
+func teardownWorktree(ctx dbcontext.Context, ws *workspace.Workspace, wt *api.WorktreeState, moved *relocation, cleanup func() error, succeeded bool) error {
 	retain := moved.retainReason()
 	head, err := git(wt.Path, "rev-parse", "HEAD")
 	if err != nil {
@@ -137,13 +141,24 @@ func teardownWorktree(ctx dbcontext.Context, ws *workspace.Workspace, wt *api.Wo
 		return nil
 	}
 	ahead, err := git(wt.Repo, "rev-list", "--count", wt.Setup+".."+wt.Head)
-	if err != nil || ahead != "0" {
+	if err != nil {
 		return err
 	}
-	if _, err := git(wt.Repo, "branch", "-D", wt.Branch); err != nil {
-		return err
+	if ahead == "0" {
+		if _, err := git(wt.Repo, "branch", "-D", wt.Branch); err != nil {
+			return err
+		}
+		wt.BranchDeleted = true
+		return nil
 	}
-	wt.BranchDeleted = true
+	if !succeeded {
+		return nil
+	}
+	pruned, err := cdbgit.PruneBranch(ctx, cdbgit.PruneBranchOptions{Repository: wt.Repo, Branch: wt.Branch})
+	if err != nil {
+		return fmt.Errorf("setup: prune branch %s: %w", wt.Branch, err)
+	}
+	wt.BranchDeleted, wt.BranchKeptReason = pruned.Removed, pruned.Reason
 	return nil
 }
 
@@ -154,6 +169,8 @@ func teardownNotice(wt *api.WorktreeState) string {
 		return fmt.Sprintf("[post-run] kept worktree %s on %s: %s", wt.Path, wt.Branch, wt.KeptReason)
 	case wt.BranchDeleted:
 		return fmt.Sprintf("[post-run] removed worktree %s; deleted branch %s", wt.Path, wt.Branch)
+	case wt.BranchKeptReason != "":
+		return fmt.Sprintf("[post-run] removed worktree %s; kept branch %s @ %s: %s", wt.Path, wt.Branch, shortSHA(wt.Head), wt.BranchKeptReason)
 	default:
 		return fmt.Sprintf("[post-run] removed worktree %s; branch %s @ %s", wt.Path, wt.Branch, shortSHA(wt.Head))
 	}
