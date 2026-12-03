@@ -146,12 +146,13 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
+	placed := map[string]any{"environment": env.ID(), "atespace": env.Atespace(), "spiffeID": env.Actor()}
+	where := placement(ctx, client, env, placed)
 	if s.options.keep {
-		report("opened", "opened kept environment "+env.ID(), map[string]any{"environment": env.ID(), "atespace": env.Atespace()})
+		report("opened", "opened kept environment "+env.ID()+where, placed)
 	} else {
-		report("created", "created environment "+env.ID(), map[string]any{
-			"environment": env.ID(), "atespace": env.Atespace(), "template": s.options.client.Template,
-		})
+		placed["template"] = s.options.client.Template
+		report("created", "created environment "+env.ID()+where, placed)
 	}
 	defer output.wait()
 	defer func() {
@@ -320,6 +321,29 @@ func runID() (string, error) {
 		return "", fmt.Errorf("name a substrate run: %w", err)
 	}
 	return hex.EncodeToString(id), nil
+}
+
+// placement adds to data the worker, pool, node, worker pod and sandbox runtime substrate placed
+// env's actor on, as it is now, and returns where that is for a person to read. An actor
+// substrate can't say the placement of runs on all the same, so it adds nothing.
+func placement(ctx context.Context, client *substrate.Client, env *substrate.Env, data map[string]any) string {
+	actor, err := client.GetActor(ctx, env.ID())
+	if err != nil {
+		logger.Warnf("environment %s runs, but where substrate placed it is unknown: %v", env.ID(), err)
+		return ""
+	}
+	for key, value := range map[string]string{
+		"worker": actor.Worker, "pool": actor.Pool, "node": actor.Node,
+		"workerPod": actor.WorkerPod, "workerNamespace": actor.WorkerNamespace, "sandboxRuntime": actor.SandboxRuntime,
+	} {
+		if value != "" {
+			data[key] = value
+		}
+	}
+	if actor.Worker == "" {
+		return ""
+	}
+	return " on worker " + actor.Worker + ", node " + actor.Node
 }
 
 func firstNonEmpty(values ...string) string {

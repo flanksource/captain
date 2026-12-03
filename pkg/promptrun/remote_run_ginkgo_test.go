@@ -156,6 +156,41 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 		Expect(admission.CWD).To(Equal("/workspace/src"), "the run started where the runner says it did")
 		Expect(admission.ProviderSessionID).To(Equal(providerSessionID), "the relayed events are observed")
 	})
+
+	It("files where a recorded run's environment ran, and the sandbox it was asked to run in", func(ctx SpecContext) {
+		db := openRecordDB()
+		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			spec := in.Resolved.Spec
+			// The environment is the run's boundary, so the run in it reports no sandbox.
+			spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
+			Expect(started(spec)).To(Succeed())
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "created", Message: "created environment captain-run-1",
+				Data: map[string]any{"environment": "captain-run-1", "atespace": "ate-env", "worker": "worker-a", "node": "node-a"}})
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "commits", Message: "brought the commits back",
+				Data: map[string]any{"branch": "captain/substrate/1", "head": "abc123"}})
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "deleted", Message: "deleted environment captain-run-1",
+				Data: map[string]any{"environment": "captain-run-1"}})
+			return promptrun.Result{Response: &api.Response{Text: "done"}, Passed: true}, nil
+		}
+		in := wholeRun()
+		in.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxSubstrate, Backend: "substrate-pool"}
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+		var heard []string
+		in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { heard = append(heard, event.Kind) }
+
+		result, err := promptrun.Run(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(heard).To(Equal([]string{"created", "commits", "deleted"}), "the caller still hears each event")
+		run, err := db.GetPromptRun(ctx, result.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.Metadata).To(HaveKeyWithValue("sandbox", map[string]any{
+			"kind": "substrate", "backend": "substrate-pool",
+			"environment": "captain-run-1", "atespace": "ate-env", "worker": "worker-a", "node": "node-a",
+			"branch": "captain/substrate/1", "head": "abc123",
+		}))
+		Expect(run.RenderedSpec).To(HaveKeyWithValue("sandbox", map[string]any{"mode": "substrate", "backend": "substrate-pool"}))
+	})
 })
 
 var _ = Describe("a sandbox kind that runs whole runs", func() {

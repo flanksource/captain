@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -49,6 +50,9 @@ type Recorder struct {
 	// that ended the run.
 	apiLog    *claude.SyntheticTranscript
 	apiFailed bool
+	// sandbox is what a whole run's environment events said of it, filed as the run's sandbox
+	// metadata.
+	sandbox map[string]any
 }
 
 func newRecorder(ctx context.Context, rec *Recording, run *database.PromptRun) *Recorder {
@@ -419,6 +423,26 @@ func (r *Recorder) Observe(iter int, ev ai.Event) {
 	phase := database.PromptRunPhaseGenerate
 	_, err := r.updateRun(func(run *database.PromptRun) (database.UpdatePromptRunInput, bool) {
 		return database.UpdatePromptRunInput{Phase: &phase}, !finishedRun(run.State)
+	})
+	r.keep(err)
+}
+
+// Environment files what a whole run's environment said of itself as the run's sandbox metadata:
+// the kind and backend of selection, the sandbox it runs in, with every detail event and the
+// events before it gave, a later detail replacing an earlier one of the same name.
+func (r *Recorder) Environment(selection api.SandboxConfig, event EnvironmentEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sandbox == nil {
+		r.sandbox = map[string]any{"kind": string(selection.Kind)}
+		if selection.Name != "" {
+			r.sandbox["backend"] = selection.Name
+		}
+	}
+	maps.Copy(r.sandbox, event.Data)
+	metadata := map[string]any{"sandbox": maps.Clone(r.sandbox)}
+	_, err := r.updateRun(func(*database.PromptRun) (database.UpdatePromptRunInput, bool) {
+		return database.UpdatePromptRunInput{Metadata: &metadata}, true
 	})
 	r.keep(err)
 }

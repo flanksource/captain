@@ -55,7 +55,9 @@ func remoteRunner(in Input) (RemoteRunner, func(), error) {
 }
 
 // runRemotely hands in to runner. A recorded run is filed from what the runner relays: started
-// with the spec it reports, and its events and verification progress as they arrive.
+// with the spec it reports, run in the sandbox the caller asked for rather than the none the
+// environment's own run has, its events and verification progress as they arrive, and what its
+// environment says of itself as the run's sandbox metadata.
 func runRemotely(ctx context.Context, in Input, runner RemoteRunner, model api.Model, rec *Recorder) (Result, error) {
 	started := func(api.Spec) error { return nil }
 	if rec != nil {
@@ -69,7 +71,18 @@ func runRemotely(ctx context.Context, in Input, runner RemoteRunner, model api.M
 				callerEvents(iter, ev)
 			}
 		}
-		started = func(spec api.Spec) error { return rec.Start(&spec, nil) }
+		callerEnvironment, selection := in.OnEnvironmentEvent, *in.Config.SandboxSelection
+		in.OnEnvironmentEvent = func(event EnvironmentEvent) {
+			rec.Environment(selection, event)
+			if callerEnvironment != nil {
+				callerEnvironment(event)
+			}
+		}
+		sandbox := in.Resolved.Spec.Sandbox
+		started = func(spec api.Spec) error {
+			spec.Sandbox = sandbox
+			return rec.Start(&spec, nil)
+		}
 	}
 	return runner.RunRemote(ctx, in, started)
 }
