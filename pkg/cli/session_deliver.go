@@ -68,7 +68,8 @@ func claudeMessagingEnvironment(ctx context.Context, pid int, startedAt *time.Ti
 }
 
 // RunSessionDeliver sends text into a live claude or codex session that captain
-// did not launch, through its messaging socket, cmux agent inbox or codex queue.
+// did not launch, through its messaging socket, cmux agent inbox or codex queue,
+// or into a synced Amp thread through Amp's API.
 // A session that is not live is a 409.
 func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver.Result, error) {
 	if strings.TrimSpace(opts.Text) == "" {
@@ -154,6 +155,10 @@ func liveSettingMatches(item SessionGetItem, channel deliver.Channel, setting, r
 // another session is refused.
 func liveDeliveryTarget(ctx context.Context, item SessionGetItem) (deliver.Target, error) {
 	source := resumeTargetOf(item).Source
+	// An Amp thread runs in its orb, not here: Amp's API is its channel.
+	if source == api.TranscriptSourceAmp {
+		return deliver.Target{Source: source, SessionID: item.ProviderSessionID}, nil
+	}
 	if (source == "claude" || source == "codex") && item.ProviderSessionID != "" {
 		processes, err := discoverSessionProcesses()
 		if err != nil {
