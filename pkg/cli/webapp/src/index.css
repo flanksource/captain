@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @source "./**/*.{ts,tsx}";
-@source "../../../../../clicky-ui/packages/ui/src/**/*.{ts,tsx}";
+@source "../node_modules/@flanksource/clicky-ui/dist/**/*.js";
 
 html,
 body,
