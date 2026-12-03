@@ -483,6 +483,10 @@ Patch:
 {{patch}}
 `} />
 
+## Frontmatter schema
+
+The frontmatter's JSON Schema is published as [`prompt.schema.json`](https://raw.githubusercontent.com/flanksource/captain/main/prompt.schema.json): the `api.Spec` fields plus the dotprompt blocks (`config`, `input`, `output`) and Captain's execution metadata (`name`, `description`, `runtimes`, `fanout`, `presets`, `hook`). A `.prompt` file is not YAML as a whole, so a `yaml-language-server` modeline cannot attach the schema; use it from tooling that extracts the frontmatter first. Frontmatter that contains Handlebars is YAML only after rendering; `captain lint promptfile` covers those files. Regenerate the schema with `task schemas:config`.
+
 ## Lint promptfiles
 
 Run `captain lint promptfile [paths...]` before executing a prompt. It checks frontmatter delimiters, YAML, Handlebars syntax, Captain declarations, structural options, hooks, and Picoschema, JSON Schema, or native TypeSafe output declarations. Validation does not execute the body, contact a model, resolve presets, or open a database. Body-only prompts and declarations that inherit their model remain valid.

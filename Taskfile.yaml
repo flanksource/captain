@@ -161,6 +161,11 @@ tasks:
       - go run ./hack/adapterresources resources -out .tmp/adapter-schemas
       - CAPTAIN_ADAPTER_RESOURCES=$PWD/.tmp/adapter-schemas go test -tags adapterresources -count=1 ./pkg/adapters
 
+  schemas:config:
+    desc: Regenerate captain.schema.json (~/.captain.yaml) and prompt.schema.json (.prompt frontmatter)
+    cmds:
+      - go run ./hack/genschemas
+
   test:fixtures:
     desc: Run gavel fixture tests
     deps: [build]
