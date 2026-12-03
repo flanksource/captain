@@ -123,6 +123,11 @@ func launchRendered(ctx context.Context, launch promptLaunch) (PromptRunResult, 
 	if rendered.ValidationError != "" {
 		return PromptRunResult{}, errors.New(rendered.ValidationError)
 	}
+	// A sandbox that runs whole runs is handed them only by promptrun.Run, which a chat's provider
+	// bypasses, and its environment can't resume a session for a follow-up: launch it as a run.
+	if chat && promptrun.RunsWhole(rendered.Config) {
+		chat, launch.Chat = false, false
+	}
 	if chat {
 		if rendered.Input.Prompt.HasSchema() {
 			return PromptRunResult{}, errors.New("chat mode does not support structured-output prompts")
