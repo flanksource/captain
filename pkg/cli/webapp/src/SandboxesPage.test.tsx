@@ -201,6 +201,64 @@ const AGENT_WHOAMI = {
   runtimes: [],
 };
 
+const SUBSTRATE_CATALOG = {
+  ...CATALOG,
+  kinds: [
+    ...CATALOG.kinds,
+    {
+      kind: "substrate",
+      description: "Run the whole run in an agent-substrate environment of its own",
+      capabilities: ["remote-run", "isolate-workspace", "egress-proxy"],
+      modes: ["api", "cli", "agent"],
+      backends: [{ name: "kind-substrate" }],
+    },
+  ],
+};
+
+const SUBSTRATE_VIEW = {
+  name: "kind-substrate",
+  settings: {
+    envAPI: "localhost:7777",
+    control: "localhost:8443",
+    template: "gavel-runner",
+    command: ["gavel", "runner", "run-task"],
+    credentials: [
+      {
+        provider: "anthropic",
+        auth: "oauth-token",
+        uri: "ate-secret://k8s.io/default/gavel-e2e/claude-oauth/key",
+      },
+    ],
+  },
+  cluster: {
+    atespace: "ate-env",
+    templates: [
+      { name: "default-template", cpuMillicores: 1000, memoryBytes: 1 << 30 },
+      { name: "gavel-runner", cpuMillicores: 2000, memoryBytes: 4 * (1 << 30) },
+    ],
+    environments: [
+      {
+        atespace: "ate-env",
+        name: "captain-run-abc",
+        template: "gavel-runner",
+        state: "running",
+        created: "2026-12-03T10:00:00Z",
+        node: "kind-worker",
+      },
+    ],
+    workers: [
+      {
+        name: "worker-1",
+        pool: "default-template-workerpool",
+        node: "kind-worker",
+        state: "active",
+        capacity: { cpuMillicores: 8000, memoryBytes: 16 * (1 << 30), actors: 10 },
+        allocated: { cpuMillicores: 2000, memoryBytes: 4 * (1 << 30), actors: 1 },
+      },
+    ],
+  },
+};
+
 function jsonResponse(body: unknown) {
   return {
     ok: true,
@@ -215,6 +273,9 @@ function stubFetch(overrides: Record<string, unknown> = {}) {
     const url = String(input);
     if (url.startsWith("/api/captain/sandboxes")) {
       return Promise.resolve(jsonResponse(overrides.catalog ?? CATALOG));
+    }
+    if (url.startsWith("/api/captain/sandbox/substrate/kind-substrate")) {
+      return Promise.resolve(jsonResponse(overrides.substrate ?? SUBSTRATE_VIEW));
     }
     if (url.includes("/sandbox/git-agent/tasks/")) {
       return Promise.resolve(
@@ -521,6 +582,70 @@ describe("SandboxesPage", () => {
     // A token with no expiry says so, rather than rendering "Invalid Date".
     expect(document.body.textContent).toContain("until it is revoked");
     expect(document.body.textContent).not.toContain("Invalid Date");
+  });
+});
+
+describe("SandboxesPage substrate", () => {
+  it("shows a substrate backend's settings, its cluster's templates, environments and workers", async () => {
+    const fetchMock = stubFetch({ catalog: SUBSTRATE_CATALOG });
+    renderPage();
+    await screen.findByText("captain-run-abc");
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).startsWith("/api/captain/sandbox/substrate/kind-substrate"),
+      ),
+    ).toBe(true);
+    // Settings, as ~/.captain.yaml spells them.
+    expect(screen.getByText("localhost:7777")).toBeTruthy();
+    expect(screen.getByText("gavel runner run-task")).toBeTruthy();
+    expect(
+      screen.getByText(/ate-secret:\/\/k8s\.io\/default\/gavel-e2e\/claude-oauth\/key/),
+    ).toBeTruthy();
+    // The template the backend's runs are created from is marked among the atespace's.
+    const runnerRow = screen.getByRole("row", { name: /gavel-runner 2 CPU/ });
+    expect(runnerRow.textContent).toContain("4 GiB");
+    expect(runnerRow.textContent).toContain("used by runs");
+    expect(
+      screen.getByRole("row", { name: /^default-template 1 CPU/ }).textContent,
+    ).not.toContain("used by runs");
+    // The environment, and the worker with what it has allocated of its capacity.
+    const environmentRow = screen.getByText("captain-run-abc").closest("tr");
+    expect(environmentRow?.textContent).toContain("running");
+    const workerRow = screen.getByText("worker-1").closest("tr");
+    expect(workerRow?.textContent).toContain("active");
+    expect(workerRow?.textContent).toContain("1 / 10");
+    expect(workerRow?.textContent).toContain("2 / 8 CPU");
+    expect(screen.getByText("Substrate backend kind-substrate")).toBeTruthy();
+  });
+
+  it("warns when the backend's template is not in its atespace", async () => {
+    stubFetch({
+      catalog: SUBSTRATE_CATALOG,
+      substrate: {
+        ...SUBSTRATE_VIEW,
+        settings: { ...SUBSTRATE_VIEW.settings, template: "captain-runner" },
+      },
+    });
+    renderPage();
+    const warning = await screen.findByText(
+      /Template captain-runner is not in atespace ate-env/,
+    );
+    expect(warning.closest("[role=alert]")).toBeTruthy();
+  });
+
+  it("still shows the settings when the cluster can't be read, with why", async () => {
+    stubFetch({
+      catalog: SUBSTRATE_CATALOG,
+      substrate: {
+        name: "kind-substrate",
+        settings: SUBSTRATE_VIEW.settings,
+        error: "list the actor templates of atespace ate-env: connection refused",
+      },
+    });
+    renderPage();
+    await screen.findByText(/connection refused/);
+    expect(screen.getByText("localhost:7777")).toBeTruthy();
+    expect(screen.queryByText("Environments")).toBeNull();
   });
 });
 

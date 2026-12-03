@@ -84,6 +84,53 @@ export function fetchSandboxCatalog(): Promise<SpecRuntimeSandboxCatalog> {
   return getJSON("/api/captain/sandboxes", "Failed to load sandboxes");
 }
 
+/** CPU, memory and actor slots, mirroring substrate.Resources. */
+export type SubstrateResources = {
+  cpuMillicores: number;
+  memoryBytes: number;
+  actors: number;
+};
+
+/**
+ * A substrate backend as serve shows it, mirroring cli.SubstrateBackendView:
+ * its settings in ~/.captain.yaml, and its cluster, or why it couldn't be read.
+ */
+export type SubstrateBackendView = {
+  name: string;
+  settings: Record<string, unknown>;
+  cluster?: {
+    atespace: string;
+    templates?: { name: string; cpuMillicores: number; memoryBytes: number }[];
+    environments?: {
+      atespace: string;
+      name: string;
+      template?: string;
+      state: string;
+      created?: string;
+      node?: string;
+      crash?: string;
+    }[];
+    workers?: {
+      name: string;
+      pool: string;
+      node: string;
+      state: string;
+      capacity: SubstrateResources;
+      allocated: SubstrateResources;
+    }[];
+  };
+  error?: string;
+};
+
+export function fetchSubstrateBackend(
+  backend: string,
+): Promise<SubstrateBackendView> {
+  return getJSON(
+    `/api/captain/sandbox/substrate/${encodeURIComponent(backend)}`,
+    "Failed to load the substrate backend",
+  );
+}
+
 export function fetchGitAgents(backend: string): Promise<GitAgent[]> {
   return getJSON(
     `/api/captain/sandbox/git-agent/agents?backend=${encodeURIComponent(backend)}`,
