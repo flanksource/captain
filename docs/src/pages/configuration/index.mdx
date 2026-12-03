@@ -9,6 +9,16 @@ section: Reference
 
 Captain reads saved defaults from `~/.captain.yaml`. Run `captain configure` for the interactive wizard, or select a provider to save its runtime defaults or credentials. Explicit request values take precedence over saved defaults.
 
+## Editor validation
+
+The file's JSON Schema is published as [`captain.schema.json`](https://raw.githubusercontent.com/flanksource/captain/main/captain.schema.json). Captain writes this modeline as the first line every time it saves the file, so YAML language servers offer completion and flag misspelled keys:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/flanksource/captain/main/captain.schema.json
+```
+
+The schema is generated from `captainconfig.Config`. After changing the config types, regenerate it with `task schemas:config`; a test fails while the committed file is stale.
+
 ## Configure a runtime
 
 ```sh

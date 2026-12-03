@@ -31,6 +31,7 @@ hack/*
 !hack/adapterresources/
 !hack/adapterdto/
 !hack/adapterbrowser/
+!hack/genschemas/
 .ok/
 .okignore
 .ginkgo/

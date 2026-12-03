@@ -1,0 +1,1885 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/flanksource/captain/main/prompt.schema.json",
+  "$ref": "#/$defs/Spec",
+  "$defs": {
+    "AWSConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "accessKey": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "secretKey": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "sessionToken": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "assumeRole": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "skipTLSVerify": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "AccessLevel": {
+      "type": "string",
+      "enum": [
+        "read-only",
+        "full"
+      ],
+      "description": "Portable access contract, compiled to each runtime's native dialect. read-only: the agent may read the workspace but cannot create, modify or delete files, spawn sub-agents, use third-party MCP servers, or obtain write access by approval. full: no access restriction, overriding a read-only intent from an earlier layer. Unset leaves every runtime unchanged."
+    },
+    "AfterStep": {
+      "properties": {
+        "when": {
+          "type": "string",
+          "enum": [
+            "onVerify",
+            "onSuccess",
+            "always"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "if": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "with": {
+          "type": "object"
+        },
+        "commands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "AttachmentRef": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "AzureConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "clientID": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "clientSecret": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "tenantID": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Batch": {
+      "properties": {
+        "size": {
+          "type": "integer"
+        },
+        "concurrency": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Budget": {
+      "properties": {
+        "cost": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxTurns": {
+          "type": "integer",
+          "maximum": 100,
+          "minimum": 0
+        },
+        "timeout": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CNRMConnection": {
+      "properties": {
+        "gke": {
+          "$ref": "#/$defs/GKEConnection"
+        },
+        "clusterResource": {
+          "type": "string"
+        },
+        "clusterResourceNamespace": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Checkout": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "since": {
+          "type": "string"
+        },
+        "dirty": {
+          "$ref": "#/$defs/Dirty"
+        },
+        "worktree": {
+          "$ref": "#/$defs/Worktree"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Commit": {
+      "properties": {
+        "on": {
+          "type": "string",
+          "enum": [
+            "turn",
+            "agent",
+            "run"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "commit",
+            "fixup",
+            "amend"
+          ]
+        },
+        "when": {
+          "type": "string",
+          "enum": [
+            "always",
+            "onSuccess",
+            "onVerify"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "anchor": {
+          "type": "string"
+        },
+        "squash": {
+          "type": "boolean"
+        },
+        "base": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "worktree",
+            "changed"
+          ]
+        },
+        "gates": {
+          "$ref": "#/$defs/CommitGateSpecs"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CommitGateSpecs": {
+      "oneOf": [
+        {
+          "items": {
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Registered gate name: secret-names, max-size, or a host's own."
+              },
+              "config": {
+                "type": "object",
+                "description": "Gate configuration, e.g. max-size's bytes."
+              }
+            },
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          },
+          "type": "array"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "cheap",
+            "full"
+          ]
+        }
+      ],
+      "description": "Gates each commit must pass. The excludes gate always runs. Retired level strings none, cheap and full are still accepted."
+    },
+    "ConfigMapKeySelector": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Dirty": {
+      "properties": {
+        "stash": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "EKSConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "accessKey": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "secretKey": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "sessionToken": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "assumeRole": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "skipTLSVerify": {
+          "type": "boolean"
+        },
+        "cluster": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "EnvVar": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "valueFrom": {
+          "$ref": "#/$defs/EnvVarSource"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "EnvVarSource": {
+      "properties": {
+        "serviceAccount": {
+          "type": "string"
+        },
+        "helmRef": {
+          "$ref": "#/$defs/HelmRefKeySelector"
+        },
+        "configMapKeyRef": {
+          "$ref": "#/$defs/ConfigMapKeySelector"
+        },
+        "secretKeyRef": {
+          "$ref": "#/$defs/SecretKeySelector"
+        },
+        "onePassword": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ExecConnections": {
+      "properties": {
+        "fromConfigItem": {
+          "type": "string"
+        },
+        "eksPodIdentity": {
+          "type": "boolean"
+        },
+        "serviceAccount": {
+          "type": "boolean"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/KubernetesConnection"
+        },
+        "aws": {
+          "$ref": "#/$defs/AWSConnection"
+        },
+        "gcp": {
+          "$ref": "#/$defs/GCPConnection"
+        },
+        "azure": {
+          "$ref": "#/$defs/AzureConnection"
+        },
+        "opensearch": {
+          "$ref": "#/$defs/OpenSearchConnection"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "FanOut": {
+      "properties": {
+        "exec": {
+          "type": "string"
+        },
+        "concurrency": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GCPConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "credentials": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "skipTLSVerify": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "GKEConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "credentials": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "skipTLSVerify": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectID": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "cluster": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Grant": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "methods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "headers": {
+          "items": {
+            "$ref": "#/$defs/HeaderGrant"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "HeaderGrant": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "valueFrom": {
+          "$ref": "#/$defs/EnvVar"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "HelmRefKeySelector": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "HookAction": {
+      "properties": {
+        "if": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "with": {
+          "type": "object"
+        },
+        "commands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "HookSpec": {
+      "properties": {
+        "on": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "match": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        },
+        "render": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "InlineTool": {
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "baseDir": {
+          "type": "string"
+        },
+        "dotenv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "envVars": {
+          "items": {
+            "$ref": "#/$defs/EnvVar"
+          },
+          "type": "array"
+        },
+        "checkout": {
+          "$ref": "#/$defs/Checkout"
+        },
+        "connections": {
+          "$ref": "#/$defs/ExecConnections"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "input": true,
+        "output": true,
+        "exec": {
+          "type": "string"
+        },
+        "readonly": {
+          "type": "boolean"
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "permission": {
+          "$ref": "#/$defs/ToolPolicy"
+        },
+        "timeout": {
+          "type": "string"
+        },
+        "retry": {
+          "$ref": "#/$defs/ToolRetry"
+        },
+        "placement": {
+          "type": "string",
+          "enum": [
+            "host",
+            "sandbox",
+            "supervisor",
+            "sidecar"
+          ]
+        },
+        "credentials": {
+          "type": "string",
+          "enum": [
+            "none",
+            "direct",
+            "proxied",
+            "sidecar",
+            "sidecar-proxied"
+          ]
+        },
+        "grants": {
+          "items": {
+            "$ref": "#/$defs/Grant"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "InlineTools": {
+      "additionalProperties": {
+        "$ref": "#/$defs/InlineTool"
+      },
+      "type": "object"
+    },
+    "KubernetesConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "kubeconfig": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "kubecontext": {
+          "type": "string"
+        },
+        "kubeconfigPath": {
+          "type": "string"
+        },
+        "eks": {
+          "$ref": "#/$defs/EKSConnection"
+        },
+        "gke": {
+          "$ref": "#/$defs/GKEConnection"
+        },
+        "cnrm": {
+          "$ref": "#/$defs/CNRMConnection"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "MCP": {
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "description": "Turn off all MCP servers. Honoured on the anthropic cli and the openai agent; accepted and dropped elsewhere."
+        },
+        "servers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Allowlist subset of configured servers."
+        },
+        "modes": {
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "description": "Whether this resource is loaded for the run."
+          },
+          "type": "object",
+          "description": "Enable or disable named configured servers."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Model-Context-Protocol server controls."
+    },
+    "MatchPatterns": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives."
+    },
+    "Memory": {
+      "properties": {
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipProject": {
+          "type": "boolean"
+        },
+        "skipUser": {
+          "type": "boolean"
+        },
+        "skipSkills": {
+          "type": "boolean"
+        },
+        "skipHooks": {
+          "type": "boolean"
+        },
+        "skipMemory": {
+          "type": "boolean"
+        },
+        "bare": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Message": {
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/Part"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Model": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "noCache": {
+          "type": "boolean"
+        },
+        "fallbacks": {
+          "$ref": "#/$defs/ModelList"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "api",
+            "agent",
+            "cli",
+            "cmux"
+          ]
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "mediaTypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "steer": {
+          "type": "boolean"
+        },
+        "callerTools": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "model"
+      ]
+    },
+    "ModelList": {
+      "items": {
+        "$ref": "#/$defs/Model"
+      },
+      "type": "array"
+    },
+    "OpenSearchConnection": {
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "username": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "password": {
+          "$ref": "#/$defs/EnvVar"
+        },
+        "digest": {
+          "type": "boolean"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "index": {
+          "type": "string"
+        },
+        "insecureSkipVerify": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Part": {
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "attachment": {
+          "$ref": "#/$defs/AttachmentRef"
+        },
+        "toolRequest": {
+          "$ref": "#/$defs/ToolRequest"
+        },
+        "toolResult": {
+          "$ref": "#/$defs/ToolResult"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PermissionMode": {
+      "type": "string",
+      "enum": [
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "default",
+        "dontAsk",
+        "plan"
+      ],
+      "description": "Base permission posture. Which of these a runtime honours is declared per runtime; see the permissions capability matrix."
+    },
+    "PermissionPolicy": {
+      "items": {
+        "$ref": "#/$defs/PermissionRule"
+      },
+      "type": "array"
+    },
+    "PermissionRule": {
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "group": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "parent": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "entity": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "action": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "verb": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "method": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "scope": {
+          "$ref": "#/$defs/MatchPatterns"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "idempotent": {
+          "type": "boolean"
+        },
+        "policy": {
+          "$ref": "#/$defs/ToolPolicy"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Permissions": {
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/PermissionMode"
+        },
+        "access": {
+          "$ref": "#/$defs/AccessLevel"
+        },
+        "presets": {
+          "items": {
+            "$ref": "#/$defs/Preset"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "$ref": "#/$defs/Tools"
+        },
+        "mcp": {
+          "$ref": "#/$defs/MCP"
+        },
+        "plugins": {
+          "$ref": "#/$defs/ResourcePolicies"
+        },
+        "skills": {
+          "$ref": "#/$defs/ResourcePolicies"
+        },
+        "directories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "approvalTimeout": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Preset": {
+      "type": "string",
+      "enum": [
+        "edit",
+        "bare"
+      ],
+      "description": "Named bundle of safety defaults applied before per-tool rules."
+    },
+    "Prompt": {
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "appendSystem": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "schemaJSON": true,
+        "inputSchemaType": {
+          "type": "string"
+        },
+        "inputSchemaJSON": true,
+        "outputSchemaType": {
+          "type": "string"
+        },
+        "typeSafeQuestions": true,
+        "schemaHooks": {
+          "items": {
+            "$ref": "#/$defs/HookAction"
+          },
+          "type": "array"
+        },
+        "inputHooks": {
+          "items": {
+            "$ref": "#/$defs/HookAction"
+          },
+          "type": "array"
+        },
+        "variables": {
+          "type": "object"
+        },
+        "schemaStrictness": {
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "user"
+      ]
+    },
+    "ResourcePolicies": {
+      "oneOf": [
+        {
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "description": "Whether this resource is loaded for the run."
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Resource IDs mapped to enabled|disabled. A bare string array is accepted and means every listed item is enabled."
+    },
+    "SandboxRef": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "off",
+            "native",
+            "docker",
+            "git-agent",
+            "substrate"
+          ],
+          "description": "Isolation boundary: off, provider-native, Docker, Git Agent, or Substrate"
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "mode"
+              ]
+            },
+            {
+              "required": [
+                "backend"
+              ]
+            }
+          ],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "native",
+                "docker",
+                "git-agent",
+                "substrate"
+              ],
+              "description": "Isolation boundary: off, provider-native, Docker, Git Agent, or Substrate"
+            },
+            "backend": {
+              "type": "string",
+              "description": "Configured Docker or Git Agent backend"
+            },
+            "policy": {
+              "properties": {
+                "required": {
+                  "type": "boolean",
+                  "description": "Fail when the provider-native sandbox is unavailable"
+                },
+                "filesystem": {
+                  "properties": {
+                    "access": {
+                      "type": "string",
+                      "enum": [
+                        "read-only",
+                        "workspace-write"
+                      ],
+                      "description": "Native filesystem access granted to built-in provider tools"
+                    },
+                    "writableRoots": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Additional writable roots"
+                    },
+                    "readableRoots": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Additional readable roots"
+                    },
+                    "deniedReadRoots": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Roots built-in tools cannot read"
+                    },
+                    "deniedWriteRoots": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Roots built-in tools cannot write"
+                    },
+                    "includeSystemTemp": {
+                      "type": "boolean",
+                      "description": "Include system temporary directories in writable roots"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "description": "Filesystem isolation"
+                },
+                "network": {
+                  "properties": {
+                    "access": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "restricted",
+                        "unrestricted"
+                      ],
+                      "description": "Native network access granted to built-in provider tools"
+                    },
+                    "allowedDomains": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Allowed outbound domains"
+                    },
+                    "deniedDomains": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Denied outbound domains"
+                    },
+                    "allowedUnixSockets": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Allowed Unix-domain socket paths"
+                    },
+                    "allowAllUnixSockets": {
+                      "type": "boolean",
+                      "description": "Allow every Unix-domain socket"
+                    },
+                    "allowLocalBinding": {
+                      "type": "boolean",
+                      "description": "Allow binding local listening ports"
+                    },
+                    "allowedMachServices": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Allowed macOS Mach services"
+                    },
+                    "httpProxyPort": {
+                      "type": "integer",
+                      "maximum": 65535,
+                      "minimum": 1,
+                      "description": "HTTP proxy port"
+                    },
+                    "socksProxyPort": {
+                      "type": "integer",
+                      "maximum": 65535,
+                      "minimum": 1,
+                      "description": "SOCKS proxy port"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "description": "Network isolation"
+                },
+                "commands": {
+                  "properties": {
+                    "excludedFromSandbox": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Commands that run outside native process isolation"
+                    },
+                    "allowUnsandboxed": {
+                      "type": "boolean",
+                      "description": "Allow a provider to request unsandboxed command execution"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "description": "Command isolation"
+                },
+                "credentials": {
+                  "properties": {
+                    "deniedFiles": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Credential files hidden from built-in tools"
+                    },
+                    "deniedEnv": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Environment variables removed from built-in tools"
+                    },
+                    "maskedEnv": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array",
+                      "description": "Environment variables masked in output"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "description": "Credential isolation"
+                },
+                "platform": {
+                  "properties": {
+                    "allowAppleEvents": {
+                      "type": "boolean",
+                      "description": "Allow macOS Apple Events"
+                    },
+                    "weakerNestedIsolation": {
+                      "type": "boolean",
+                      "description": "Permit weaker isolation in nested environments"
+                    },
+                    "weakerNetworkIsolation": {
+                      "type": "boolean",
+                      "description": "Permit weaker network isolation when proxy enforcement is unavailable"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "type": "object",
+                  "description": "Platform-specific isolation"
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "description": "Provider-neutral native sandbox policy"
+            },
+            "agent": {
+              "type": "string",
+              "description": "Pin one enrolled Git Agent worker"
+            },
+            "dispatch": {
+              "properties": {
+                "paths": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "description": "Gitignore-style path policy for submitted changes"
+                },
+                "maxAttempts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Maximum Git Agent submit cycles"
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "description": "Git Agent dispatch policy"
+            }
+          },
+          "additionalProperties": false,
+          "type": "object"
+        }
+      ],
+      "description": "Unified sandbox mode and provider-neutral isolation policy"
+    },
+    "SecretKeySelector": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Setup": {
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "baseDir": {
+          "type": "string"
+        },
+        "dotenv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "envVars": {
+          "items": {
+            "$ref": "#/$defs/EnvVar"
+          },
+          "type": "array"
+        },
+        "checkout": {
+          "$ref": "#/$defs/Checkout"
+        },
+        "connections": {
+          "$ref": "#/$defs/ExecConnections"
+        },
+        "patch": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Spec": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "noCache": {
+          "type": "boolean"
+        },
+        "fallbacks": {
+          "$ref": "#/$defs/ModelList"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "api",
+            "agent",
+            "cli",
+            "cmux"
+          ]
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "mediaTypes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "steer": {
+          "type": "boolean"
+        },
+        "callerTools": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "$ref": "#/$defs/Prompt"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "budget": {
+          "$ref": "#/$defs/Budget"
+        },
+        "memory": {
+          "$ref": "#/$defs/Memory"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions"
+        },
+        "toolPreferences": {
+          "$ref": "#/$defs/ToolPreferences"
+        },
+        "toolPolicy": {
+          "$ref": "#/$defs/PermissionPolicy"
+        },
+        "toolApproval": {
+          "$ref": "#/$defs/ToolApprovalResume"
+        },
+        "tools": {
+          "$ref": "#/$defs/InlineTools"
+        },
+        "setup": {
+          "$ref": "#/$defs/Setup"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxRef"
+        },
+        "workflow": {
+          "$ref": "#/$defs/Workflow"
+        },
+        "batch": {
+          "$ref": "#/$defs/Batch"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "cliArgs": {
+          "type": "object"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string",
+          "description": "Prompt name shown in listings."
+        },
+        "description": {
+          "type": "string",
+          "description": "One-line summary shown in listings."
+        },
+        "config": {
+          "properties": {
+            "maxOutputTokens": {
+              "type": "integer"
+            },
+            "temperature": {
+              "type": "number"
+            },
+            "reasoning": {
+              "type": "string",
+              "description": "Reasoning effort."
+            }
+          },
+          "type": "object",
+          "description": "dotprompt model config; applied after spec decoding, so it wins for these knobs."
+        },
+        "input": {
+          "properties": {
+            "schema": {
+              "description": "Picoschema or JSON Schema for the template variables."
+            },
+            "default": {
+              "type": "object",
+              "description": "Default variable values."
+            },
+            "hooks": {
+              "items": {
+                "$ref": "#/$defs/HookAction"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "description": "dotprompt input metadata: variable schema and defaults."
+        },
+        "output": {
+          "properties": {
+            "schema": {
+              "description": "Picoschema, JSON Schema, or a native TypeSafe schema for the structured response."
+            },
+            "schemaType": {
+              "type": "string",
+              "description": "Schema dialect, e.g. typesafe-schema."
+            },
+            "format": {
+              "type": "string",
+              "description": "dotprompt output format."
+            },
+            "hooks": {
+              "items": {
+                "$ref": "#/$defs/HookAction"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "description": "dotprompt output declaration."
+        },
+        "runtimes": {
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/Model"
+              }
+            ]
+          },
+          "type": "array",
+          "minItems": 2,
+          "description": "Parallel runtime matrix: compact model selectors or model objects."
+        },
+        "fanout": {
+          "$ref": "#/$defs/FanOut",
+          "description": "Run one session per item emitted by exec."
+        },
+        "presets": {
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": "array",
+          "description": "Runtime presets by id or name."
+        },
+        "runtimeProfile": {
+          "type": "string",
+          "description": "Deprecated and ignored; use presets.",
+          "deprecated": true
+        },
+        "hook": {
+          "$ref": "#/$defs/HookSpec",
+          "description": "Run this prompt as a hook on a captain event."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "model"
+      ]
+    },
+    "ToolApprovalCall": {
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/ToolApprovalRequest"
+        },
+        "result": {
+          "$ref": "#/$defs/ToolResult"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolApprovalDecision": {
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "input": true,
+        "message": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/ToolResult"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolApprovalRequest": {
+      "properties": {
+        "toolCallId": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "input": true
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolApprovalResume": {
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/ToolApprovalState"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/ToolApprovalDecision"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolApprovalState": {
+      "properties": {
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/ToolApprovalCall"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolPolicy": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "ask",
+        "allow",
+        "deny"
+      ],
+      "description": "Authority for one tool: auto inherits the posture, ask requires approval, allow auto-approves, deny forbids."
+    },
+    "ToolPreferences": {
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "ask",
+          "allow",
+          "deny"
+        ],
+        "description": "Preference for one tool or group. The legacy on|off spellings are accepted and mean allow|deny."
+      },
+      "type": "object",
+      "description": "Per-turn preference keyed by tool name or group. A tool-name entry overrides its group entry."
+    },
+    "ToolRequest": {
+      "properties": {
+        "toolCallId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "input": true
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolResult": {
+      "properties": {
+        "toolCallId": {
+          "type": "string"
+        },
+        "output": true,
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ToolRetry": {
+      "properties": {
+        "attempts": {
+          "type": "integer"
+        },
+        "delay": {
+          "type": "string"
+        },
+        "maxDelay": {
+          "type": "string"
+        },
+        "backoff": {
+          "type": "number"
+        },
+        "exitCodes": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Tools": {
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "ask",
+          "allow",
+          "deny"
+        ],
+        "description": "Authority for one tool: auto inherits the posture, ask requires approval, allow auto-approves, deny forbids."
+      },
+      "type": "object",
+      "description": "Per-tool policy, keyed by tool name. An absent tool inherits the posture."
+    },
+    "Verify": {
+      "properties": {
+        "commands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fixture": {
+          "type": "string"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "",
+            "all",
+            "changed"
+          ]
+        },
+        "maxIterations": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Workflow": {
+      "properties": {
+        "verify": {
+          "$ref": "#/$defs/Verify"
+        },
+        "commits": {
+          "items": {
+            "$ref": "#/$defs/Commit"
+          },
+          "type": "array"
+        },
+        "after": {
+          "items": {
+            "$ref": "#/$defs/AfterStep"
+          },
+          "type": "array"
+        },
+        "autoVerifyWithoutFixture": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Worktree": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "keep": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "uncommitted": {
+          "type": "string"
+        },
+        "ignored": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    }
+  },
+  "title": ".prompt frontmatter"
+}
