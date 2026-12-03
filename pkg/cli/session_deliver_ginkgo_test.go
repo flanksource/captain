@@ -37,14 +37,14 @@ var _ = DescribeTable("live delivery permits a requested model or permission mod
 			Detail: &session.Session{PermissionMode: recordedMode},
 		}
 
-		err := liveMessageMatches(item, message, deliver.ChannelClaudeSocket)
+		err := liveMessageMatches(item, message)
 
 		if conflict == "" {
 			Expect(err).NotTo(HaveOccurred())
 			return
 		}
 		Expect(chatErrorStatus(err)).To(Equal(http.StatusConflict))
-		Expect(err).To(MatchError(SatisfyAll(ContainSubstring(conflict), ContainSubstring(string(deliver.ChannelClaudeSocket)))))
+		Expect(err).To(MatchError(ContainSubstring(conflict)))
 	},
 	Entry("nothing requested keeps the current model and posture", "claude-opus-5-5", api.PermissionAuto, liveMessage{}, ""),
 	Entry("the recorded model and posture", "claude-opus-5-5", api.PermissionAuto,
@@ -100,14 +100,11 @@ var _ = DescribeTable("a codex delivery target is accepted only while the discov
 func ptrTime(at time.Time) *time.Time { return &at }
 
 var _ = Describe("SessionHandler deliver", Ordered, func() {
-	// Above every OS's pid limit, so PopulateEnvironments finds them gone and
-	// keeps the environments the stubbed snapshot carries.
+	// Above every OS's pid limit: the sampled process record for sessions
+	// without captain-hook state.
 	const (
-		livePID      = 9_900_680
-		inboxWaitPID = 9_900_690
-		mcpServerPID = 9_900_691
-		zombiePID    = 9_900_692
-		codexPID     = livePID + 2
+		livePID  = 9_900_680
+		codexPID = livePID + 2
 	)
 	var (
 		db       *database.DB
@@ -137,23 +134,14 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			return env, nil
 		}
 		discoverProcesses = func(context.Context, clickyprocess.SnapshotOptions) (*clickyprocess.Snapshot, error) {
-			processes := []clickyprocess.Process{
-				{PID: livePID, PPID: 1, Environment: envByPID[livePID]},
-				{PID: codexPID, PPID: 1, Environment: envByPID[codexPID]},
-			}
-			for _, child := range []int{inboxWaitPID, mcpServerPID} {
-				processes = append(processes, clickyprocess.Process{PID: child, PPID: livePID, Environment: envByPID[child]})
-			}
-			if withZombie {
-				processes = append(processes, clickyprocess.Process{PID: zombiePID, PPID: livePID, Status: "zombie"})
-			}
-			return clickyprocess.NewSnapshot(processes), nil
+			return clickyprocess.NewSnapshot([]clickyprocess.Process{{PID: livePID, PPID: 1}, {PID: codexPID, PPID: 1}}), nil
 		}
 		DeferCleanup(func() {
 			setCaptainDBForTest(nil)
 			sessionDeliverer = previousDeliverer
 			discoverSessionProcesses = discoverAgentProcesses
 			readProcessEnvironment = clickyprocess.Environment
+			discoverProcesses = clickyprocess.Discover
 			Expect(db.Close()).To(Succeed())
 		})
 
@@ -282,7 +270,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	It("rejects an unknown worktree recovery before delivering to a live session", func(ctx SpecContext) {
 		previousDeliverer := sessionDeliverer
 		DeferCleanup(func() { sessionDeliverer = previousDeliverer })
-		sessionDeliverer = deliver.Deliverer{Dial: func(context.Context, string) (net.Conn, error) {
+		sessionDeliverer = deliver.Deliverer{Store: store, Dial: func(context.Context, string) (net.Conn, error) {
 			Fail("an invalid request must not reach the live session")
 			return nil, os.ErrNotExist
 		}}
@@ -299,7 +287,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	It("refuses a permission mode the live session cannot be confirmed to run under, before sending", func(ctx SpecContext) {
 		previousDeliverer := sessionDeliverer
 		DeferCleanup(func() { sessionDeliverer = previousDeliverer })
-		sessionDeliverer = deliver.Deliverer{Dial: func(context.Context, string) (net.Conn, error) {
+		sessionDeliverer = deliver.Deliverer{Store: store, Dial: func(context.Context, string) (net.Conn, error) {
 			Fail("a refused permission mode must not reach the live session")
 			return nil, os.ErrNotExist
 		}}
@@ -313,7 +301,22 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		Expect(string(body)).To(SatisfyAll(ContainSubstring("unrecorded permission mode"), ContainSubstring(`"plan"`)))
 	})
 
-	It("continues the original terminal over cmux when the socket is gone", func(ctx SpecContext) {
+	It("queues for the next prompt when the hooked session has no socket, rather than resuming it", func(ctx SpecContext) {
+		hooked(func(s *sessionstate.State) { s.Messaging = nil })
+		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message", `{"text":"Pick this up next"}`)
+		defer response.Body.Close()
+
+		body, err := io.ReadAll(response.Body)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusAccepted), string(body))
+		Expect(string(body)).To(And(ContainSubstring(`"channel":"captain-inbox"`), ContainSubstring(`"status":"queued"`)))
+		messages, err := store.Messages(live.ProviderSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(messages[len(messages)-1].State).To(Equal(sessionstate.MessageQueued))
+	})
+
+	It("continues the original terminal over cmux when the session has no captain-hook state", func(ctx SpecContext) {
+		unhooked()
 		older, newer := time.Now().Add(-time.Hour), time.Now()
 		previousDiscovery, previousDeliverer := discoverSessionProcesses, sessionDeliverer
 		DeferCleanup(func() {
@@ -489,6 +492,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 
 	DescribeTable("falls back to the recorded pane after an unreadable environment only while the process runs",
 		func(ctx SpecContext, source string, state string) {
+			unhooked()
 			const pid = livePID + 3
 			started := time.Now().Add(-time.Minute)
 			running := state == "running"

@@ -388,9 +388,9 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 		{
 			Type: "object", Required: []string{"channel", "messageId", "status", "capabilities"},
 			Properties: map[string]*rpc.OpenAPISchema{
-				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}},
+				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
 				"messageId":    {Type: "string"},
-				"status":       {Type: "string", Enum: []any{"sent", "queued"}},
+				"status":       {Type: "string", Enum: []any{string(deliver.StatusSent), string(deliver.StatusDelivered), string(deliver.StatusQueued)}},
 				"capabilities": chatCapabilitiesSchema(),
 			},
 		},

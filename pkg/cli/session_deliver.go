@@ -31,50 +31,15 @@ type SessionDeliverRequest struct {
 
 var (
 	readProcessEnvironment = clickyprocess.Environment
+	discoverProcesses      = clickyprocess.Discover
 	sessionDeliverer       = deliver.Deliverer{}
 	errSessionNotLive      = errors.New("no live process")
 )
 
-// claudeMessagingEnvironment reads the messaging environment claude pid
-// exported to its children (see deliver.ClaudeMessagingEnvironment). Children
-// with no environment left to read (exited, zombie or exiting) are skipped by
-// the snapshot. A readable child carrying the socket takes precedence over
-// environment errors from siblings.
-func claudeMessagingEnvironment(ctx context.Context, pid int, startedAt *time.Time) (map[string]string, error) {
-	snapshot, err := discoverProcesses(ctx, clickyprocess.SnapshotOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("listing children of claude process %d: %w", pid, err)
-	}
-	if !stillRunning(snapshot, pid, startedAt) {
-		return nil, fmt.Errorf("claude process %d is no longer running", pid)
-	}
-	children := snapshot.Children(pid)
-	pids := make([]int, len(children))
-	for i, child := range children {
-		pids[i] = child.PID
-	}
-	snapshot.PopulateEnvironments(ctx, pids, clickyprocess.EnvironmentOptions{Keys: deliver.MessagingKeys})
-	var environments []map[string]string
-	var readErr error
-	for _, childPID := range pids {
-		child, _ := snapshot.Get(childPID)
-		if child.EnvironmentError != "" {
-			readErr = errors.Join(readErr, fmt.Errorf("reading environment of claude %d's child %d: %s", pid, childPID, child.EnvironmentError))
-		}
-		if child.Environment != nil {
-			environments = append(environments, child.Environment)
-		}
-	}
-	if env := deliver.ClaudeMessagingEnvironment(pid, environments); env != nil {
-		return env, nil
-	}
-	return nil, readErr
-}
-
 // RunSessionDeliver sends text into a live claude or codex session that captain
-// did not launch, through its messaging socket, cmux agent inbox or codex queue,
-// or into a synced Amp thread through Amp's API.
-// A session that is not live is a 409.
+// did not launch, through its captain inbox, messaging socket, codex queue or
+// cmux agent inbox, or into a synced Amp thread through Amp's API. A session
+// that is not live is a 409.
 func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver.Result, error) {
 	if strings.TrimSpace(opts.Text) == "" {
 		return deliver.Result{}, newChatError(http.StatusBadRequest, "message text is required")
@@ -99,31 +64,32 @@ type liveMessage struct {
 	PermissionMode api.PermissionMode
 }
 
+// deliverLiveSession answers 422 when the live session has no reachable
+// channel and 502 when a channel failed after it may have taken the message.
 func deliverLiveSession(ctx context.Context, item SessionGetItem, message liveMessage) (deliver.Result, error) {
 	target, err := liveDeliveryTarget(ctx, item)
 	if err != nil {
 		return deliver.Result{}, err
 	}
-	channel, err := deliver.ChooseChannel(target)
-	if err != nil {
-		return deliver.Result{}, err
-	}
-	if err := liveMessageMatches(item, message, channel); err != nil {
+	if err := liveMessageMatches(item, message); err != nil {
 		return deliver.Result{}, err
 	}
 	result, err := sessionDeliverer.Deliver(ctx, target, message.Text)
-	if err != nil && !errors.Is(err, deliver.ErrNoChannel) {
-		return deliver.Result{}, newChatError(http.StatusBadGateway, err.Error())
+	switch {
+	case errors.Is(err, deliver.ErrNoChannel):
+		return result, newChatError(http.StatusUnprocessableEntity, err.Error())
+	case err != nil:
+		return result, newChatError(http.StatusBadGateway, err.Error())
 	}
 	return result, nil
 }
 
 // liveMessageMatches refuses, before anything is sent, a requested model or
-// posture the live process cannot be confirmed to run: the socket, queue and
-// cmux inbox all deliver text into the process as it is.
-func liveMessageMatches(item SessionGetItem, message liveMessage, channel deliver.Channel) error {
+// posture the live process cannot be confirmed to run: the socket, queue,
+// inbox and cmux channels all deliver text into the process as it is.
+func liveMessageMatches(item SessionGetItem, message liveMessage) error {
 	if model := strings.TrimSpace(message.Model); model != "" {
-		if err := liveSettingMatches(item, channel, "model", strings.TrimSpace(resumeTargetOf(item).Model), model); err != nil {
+		if err := liveSettingMatches(item, "model", strings.TrimSpace(resumeTargetOf(item).Model), model); err != nil {
 			return err
 		}
 	}
@@ -134,10 +100,10 @@ func liveMessageMatches(item SessionGetItem, message liveMessage, channel delive
 	if item.Detail != nil {
 		recorded = item.Detail.PermissionMode
 	}
-	return liveSettingMatches(item, channel, "permission mode", string(recorded), string(message.PermissionMode))
+	return liveSettingMatches(item, "permission mode", string(recorded), string(message.PermissionMode))
 }
 
-func liveSettingMatches(item SessionGetItem, channel deliver.Channel, setting, recorded, requested string) error {
+func liveSettingMatches(item SessionGetItem, setting, recorded, requested string) error {
 	if recorded == requested {
 		return nil
 	}
@@ -146,19 +112,24 @@ func liveSettingMatches(item SessionGetItem, channel deliver.Channel, setting, r
 		current = fmt.Sprintf("%s %q", setting, recorded)
 	}
 	return newChatError(http.StatusConflict, fmt.Sprintf(
-		"session %s is live under %s and %s cannot switch it to %q; send without a %s to continue under its current one",
-		item.CaptainID, current, channel, requested, setting))
+		"session %s is live under %s and a message cannot switch it to %q; send without a %s to continue under its current one",
+		item.CaptainID, current, requested, setting))
 }
 
-// liveDeliveryTarget finds the session's live process and re-reads its
-// environment now (for claude, that of its children), so the target reflects
-// the process as it is rather than the last sample, and a PID since reused by
+// liveDeliveryTarget finds the session's live process. A session running
+// captain-hook is found from its state file, whose process the hook recorded
+// and whose start time guards against PID reuse. Otherwise the process is
+// discovered and its environment re-read now, so the target reflects the
+// process as it is rather than the last sample, and a PID since reused by
 // another session is refused.
 func liveDeliveryTarget(ctx context.Context, item SessionGetItem) (deliver.Target, error) {
 	source := resumeTargetOf(item).Source
 	// An Amp thread runs in its orb, not here: Amp's API is its channel.
 	if source == api.TranscriptSourceAmp {
 		return deliver.Target{Source: source, SessionID: item.ProviderSessionID}, nil
+	}
+	if target, ok, err := hookedDeliveryTarget(item, source); err != nil || ok {
+		return target, err
 	}
 	if (source == "claude" || source == "codex") && item.ProviderSessionID != "" {
 		processes, err := discoverSessionProcesses()
@@ -206,20 +177,10 @@ func originalSessionProcess(processes []agentProcess, source, sessionID string) 
 	return original
 }
 
-func processDeliveryTarget(ctx context.Context, item SessionGetItem, process agentProcess) (deliver.Target, error) {
-	var env map[string]string
-	var err error
-	if process.Source == "claude" {
-		env, err = claudeMessagingEnvironment(ctx, process.PID, process.StartedAt)
-	} else {
-		env, err = readProcessEnvironment(ctx, process.PID, clickyprocess.EnvironmentOptions{Keys: deliver.MessagingKeys})
-		if err == nil {
-			// Checked after the read, so the environment cannot belong to a
-			// later process that reused the PID.
-			if err := requireStillRunning(ctx, item, process); err != nil {
-				return deliver.Target{}, err
-			}
-		}
+// hookedDeliveryTarget is the target a live captain-hook state file names.
+func hookedDeliveryTarget(item SessionGetItem, source string) (deliver.Target, bool, error) {
+	if item.ProviderSessionID == "" || (source != "claude" && source != "codex") {
+		return deliver.Target{}, false, nil
 	}
 	store, err := sessionDeliverer.StateStore()
 	if err != nil {
@@ -257,6 +218,10 @@ func processDeliveryTarget(ctx context.Context, item SessionGetItem, process age
 			return deliver.Target{}, newChatError(http.StatusConflict,
 				fmt.Sprintf("session %s's process %d is no longer readable: %v", item.CaptainID, process.PID, err))
 		}
+	} else if err := requireStillRunning(ctx, item, process); err != nil {
+		// Checked after the read, so the environment cannot belong to a later
+		// process that reused the PID.
+		return deliver.Target{}, err
 	}
 	_, declared := sessionprocess.IdentityFromEnvironment(env)
 	if process.Source == "codex" {
@@ -292,6 +257,92 @@ func stillRunning(snapshot *clickyprocess.Snapshot, pid int, startedAt *time.Tim
 		return false
 	}
 	return startedAt == nil || current.StartedAt == nil || current.StartedAt.Equal(*startedAt)
+}
+
+// SessionMessagesResponse is GET /api/captain/sessions/{id}/messages.
+type SessionMessagesResponse struct {
+	Messages []sessionstate.Message `json:"messages"`
+}
+
+// RunSessionMessages lists a session's captain inbox. A session that never ran
+// captain-hook has an empty inbox.
+func RunSessionMessages(ctx context.Context, id string) (SessionMessagesResponse, error) {
+	item, err := resolveSessionItem(ctx, id)
+	if err != nil {
+		return SessionMessagesResponse{}, err
+	}
+	if item.ProviderSessionID == "" {
+		return SessionMessagesResponse{}, newChatError(http.StatusUnprocessableEntity,
+			fmt.Sprintf("session %s has no provider session id", item.CaptainID))
+	}
+	store, err := sessionDeliverer.StateStore()
+	if err != nil {
+		return SessionMessagesResponse{}, err
+	}
+	messages, err := store.Messages(item.ProviderSessionID)
+	if err != nil {
+		return SessionMessagesResponse{}, err
+	}
+	if messages == nil {
+		messages = []sessionstate.Message{}
+	}
+	return SessionMessagesResponse{Messages: messages}, nil
+}
+
+func handleSessionMessages(w http.ResponseWriter, r *http.Request) {
+	response, err := RunSessionMessages(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeChatJSON(w, http.StatusOK, response)
+}
+
+// sessionMetadataOwner is a namespace a host writes its session links under,
+// e.g. "gavel".
+var sessionMetadataOwner = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// RunSessionMetadataPut stores raw under owner in the session's state file,
+// replacing what that owner wrote before and leaving other owners' entries.
+func RunSessionMetadataPut(ctx context.Context, id, owner string, raw json.RawMessage) error {
+	if !sessionMetadataOwner.MatchString(owner) {
+		return newChatError(http.StatusBadRequest, fmt.Sprintf("invalid metadata owner %q: want lowercase letters, digits and dashes", owner))
+	}
+	if !json.Valid(raw) {
+		return newChatError(http.StatusBadRequest, "metadata body must be JSON")
+	}
+	item, err := resolveSessionItem(ctx, id)
+	if err != nil {
+		return err
+	}
+	if item.ProviderSessionID == "" {
+		return newChatError(http.StatusUnprocessableEntity, fmt.Sprintf("session %s has no provider session id", item.CaptainID))
+	}
+	store, err := sessionDeliverer.StateStore()
+	if err != nil {
+		return err
+	}
+	_, err = store.Update(item.ProviderSessionID, func(s *sessionstate.State) error {
+		if s.Metadata == nil {
+			s.Metadata = map[string]json.RawMessage{}
+		}
+		s.Metadata[owner] = raw
+		return nil
+	})
+	return err
+}
+
+func handleSessionMetadataPut(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeChatError(w, newChatError(http.StatusBadRequest, err.Error()))
+		return
+	}
+	if err := RunSessionMetadataPut(r.Context(), r.PathValue("id"), r.PathValue("owner"), raw); err != nil {
+		writeChatError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func handleSessionDeliver(w http.ResponseWriter, r *http.Request) {
