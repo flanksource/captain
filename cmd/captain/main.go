@@ -152,7 +152,7 @@ func newRootCommand() *cobra.Command {
 	clicky.AddNamedCommandWithContext("tokens", sessionsCmd, cli.SessionTokensOptions{}, cli.RunSessionTokens).Short = "Size canonical transcript rows without changing recorded usage"
 	deliverCmd := clicky.AddNamedCommandWithContext("deliver", sessionsCmd, cli.SessionDeliverOptions{}, cli.RunSessionDeliver)
 	deliverCmd.Short = "Send a message into a live session through its own channel"
-	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
+	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch. A session running captain-hook gets the message in its captain inbox, pushed over Claude Code's messaging socket or left for its armed waiter or next prompt; otherwise `codex queue` or cmux's agent inbox carries it. The result names every channel passed over and why. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
 
 	ampCmd := &cobra.Command{Use: "amp", Short: "List and start Amp orb threads"}
 	ampCmd.Long = "Amp orb threads, through Amp's Threads HTTP API with the access token saved by `captain configure amp` (or AMP_API_KEY). The monitor mirrors the account's threads into sessions, and `captain sessions deliver` sends a follow-up to one."

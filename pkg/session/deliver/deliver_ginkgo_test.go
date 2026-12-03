@@ -246,17 +246,14 @@ var _ = Describe("Deliver to a session without captain-hook", func() {
 		Expect(calls).To(Equal([]string{"agent message " + cmuxSurface.SurfaceID + " --from " + messageSender + " -- " + threadText}))
 	})
 
-	DescribeTable("after the Claude socket refuses a connection, permits a resume only when cmux never started",
+	DescribeTable("reports no channel only when cmux never started",
 		func(cmuxErr error, wantNoChannel bool) {
 			client := cmux.NewClient("")
 			client.Runner = func(context.Context, string, string, time.Duration, ...string) (string, error) {
 				return "", cmuxErr
 			}
-			deliverer := Deliverer{Cmux: client, Dial: func(context.Context, string) (net.Conn, error) {
-				return nil, os.ErrNotExist
-			}}
 
-			_, err := deliverer.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Environment: claudeEnvironment("/tmp/cc.sock"), Surface: cmuxSurface}, threadText)
+			_, err := Deliverer{Store: store, Cmux: client}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface}, threadText)
 
 			Expect(err).To(MatchError(ContainSubstring(cmuxSurface.SurfaceID)))
 			Expect(errors.Is(err, ErrNoChannel)).To(Equal(wantNoChannel))

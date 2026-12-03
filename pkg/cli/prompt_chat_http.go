@@ -127,15 +127,16 @@ func handleSessionMessage(chats *chatBroker) http.HandlerFunc {
 	}
 }
 
-// deliverLiveSessionMessage permits a resume only when no live channel could
-// have accepted the message.
+// deliverLiveSessionMessage permits a resume only when the session has no live
+// process: a live process with no reachable channel is refused, since a second
+// process would write to the same transcript.
 func deliverLiveSessionMessage(ctx context.Context, item SessionGetItem, request ChatMessageRequest) (ChatMessageResponse, bool, error) {
 	text := strings.TrimSpace(request.Text)
 	if text == "" {
 		return ChatMessageResponse{}, false, newChatError(http.StatusBadRequest, "message text is required")
 	}
 	result, err := deliverLiveSession(ctx, item, liveMessage{Text: text, Model: request.Model, PermissionMode: request.PermissionMode})
-	if errors.Is(err, errSessionNotLive) || errors.Is(err, deliver.ErrNoChannel) {
+	if errors.Is(err, errSessionNotLive) {
 		return ChatMessageResponse{}, false, nil
 	}
 	if err != nil {
