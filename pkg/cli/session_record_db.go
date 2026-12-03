@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
@@ -119,6 +120,7 @@ func overviewFromSummary(summary database.SessionListSummary) database.SessionOv
 		RootSessionID: summary.RootSessionID, Path: summary.Path, HistoryFile: summary.HistoryFile,
 		Project: summary.Project, CWD: summary.CWD, Title: summary.Title, InitialPrompt: summary.InitialPrompt,
 		Slug: summary.Slug, CLIVersion: summary.CLIVersion, LifecycleStatus: summary.LifecycleStatus,
+		ActivityState: summary.ActivityState,
 		Git: summary.Git, Metadata: summary.Metadata, StartedAt: summary.StartedAt, EndedAt: summary.EndedAt,
 		LastActivityAt: summary.LastActivityAt, PID: summary.PID, ProcessStatus: summary.ProcessStatus,
 		ProcessCommand: summary.ProcessCommand, ProcessCWD: summary.ProcessCWD,
@@ -186,6 +188,13 @@ func recordFromOverview(overview database.SessionOverview) SessionRecord {
 		record.Live = liveWireFromOverview(overview, id, path)
 		if record.CWD == "" {
 			record.CWD = stringOr(overview.ProcessCWD, "")
+		}
+	} else if overview.Source == api.TranscriptSourceAmp &&
+		(overview.ActivityState == "working" || overview.ActivityState == "approval") {
+		// An Amp thread runs on Amp's servers; its reported state is its liveness.
+		record.Live = &SessionLiveWire{
+			Status: overview.ActivityState, Active: true, SessionID: id, SessionFile: path,
+			LastActivity: overview.LastActivityAt,
 		}
 	}
 	record.Health = deriveSessionHealth(record)

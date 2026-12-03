@@ -139,6 +139,11 @@ func (e *SessionConflictError) Error() string {
 
 func (e *SessionConflictError) Unwrap() error { return ErrSessionConflict }
 
+// liveSessionPredicate matches overview rows whose agent is running: a local
+// session with an active process, or an Amp thread Amp reports as working or
+// awaiting approval, since Amp threads have no local process.
+const liveSessionPredicate = `(process_active OR (source = 'amp' AND activity_state IN ('working', 'approval')))`
+
 // SessionOverviewFilter narrows ListSessionOverviews. Zero values do not filter.
 type SessionOverviewFilter struct {
 	Source    string
@@ -165,7 +170,7 @@ func (db *DB) ListSessionOverviews(ctx context.Context, filter SessionOverviewFi
 		query = query.Where("parent_session_id IS NULL")
 	}
 	if filter.LiveOnly {
-		query = query.Where("process_active")
+		query = query.Where(liveSessionPredicate)
 	}
 	if filter.Limit > 0 {
 		query = query.Limit(filter.Limit)
@@ -188,7 +193,7 @@ func (db *DB) CountLiveRootSessions(ctx context.Context) (int64, error) {
 	if err := db.gorm.WithContext(ctx).Model(&SessionOverview{}).
 		Where("COALESCE(metadata->>'model', model, '') <> ?", api.CodexAutoReviewModel).
 		Where("parent_session_id IS NULL").
-		Where("process_active").
+		Where(liveSessionPredicate).
 		Count(&count).Error; err != nil {
 		return 0, fmt.Errorf("count live Captain sessions: %w", err)
 	}

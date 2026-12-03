@@ -22,7 +22,7 @@ type PSOptions struct {
 	// feeds positional args to string and []string fields — int and []int
 	// fields silently bind their zero value (flags/assignment.go).
 	PIDs    []string `args:"true" help:"Inspect these process IDs instead of scanning for agent sessions"`
-	Source  string   `flag:"source" help:"Filter source: all, claude, codex" default:"all"`
+	Source  string   `flag:"source" help:"Filter source: all, claude, codex, amp" default:"all"`
 	All     bool     `flag:"all" help:"Include agents from all projects" short:"a"`
 	Project string   `flag:"project" help:"Restrict to an explicit project path"`
 	Query   string   `flag:"q" help:"Search session id, cwd, pid, surface, or health"`

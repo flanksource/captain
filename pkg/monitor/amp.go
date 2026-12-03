@@ -9,6 +9,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session/amp"
 )
 
@@ -53,9 +54,13 @@ func syncAmpOnce(ctx context.Context, ing *ingestor) error {
 		if err != nil {
 			return err
 		}
-		// The mirror's mtime is the thread's updatedAt, so an unchanged
-		// thread is not read again.
-		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(thread.UpdatedAt) {
+		// The mirror's mtime is when the thread or its agent state last
+		// changed, so an unchanged thread is not read again.
+		changedAt := thread.UpdatedAt
+		if thread.AgentState != nil && thread.AgentState.UpdatedAt.After(changedAt) {
+			changedAt = thread.AgentState.UpdatedAt
+		}
+		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(changedAt) {
 			continue
 		}
 		messages, err := client.Messages(ctx, thread.ID)
@@ -69,14 +74,49 @@ func syncAmpOnce(ctx context.Context, ing *ingestor) error {
 		if len(data) == 0 {
 			continue
 		}
-		if err := writeMirror(path, data, thread.UpdatedAt); err != nil {
+		if err := writeMirror(path, data, changedAt); err != nil {
 			return err
 		}
 		if err := ing.ingestFile(ctx, api.TranscriptSourceAmp, path); err != nil {
 			log.Warnf("ingest amp thread %s: %v", thread.ID, err)
+			continue
+		}
+		if err := recordAmpState(ctx, ing, thread); err != nil {
+			log.Warnf("record amp thread %s state: %v", thread.ID, err)
 		}
 	}
 	return nil
+}
+
+// recordAmpState copies the thread's agent state onto its session. Amp threads
+// have no local process, so this state is what marks one live.
+func recordAmpState(ctx context.Context, ing *ingestor, thread amp.Thread) error {
+	if thread.AgentState == nil {
+		return nil
+	}
+	lifecycle, activity := database.SessionLifecycleRunning, database.SessionActivityWorking
+	reason := ""
+	switch thread.AgentState.State {
+	case "working":
+	case "awaiting_approval":
+		activity = database.SessionActivityApproval
+	case "idle":
+		lifecycle, activity = database.SessionLifecycleSucceeded, database.SessionActivityIdle
+	case "error":
+		lifecycle, activity = database.SessionLifecycleFailed, database.SessionActivityIdle
+		reason = "Amp reported an agent error"
+	default:
+		return nil
+	}
+	s, err := ing.db.GetSessionByIdentity(ctx, thread.ID, api.TranscriptSourceAmp, "", ing.monitor.cfg.HostID)
+	if err != nil {
+		return err
+	}
+	_, err = ing.db.UpdateSessionState(ctx, database.UpdateSessionStateInput{
+		ID: s.ID, ExpectedVersion: s.StateVersion,
+		LifecycleStatus: &lifecycle, ActivityState: &activity, StateReason: &reason,
+	})
+	return err
 }
 
 // writeMirror replaces path in one rename, so a reader never sees half a file.

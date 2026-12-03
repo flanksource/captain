@@ -251,7 +251,7 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (@project_root = '' OR o.cwd = @project_root OR o.cwd LIKE @project_prefix ESCAPE '\')
   AND (NOT @roots_only OR o.parent_session_id IS NULL)
   AND (NOT @exclude_subagents OR o.parent_relation IS DISTINCT FROM 'agent')
-  AND (NOT @live_only OR o.process_active)
+  AND (NOT @live_only OR ` + liveSessionPredicate + `)
   AND (NOT @exclude_inactive_empty OR
     o.process_active OR o.activity_state IN ('ask', 'approval') OR
     NULLIF(btrim(o.path), '') IS NOT NULL OR NULLIF(btrim(o.initial_prompt), '') IS NOT NULL OR

@@ -12,7 +12,7 @@ import type {
   ChatStateFrame,
 } from "./hooks/usePromptRunStream";
 
-export type SourceFilter = "all" | "claude" | "codex";
+export type SourceFilter = "all" | "claude" | "codex" | "amp";
 export const ALL_PROJECTS_SCOPE = "all";
 export type ProjectScope = typeof ALL_PROJECTS_SCOPE | string;
 
@@ -194,6 +194,7 @@ export const SOURCE_OPTIONS = [
   { id: "all", label: "All" },
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
+  { id: "amp", label: "Amp" },
 ] satisfies Array<{ id: SourceFilter; label: string }>;
 
 export async function fetchLiveSessions(params: {
