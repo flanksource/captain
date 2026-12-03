@@ -16,8 +16,14 @@ export const docSections: DocSection[] = [
     items: [
       {
         label: "Overview",
-        href: "/",
+        href: "/overview/",
         description: "Documentation map for Captain.",
+        status: "ready",
+      },
+      {
+        label: "Quick start",
+        href: "/quickstart/",
+        description: "Install the binary, check runtimes, run and verify a prompt.",
         status: "ready",
       },
     ],

@@ -135,7 +135,7 @@ task docs:build
 pnpm --dir docs check
 ```
 
-The Astro site covers prompts, runtime composition, approvals, verification, sessions, server configuration, fixtures, sandboxes and the Gavel integration. Start at [the documentation overview](docs/src/pages/index.mdx). Source docs and examples should match the current generated CLI/schema; historical designs in `docs/plans` remain design records.
+The Astro site covers prompts, runtime composition, approvals, verification, sessions, server configuration, fixtures, sandboxes and the Gavel integration. Start at [the documentation overview](docs/src/pages/overview.mdx); the site root is the project landing page (`docs/src/pages/index.astro`). Source docs and examples should match the current generated CLI/schema; historical designs in `docs/plans` remain design records.
 
 ## Source layout
 

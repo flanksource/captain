@@ -1,0 +1,83 @@
+---
+import LandingLayout from "../layouts/LandingLayout.astro";
+import DiagramFrame from "../components/landing/DiagramFrame";
+import FeatureGrid from "../components/landing/FeatureGrid";
+import Hero from "../components/landing/Hero.astro";
+import RuntimeStrip from "../components/landing/RuntimeStrip.astro";
+import SectionHead from "../components/landing/SectionHead.astro";
+import SiteFooter from "../components/landing/SiteFooter.astro";
+import SiteHeader from "../components/landing/SiteHeader.astro";
+import { BorderBeam } from "../components/magicui/border-beam";
+import { ShimmerButton } from "../components/magicui/shimmer-button";
+import { FIRST_RUN, LINKS } from "../components/landing/content";
+
+const DIAGRAM_TITLE =
+  "How captain works: a .prompt file goes into captain, which renders it, runs it on a runtime (Claude, Codex, Gemini or cmux, over api, agent, cli or cmux), checks the result with shell, LLM-judge or fixture verifiers, and records the session's history, cost and changes.";
+---
+
+<LandingLayout
+  title="captain: run, record and verify AI agent prompts"
+  description="captain runs .prompt files against API models and local agents like Claude, Codex and cmux, checks the output with verifiers, and records history and cost."
+>
+  <SiteHeader />
+  <main id="main">
+    <Hero />
+    <RuntimeStrip />
+
+    <section aria-labelledby="how-title" class="border-b border-night-edge">
+      <div class="mx-auto max-w-6xl px-6 py-20 md:py-28">
+        <SectionHead id="how-title" eyebrow="How it works" title="A prompt file goes in." titleMuted="A checked, recorded run comes out.">
+          Frontmatter fixes the model, permissions and budget. captain renders the request, runs it on the runtime you name, checks the result
+          with your verifiers and records what the session did and cost.
+        </SectionHead>
+        <div class="md:hidden">
+          <DiagramFrame client:load src="/diagrams/how-it-works-narrow.html" width={440} title={DIAGRAM_TITLE} />
+        </div>
+        <div class="hidden md:block">
+          <DiagramFrame client:load src="/diagrams/how-it-works.html" width={1200} title={DIAGRAM_TITLE} />
+        </div>
+        <a
+          href={LINKS.prompts}
+          class="mt-8 inline-flex items-center gap-1.5 text-[15px] font-medium text-night-purple no-underline hover:underline"
+        >
+          How a prompt is rendered and run <span aria-hidden="true">→</span>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="features-title" class="border-b border-night-edge">
+      <div class="mx-auto max-w-6xl px-6 py-20 md:py-28">
+        <SectionHead id="features-title" eyebrow="What you get" title="Agent runs you can repeat," titleMuted="compare and cost." />
+        <FeatureGrid client:visible />
+      </div>
+    </section>
+
+    <section aria-labelledby="cta-title" class="mx-auto max-w-6xl px-6 py-20 md:py-28">
+      <div class="relative overflow-hidden rounded-3xl border border-night-edge bg-linear-to-br from-night-card to-night px-6 py-16 text-center md:px-8">
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute -bottom-32 left-1/2 h-72 w-[640px] -translate-x-1/2 rounded-full bg-night-rail/20 blur-[100px]"
+        >
+        </div>
+        <h2 id="cta-title" class="relative m-0 text-title text-night-text">Run a prompt against this repository.</h2>
+        <p class="relative mx-auto mt-4 mb-0 max-w-xl text-lead text-night-muted">
+          Install the binary, check which runtimes are ready, and ask your agent to explain the code you are in.
+        </p>
+        <div class="relative mt-8 flex justify-center">
+          <ShimmerButton
+            href={LINKS.quickStart}
+            background="linear-gradient(135deg,var(--color-night-cta),var(--color-night-cta-end))"
+            className="text-base font-semibold"
+          >
+            Run your first prompt
+          </ShimmerButton>
+        </div>
+        <pre
+          class="relative mx-auto mt-6 mb-0 max-w-full overflow-x-auto font-mono text-[13px] text-night-subtle"
+          aria-label="First command">{FIRST_RUN}</pre>
+        <BorderBeam client:idle size={160} duration={12} colorFrom="#c45125" colorTo="#f2a477" />
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</LandingLayout>

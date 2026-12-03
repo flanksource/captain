@@ -69,6 +69,16 @@ tasks:
       - CI=true pnpm install --frozen-lockfile
       - pnpm run dev
 
+  docs:diagrams:
+    desc: Re-render the facet diagrams embedded in the docs landing page into docs/public/diagrams.
+    # docs/diagrams is its own facet consumer root, so facet resolves its own
+    # Tailwind rather than the site's. --inline writes a static snapshot with the
+    # arrows baked in; without it facet links a multi-megabyte live runtime.
+    dir: docs/diagrams
+    cmds:
+      - facet html how-it-works.tsx --live --inline -o ../public/diagrams
+      - facet html how-it-works-narrow.tsx --live --inline -o ../public/diagrams
+
   image:base:
     desc: "Build the agent sandbox base image locally as captain:latest — the FROM of Dockerfile.flanksource and the base image:lab layers onto. Slow (apt, Go, Playwright); rerun only when the Dockerfile's pinned tool versions change."
     vars:

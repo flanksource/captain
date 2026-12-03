@@ -1,0 +1,30 @@
+---
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/fira-code/wght.css";
+import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
+import "../styles/landing.css";
+
+type Props = { title: string; description: string };
+const { title, description } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0b1023" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
+    <title>{title}</title>
+  </head>
+  <body class="min-h-screen bg-night text-night-text">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-control focus:bg-night-card focus:px-4 focus:py-2 focus:text-night-text"
+      >Skip to content</a
+    >
+    <slot />
+  </body>
+</html>
