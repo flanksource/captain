@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
+	"github.com/flanksource/captain/pkg/session/amp"
 	"github.com/flanksource/captain/pkg/session/process"
 )
 
@@ -22,6 +23,7 @@ const (
 	ChannelClaudeSocket Channel = "claude-socket"
 	ChannelCodexQueue   Channel = "codex-queue"
 	ChannelCmuxMessage  Channel = "cmux-message"
+	ChannelAmpThread    Channel = "amp-thread"
 )
 
 // ErrNoChannel means there was no reachable transport before any message bytes were sent.
@@ -69,7 +71,7 @@ func ClaudeMessagingEnvironment(claudePID int, children []map[string]string) map
 
 // Target is the live agent a message goes to.
 type Target struct {
-	// Source is the agent: claude or codex.
+	// Source is the agent: claude, codex, or amp.
 	Source string
 	// SessionID is the provider's session id (claude session, codex thread).
 	SessionID string
@@ -90,7 +92,9 @@ type CodexRunner func(ctx context.Context, codexHome string, args ...string) err
 type Deliverer struct {
 	Cmux  *cmux.Client
 	Codex CodexRunner
-	Dial  func(ctx context.Context, socket string) (net.Conn, error)
+	// Amp defaults to a client with the token from amp.ResolveToken.
+	Amp  *amp.Client
+	Dial func(ctx context.Context, socket string) (net.Conn, error)
 }
 
 // ChooseChannel picks Claude's messaging socket, the Codex queue, or the cmux
@@ -99,6 +103,11 @@ type Deliverer struct {
 func ChooseChannel(target Target) (Channel, error) {
 	env := target.Environment
 	switch {
+	case target.Source == "amp":
+		if target.SessionID == "" {
+			return "", fmt.Errorf("%w: amp session has no thread id", ErrNoChannel)
+		}
+		return ChannelAmpThread, nil
 	case target.Source == "claude" && env[EnvMessagingSocket] != "" && env[EnvMessagingToken] != "":
 		return ChannelClaudeSocket, nil
 	case target.Source == "codex":
@@ -131,6 +140,9 @@ func (d Deliverer) Deliver(ctx context.Context, target Target, text string) (Res
 		return Result{Channel: channel, Status: StatusSent}, err
 	case ChannelCmuxMessage:
 		err = d.messageCmux(ctx, target, text)
+		return Result{Channel: channel, Status: StatusQueued}, err
+	case ChannelAmpThread:
+		err = d.sendAmpThread(ctx, target.SessionID, text)
 		return Result{Channel: channel, Status: StatusQueued}, err
 	default:
 		err = d.queueCodex(ctx, target, text)
