@@ -89,10 +89,10 @@ func (s *wholeRunSandbox) RunRemote(_ context.Context, in promptrun.Input, start
 	return promptrun.Result{Response: &api.Response{Text: "done in the environment"}, Passed: true}, nil
 }
 
-// A run on a sandbox that runs whole runs must be handed to it, not called directly here, where
-// it would run unsandboxed.
-func TestExecuteSyncRun_AWholeRunGoesToItsSandbox(t *testing.T) {
-	isolateSavedAI(t)
+// onWholeRunSandbox registers a wholeRunSandbox as the substrate sandbox for t, and renders a run
+// on it.
+func onWholeRunSandbox(t *testing.T) (*wholeRunSandbox, PromptRenderResult) {
+	t.Helper()
 	sandbox := &wholeRunSandbox{}
 	api.RegisterSandbox(api.SandboxSubstrate, func(api.SandboxConfig) (api.Sandbox, error) { return sandbox, nil })
 	t.Cleanup(func() { api.RegisterSandbox(api.SandboxSubstrate, substraterun.Substrate) })
@@ -103,6 +103,14 @@ func TestExecuteSyncRun_AWholeRunGoesToItsSandbox(t *testing.T) {
 		Config: ai.Config{Model: model, SandboxSelection: &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "beta-substrate"}},
 	}
 	rendered.Input.SetCwd(t.TempDir())
+	return sandbox, rendered
+}
+
+// A run on a sandbox that runs whole runs must be handed to it, not called directly here, where
+// it would run unsandboxed.
+func TestExecuteSyncRun_AWholeRunGoesToItsSandbox(t *testing.T) {
+	isolateSavedAI(t)
+	sandbox, rendered := onWholeRunSandbox(t)
 
 	result, err := executeSyncRunSingle(context.Background(), rendered, AIPromptOptions{})
 
@@ -111,5 +119,26 @@ func TestExecuteSyncRun_AWholeRunGoesToItsSandbox(t *testing.T) {
 	}
 	if result.Status != "completed" || len(sandbox.prompts) != 1 || sandbox.prompts[0] != "fix the build" {
 		t.Fatalf("result = %+v, sandbox ran %v; want the run handed to the sandbox", result, sandbox.prompts)
+	}
+}
+
+// A chat asked for on a sandbox that runs whole runs is launched as a run that goes to the
+// sandbox: a chat builds its provider here, where it would run unsandboxed, and the sandbox's
+// environment can't resume a chat's session for a follow-up anyway.
+func TestLaunchRendered_AWholeRunAskedForAsAChatGoesToItsSandbox(t *testing.T) {
+	isolateSavedAI(t)
+	sandbox, rendered := onWholeRunSandbox(t)
+
+	run, err := launchRendered(context.Background(), promptLaunch{Rendered: rendered, Chat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { promptRuns.remove(run.RunID) })
+	if run.Chat {
+		t.Fatalf("run = %+v; want it launched as a run, not a chat", run)
+	}
+	summary, err := AwaitPromptRun(t.Context(), run.RunID)
+	if err != nil || !summary.Success || len(sandbox.prompts) != 1 || sandbox.prompts[0] != "fix the build" {
+		t.Fatalf("summary = %+v, err = %v, sandbox ran %v; want the run handed to the sandbox", summary, err, sandbox.prompts)
 	}
 }
