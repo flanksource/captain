@@ -141,6 +141,8 @@ func locateProviderHistory(source, providerID string, transcript *database.Sessi
 		path, err = history.FindSessionFile(providerID)
 	case api.TranscriptSourceAPI:
 		path, err = history.APITranscriptPath(providerID)
+	case api.TranscriptSourceAmp:
+		path, err = history.AmpTranscriptPath(providerID)
 	case api.TranscriptSourceCodex:
 		path, err = findCodexHistory(providerID)
 	case "":
@@ -225,7 +227,7 @@ func (q *Loader) registerRecoveredSource(
 // provider comes from the run's model rather than the source.
 func providerForHistorySource(source string, overview database.SessionOverview) string {
 	switch {
-	case source == api.TranscriptSourceAPI && overview.ModelProvider != nil:
+	case (source == api.TranscriptSourceAPI || source == api.TranscriptSourceAmp) && overview.ModelProvider != nil:
 		return *overview.ModelProvider
 	case source == "claude":
 		return "anthropic"

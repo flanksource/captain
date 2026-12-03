@@ -92,7 +92,7 @@ func TestBuildIngestInputRejectsAnUnknownSourceAndAMissingFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(fixtureTranscript), 0o644))
 
 	_, err := BuildIngestInput(t.Context(), db, "gavel-serve", "gemini", path)
-	require.EqualError(t, err, `unknown transcript source "gemini" for `+path+`; want claude, codex or api`)
+	require.EqualError(t, err, `unknown transcript source "gemini" for `+path+`; want claude, codex, api or amp`)
 
 	missing := filepath.Join(t.TempDir(), "missing.jsonl")
 	_, err = BuildIngestInput(t.Context(), db, "gavel-serve", "claude", missing)

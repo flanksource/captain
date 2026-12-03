@@ -29,10 +29,10 @@ func Parse(candidate Candidate) (*session.Session, error) {
 			return nil, fmt.Errorf("claude session %q: %w", candidate.Path, err)
 		}
 		return parsed, nil
-	case api.TranscriptSourceAPI:
+	case api.TranscriptSourceAPI, api.TranscriptSourceAmp:
 		parsed, _, err := session.BuildTranscriptFile(candidate.Path)
 		if err != nil {
-			return nil, fmt.Errorf("api session %q: %w", candidate.Path, err)
+			return nil, fmt.Errorf("%s session %q: %w", candidate.Source, candidate.Path, err)
 		}
 		return parsed, nil
 	case "codex":
