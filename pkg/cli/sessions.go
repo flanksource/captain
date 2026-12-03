@@ -12,7 +12,7 @@ import (
 )
 
 type SessionListOptions struct {
-	Source  string    `flag:"source" help:"Filter source: all, claude, codex" default:"all"`
+	Source  string    `flag:"source" help:"Filter source: all, claude, codex, amp" default:"all"`
 	All     bool      `flag:"all" help:"Include sessions from all projects" short:"a"`
 	Project string    `flag:"project" help:"Restrict sessions to an explicit project path"`
 	Query   string    `flag:"q" help:"Search session id, model, cwd, branch, or provider"`
@@ -49,7 +49,7 @@ type SessionListResult struct {
 }
 
 type SessionLiveOptions struct {
-	Source  string    `flag:"source" help:"Filter source: all, claude, codex" default:"all"`
+	Source  string    `flag:"source" help:"Filter source: all, claude, codex, amp" default:"all"`
 	All     bool      `flag:"all" help:"Include sessions from all projects" short:"a"`
 	Project string    `flag:"project" help:"Restrict sessions to an explicit project path"`
 	Query   string    `flag:"q" help:"Search session id, model, cwd, branch, provider, pid, or health"`
@@ -304,10 +304,10 @@ func normalizeSessionSource(source string) (string, error) {
 	switch source {
 	case "", "all":
 		return "all", nil
-	case "claude", "codex":
+	case "claude", "codex", "amp":
 		return source, nil
 	default:
-		return "", fmt.Errorf("invalid source %q: expected all, claude, or codex", source)
+		return "", fmt.Errorf("invalid source %q: expected all, claude, codex, or amp", source)
 	}
 }
 

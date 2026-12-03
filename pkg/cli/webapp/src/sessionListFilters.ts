@@ -34,7 +34,7 @@ export function parseSessionListFilters(search: string): SessionListFilters {
   const source = params.get("source");
   return {
     mode: mode === "all" ? "all" : "live",
-    source: source === "claude" || source === "codex" ? source : "all",
+    source: source === "claude" || source === "codex" || source === "amp" ? source : "all",
     query: params.get("q") ?? "",
     from: params.get("from") ?? "",
     to: params.get("to") ?? "",
