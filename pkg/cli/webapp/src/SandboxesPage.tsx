@@ -2,7 +2,10 @@ import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Panel } from "@flanksource/clicky-ui/components";
 import { Badge } from "@flanksource/clicky-ui/data";
-import type { SpecRuntimeSandboxKind } from "@flanksource/clicky-ui/ai";
+import type {
+  SpecRuntimeSandboxCatalog,
+  SpecRuntimeSandboxKind,
+} from "@flanksource/clicky-ui/ai";
 
 import { GitAgentDeployModal } from "./GitAgentDeployModal";
 import { GitAgentEnrollModal } from "./GitAgentEnrollModal";
@@ -12,11 +15,13 @@ import { SandboxCredentials } from "./SandboxCredentials";
 import {
   fetchGitAgents,
   fetchSandboxCatalog,
+  fetchSubstrateBackend,
   isDispatchable,
   isPending,
   revokeGitAgent,
   undeployGitAgent,
   type GitAgent,
+  type SubstrateBackendView,
 } from "./sandboxData";
 
 /**
@@ -72,6 +77,10 @@ export function SandboxesPage() {
           </div>
         )}
       </Panel>
+
+      {substrateBackends(catalog.data).map((backend) => (
+        <SubstrateBackendPanel key={backend} backend={backend} />
+      ))}
 
       <Panel
         title="Remote git-agents"
@@ -455,6 +464,202 @@ function AgentStatus({ agent }: { agent: GitAgent }) {
     );
   }
   return <span>enrolled</span>;
+}
+
+/** The names of the configured substrate backends, in catalog order. */
+function substrateBackends(catalog: SpecRuntimeSandboxCatalog | undefined) {
+  const substrate = catalog?.kinds?.find((kind) => kind.kind === "substrate");
+  return substrate?.backends?.map((backend) => backend.name) ?? [];
+}
+
+/**
+ * A substrate backend, read-only: its settings in ~/.captain.yaml, and what its
+ * cluster holds for it. The settings are edited in ~/.captain.yaml.
+ */
+function SubstrateBackendPanel({ backend }: { backend: string }) {
+  const view = useQuery({
+    queryKey: ["substrate-backend", backend],
+    queryFn: () => fetchSubstrateBackend(backend),
+  });
+  return (
+    <Panel
+      title={`Substrate backend ${backend}`}
+      actions={
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={view.isFetching}
+          onClick={() => void view.refetch()}
+        >
+          Refresh
+        </Button>
+      }
+    >
+      {view.error ? (
+        <ErrorText error={view.error} />
+      ) : view.data ? (
+        <SubstrateBackendDetails view={view.data} />
+      ) : (
+        <p className="text-xs text-muted-foreground">Reading the cluster…</p>
+      )}
+    </Panel>
+  );
+}
+
+function SubstrateBackendDetails({ view }: { view: SubstrateBackendView }) {
+  const template =
+    typeof view.settings.template === "string"
+      ? view.settings.template
+      : undefined;
+  const cluster = view.cluster;
+  const templates = cluster?.templates ?? [];
+  const environments = cluster?.environments ?? [];
+  const workers = cluster?.workers ?? [];
+  return (
+    <div className="space-y-density-3 text-xs">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-density-3 gap-y-1">
+        {Object.entries(view.settings).map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="text-muted-foreground">{key}</dt>
+            <dd className="break-all font-mono">{settingText(value)}</dd>
+          </div>
+        ))}
+      </dl>
+      {view.error && <ErrorText error={view.error} />}
+      {cluster && (
+        <>
+          {template && !templates.some((item) => item.name === template) && (
+            <p role="alert" className="text-destructive">
+              {`Template ${template} is not in atespace ${cluster.atespace}, so runs on this backend can't create their environment.`}
+            </p>
+          )}
+          <section>
+            <h4 className="mb-1 font-medium">
+              {`Templates in ${cluster.atespace}`}
+            </h4>
+            <table className="w-full text-left">
+              <thead className="text-muted-foreground">
+                <tr>
+                  <Th>Name</Th>
+                  <Th>CPU</Th>
+                  <Th>Memory</Th>
+                  <Th>{""}</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {templates.map((item) => (
+                  <tr key={item.name} className="border-t border-border">
+                    <Td>
+                      <span className="font-mono">{item.name}</span>
+                    </Td>
+                    <Td>{`${cores(item.cpuMillicores)} CPU`}</Td>
+                    <Td>{`${gibibytes(item.memoryBytes)} GiB`}</Td>
+                    <Td>{item.name === template && <Badge>used by runs</Badge>}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          <section>
+            <h4 className="mb-1 font-medium">Environments</h4>
+            {environments.length === 0 ? (
+              <p className="text-muted-foreground">
+                {`No environments in atespace ${cluster.atespace}.`}
+              </p>
+            ) : (
+              <table className="w-full text-left">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    <Th>Name</Th>
+                    <Th>Template</Th>
+                    <Th>State</Th>
+                    <Th>Created</Th>
+                    <Th>Node</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {environments.map((env) => (
+                    <tr key={env.name} className="border-t border-border align-top">
+                      <Td>
+                        <span className="font-mono">{env.name}</span>
+                      </Td>
+                      <Td>{env.template ?? "—"}</Td>
+                      <Td>
+                        {env.state}
+                        {env.crash && (
+                          <p className="text-destructive">{env.crash}</p>
+                        )}
+                      </Td>
+                      <Td>
+                        {env.created
+                          ? new Date(env.created).toLocaleString()
+                          : "—"}
+                      </Td>
+                      <Td>{env.node ?? "—"}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+          <section>
+            <h4 className="mb-1 font-medium">Workers</h4>
+            <table className="w-full text-left">
+              <thead className="text-muted-foreground">
+                <tr>
+                  <Th>Name</Th>
+                  <Th>Pool</Th>
+                  <Th>Node</Th>
+                  <Th>State</Th>
+                  <Th>Environments</Th>
+                  <Th>CPU</Th>
+                  <Th>Memory</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {workers.map((worker) => (
+                  <tr key={worker.name} className="border-t border-border">
+                    <Td>
+                      <span className="font-mono">{worker.name}</span>
+                    </Td>
+                    <Td>{worker.pool}</Td>
+                    <Td>{worker.node}</Td>
+                    <Td>{worker.state}</Td>
+                    <Td>{`${worker.allocated.actors} / ${worker.capacity.actors}`}</Td>
+                    <Td>{`${cores(worker.allocated.cpuMillicores)} / ${cores(worker.capacity.cpuMillicores)} CPU`}</Td>
+                    <Td>{`${gibibytes(worker.allocated.memoryBytes)} / ${gibibytes(worker.capacity.memoryBytes)} GiB`}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A setting as ~/.captain.yaml spells it: a list of words joined, an entry's fields in a line. */
+function settingText(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === "object" ? settingText(item) : String(item)))
+      .join(typeof value[0] === "object" ? "\n" : " ");
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value)
+      .map(([key, item]) => `${key}: ${settingText(item)}`)
+      .join(" · ");
+  }
+  return String(value);
+}
+
+function cores(millicores: number) {
+  return Number((millicores / 1000).toFixed(1));
+}
+
+function gibibytes(bytes: number) {
+  return Number((bytes / 2 ** 30).toFixed(1));
 }
 
 function Chips({ values, empty }: { values: string[]; empty: string }) {
