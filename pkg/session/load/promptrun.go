@@ -80,6 +80,12 @@ func (c promptRunContributor) Contribute(_ context.Context, aggregate *session.S
 			Data: map[string]any{"message": c.facts.Error, "state": c.facts.State},
 		})
 	}
+	// A whole run's environment said where it ran: shown with the session's events.
+	if sandbox, ok := c.facts.Metadata["sandbox"].(map[string]any); ok {
+		aggregate.Events = append(aggregate.Events, session.Event{
+			Type: "sandbox", Scope: "prompt_run", Timestamp: c.facts.StartedAt, UUID: c.facts.RunID, Data: sandbox,
+		})
+	}
 	if !prov.Claim(FacetPrompt, SourcePromptRun) {
 		return nil
 	}

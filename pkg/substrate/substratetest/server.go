@@ -58,6 +58,9 @@ type Server struct {
 	// ImageFiles are the files, by absolute path, every environment created starts with, as its
 	// image and the template's mounts give them.
 	ImageFiles map[string]string
+	// Placement is the actor every environment created starts as: running, unless it names a
+	// state, on the worker, pool and node it names.
+	Placement substrate.Actor
 
 	envAddr, controlAddr string
 	root                 string
@@ -270,7 +273,7 @@ func (e environments) CreateEnvironment(_ context.Context, req *ateenvv1alpha.Cr
 	}
 	env := &Environment{
 		ID: req.GetId(), Atespace: req.GetAtespace(), Template: req.GetTemplate().GetName(),
-		Dir: dir, Created: time.Now(), processes: map[string]*process{},
+		Dir: dir, Created: time.Now(), actor: s.Placement, processes: map[string]*process{},
 	}
 	for name, content := range s.ImageFiles {
 		path := env.path(name)

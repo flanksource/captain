@@ -289,6 +289,32 @@ func TestAWholeRunReportsWhatHappensToItsEnvironment(t *testing.T) {
 	assert.Equal(t, environment, events[3].Data["environment"])
 }
 
+func TestAWholeRunReportsWhereItsEnvironmentRuns(t *testing.T) {
+	f := newFixture(t)
+	f.server.Placement = substrate.Actor{
+		Worker: "worker-a", Pool: "gvisor-pool", Node: "node-a",
+		WorkerPod: "worker-a-pod", WorkerNamespace: "ate-system", SandboxRuntime: "gvisor",
+	}
+	in := f.input("fix the build")
+	var created promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "created" {
+			created = event
+		}
+	}
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	environment, _ := created.Data["environment"].(string)
+	assert.Equal(t, map[string]any{
+		"environment": environment, "atespace": "ate-env", "template": "captain-runner",
+		"spiffeID": substrate.SPIFFEID("ate-env", environment),
+		"worker":   "worker-a", "pool": "gvisor-pool", "node": "node-a",
+		"workerPod": "worker-a-pod", "workerNamespace": "ate-system", "sandboxRuntime": "gvisor",
+	}, created.Data)
+	assert.Equal(t, "created environment "+environment+" on worker worker-a, node node-a", created.Message)
+}
+
 func TestARunThatEndsWithoutAResultReportsItsExit(t *testing.T) {
 	f := newFixture(t)
 	in := f.input("exit without a result")
