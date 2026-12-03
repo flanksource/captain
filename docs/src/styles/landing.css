@@ -1,0 +1,151 @@
+/*
+ * Landing page only (src/pages/index.astro). The docs pages keep global.css and
+ * the clicky-ui theme; this entry is a separate Tailwind build so the two token
+ * sets never meet.
+ *
+ * Tokens: Flanksource night theme (flanksource-website skill,
+ * assets/night-theme.css), followed by the captain accent swap below.
+ */
+@import "tailwindcss" source(none);
+
+@source "../pages/index.astro";
+@source "../layouts/LandingLayout.astro";
+@source "../components/landing";
+@source "../components/magicui";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Shared with facet diagrams (docs/diagrams/night.tsx) — do not change one side only. */
+  --color-night: #0b1023;
+  --color-night-card: #151b33;
+  --color-night-edge: #2a3354;
+  --color-night-text: #f8fafc;
+  --color-night-muted: #94a3b8;
+  --color-night-rail: #6366f1;
+  --color-night-rail-end: #a855f7;
+  --color-night-green: #4ade80;
+  --color-night-purple: #a78bfa;
+  --color-night-orange: #fb923c;
+
+  /* Website roles. Contrast ratios are against night / night-card. */
+  --color-night-raised: #1b2350;
+  --color-night-subtle: #7c8aa5;
+  --color-night-control: #5d6a96;
+  --color-night-cta: #4f46e5;
+  --color-night-cta-end: #7c3aed;
+
+  /* Magic UI and shadcn primitives read these names. */
+  --color-background: var(--color-night);
+  --color-foreground: var(--color-night-text);
+  --color-card: var(--color-night-card);
+  --color-card-foreground: var(--color-night-text);
+  --color-muted: var(--color-night-card);
+  --color-muted-foreground: var(--color-night-muted);
+  --color-border: var(--color-night-edge);
+  --color-input: var(--color-night-control);
+  --color-ring: var(--color-night-purple);
+  --color-primary: var(--color-night-cta);
+  --color-primary-foreground: #ffffff;
+
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Fira Code Variable", "Fira Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-display: clamp(2.5rem, 1.6rem + 3.9vw, 4.25rem);
+  --text-display--line-height: 1.05;
+  --text-display--letter-spacing: -0.035em;
+  --text-display--font-weight: 650;
+  --text-title: clamp(1.875rem, 1.45rem + 1.9vw, 2.75rem);
+  --text-title--line-height: 1.1;
+  --text-title--letter-spacing: -0.025em;
+  --text-title--font-weight: 600;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.3;
+  --text-heading--letter-spacing: -0.01em;
+  --text-heading--font-weight: 600;
+  --text-lead: 1.1875rem;
+  --text-lead--line-height: 1.6;
+  --text-eyebrow: 0.75rem;
+  --text-eyebrow--line-height: 1rem;
+  --text-eyebrow--letter-spacing: 0.18em;
+  --text-eyebrow--font-weight: 600;
+
+  --radius-control: 0.5rem;
+  --radius-card: 1rem;
+
+  --animate-shiny-text: shiny-text 8s infinite;
+
+  @keyframes shimmer-slide {
+    to { transform: translate(calc(100cqw - 100%), 0); }
+  }
+  @keyframes spin-around {
+    0% { transform: translateZ(0) rotate(0); }
+    15%, 35% { transform: translateZ(0) rotate(90deg); }
+    65%, 85% { transform: translateZ(0) rotate(270deg); }
+    100% { transform: translateZ(0) rotate(360deg); }
+  }
+  @keyframes shiny-text {
+    0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0; }
+    30%, 60% { background-position: calc(100% + var(--shiny-width)) 0; }
+  }
+}
+
+/*
+ * These read --speed, which ShimmerButton sets on its own element. Declared on :root
+ * (plain @theme) the var() resolves there, where --speed is undefined, so the property
+ * is invalid and the utility computes to `animation: none`. `inline` puts the value
+ * into the utility itself, where --speed is in scope.
+ */
+@theme inline {
+  --animate-shimmer-slide: shimmer-slide var(--speed) ease-in-out infinite alternate;
+  --animate-spin-around: spin-around calc(var(--speed) * 2) infinite linear;
+}
+
+/*
+ * captain accent swap. captain has its own brand colour (gtm/products/captain/brand/GUIDELINES.md:
+ * signal orange #C45125, warm signal #F2A477 on dark surfaces), so the one accent hue moves from
+ * the indigo rail to signal orange while the night surfaces stay. Measured with contrast.mjs:
+ *   rail #C45125 on night 4.09 (large text and glyphs only)   rail-end #F2A477 on night 9.30
+ *   white on cta #C45125 4.61   white on cta-end #A8401B 6.15
+ *   accent text #F2A477 on night 9.30, on night-card 8.37, on night-raised 7.38
+ * `night-purple` keeps its role as the accent text token; on this page it is warm signal.
+ */
+@theme {
+  --color-night-rail: #c45125;
+  --color-night-rail-end: #f2a477;
+  --color-night-cta: #c45125;
+  --color-night-cta-end: #a8401b;
+  --color-night-purple: #f2a477;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-night);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-night);
+    color: var(--color-night-text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-night-purple);
+    outline-offset: 2px;
+  }
+}
+
+/* CSS animation stops for visitors who ask for less motion. Motion (JS) islands gate themselves with useReducedMotion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
