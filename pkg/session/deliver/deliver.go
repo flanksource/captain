@@ -9,6 +9,8 @@
 // order: Claude Code's messaging socket, captain's armed waiter, the Codex
 // message queue, cmux's agent inbox, and finally leaves it queued for the next
 // prompt. Every channel tried and why it was passed over is in the Result.
+//
+// An Amp thread has no state file; it is sent through Amp's API.
 package deliver
 
 import (
@@ -21,6 +23,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
 	"github.com/flanksource/captain/pkg/session/amp"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/captain/pkg/session/process"
 	"github.com/flanksource/captain/pkg/session/state"
 )
@@ -28,9 +31,12 @@ import (
 type Channel = state.Channel
 
 const (
-	ChannelClaudeSocket Channel = "claude-socket"
-	ChannelCodexQueue   Channel = "codex-queue"
-	ChannelCmuxMessage  Channel = "cmux-message"
+	ChannelClaudeSocket         = state.ChannelClaudeSocket
+	ChannelHookContext          = state.ChannelHookContext
+	ChannelWaiter               = state.ChannelWaiter
+	ChannelCodexQueue           = state.ChannelCodexQueue
+	ChannelCmuxMessage          = state.ChannelCmuxMessage
+	ChannelInbox                = state.ChannelInbox
 	ChannelAmpThread    Channel = "amp-thread"
 )
 
@@ -93,34 +99,14 @@ type Deliverer struct {
 	// Amp defaults to a client with the token from amp.ResolveToken.
 	Amp  *amp.Client
 	Dial func(ctx context.Context, socket string) (net.Conn, error)
+	// Store holds session state files and inboxes; zero uses state.DefaultDir.
+	Store state.Store
 }
 
-// ChooseChannel picks Claude's messaging socket, the Codex queue, or the cmux
-// inbox. Codex can run in a cmux pane with its inbox hooks disabled, and cmux
-// exposes no per-session drain readiness check.
-func ChooseChannel(target Target) (Channel, error) {
-	env := target.Environment
-	switch {
-	case target.Source == "amp":
-		if target.SessionID == "" {
-			return "", fmt.Errorf("%w: amp session has no thread id", ErrNoChannel)
-		}
-		return ChannelAmpThread, nil
-	case target.Source == "claude" && env[EnvMessagingSocket] != "" && env[EnvMessagingToken] != "":
-		return ChannelClaudeSocket, nil
-	case target.Source == "codex":
-		if target.SessionID == "" {
-			return "", fmt.Errorf("%w: codex session has no session id", ErrNoChannel)
-		}
-		return ChannelCodexQueue, nil
-	case target.Surface != nil && target.Surface.SurfaceID != "":
-		return ChannelCmuxMessage, nil
-	case target.Source == "claude" && env[EnvMessagingSocket] != "":
-		return "", fmt.Errorf("%w: claude session %s has %s but no %s", ErrNoChannel, target.SessionID, EnvMessagingSocket, EnvMessagingToken)
-	case target.Source == "claude":
-		return "", fmt.Errorf("%w: claude session %s has no child process carrying its %s and is not in a cmux pane", ErrNoChannel, target.SessionID, EnvMessagingSocket)
-	default:
-		return "", fmt.Errorf("%w: session %s (%s) is not claude, codex, or in a cmux pane", ErrNoChannel, target.SessionID, target.Source)
+// StateStore is the session state store this deliverer reads.
+func (d Deliverer) StateStore() (state.Store, error) {
+	if d.Store.Dir != "" {
+		return d.Store, nil
 	}
 	dir, err := state.DefaultDir()
 	if err != nil {
@@ -140,29 +126,16 @@ type delivery struct {
 }
 
 func (d Deliverer) Deliver(ctx context.Context, target Target, text string) (Result, error) {
+	if target.Source == "amp" {
+		return d.deliverToAmp(ctx, target, text)
+	}
 	store, err := d.StateStore()
 	if err != nil {
 		return Result{}, err
 	}
-	switch channel {
-	case ChannelClaudeSocket:
-		err = d.sendClaudeSocket(ctx, target.Environment[EnvMessagingSocket], target.Environment[EnvMessagingToken], text)
-		if errors.Is(err, errSocketUnavailable) && ctx.Err() == nil {
-			return d.deliverToCmux(ctx, target, text, err)
-		}
-		return Result{Channel: channel, Status: StatusSent}, err
-	case ChannelCmuxMessage:
-		err = d.messageCmux(ctx, target, text)
-		return Result{Channel: channel, Status: StatusQueued}, err
-	case ChannelAmpThread:
-		err = d.sendAmpThread(ctx, target.SessionID, text)
-		return Result{Channel: channel, Status: StatusQueued}, err
-	default:
-		err = d.queueCodex(ctx, target, text)
-		if errors.Is(err, errCodexQueueUnavailable) && ctx.Err() == nil {
-			return d.deliverToCmux(ctx, target, text, err)
-		}
-		return Result{Channel: channel, Status: StatusQueued}, err
+	run := delivery{Deliverer: d, store: store, target: target}
+	if err := run.loadSession(); err != nil {
+		return Result{}, err
 	}
 	if run.session != nil {
 		if run.message, err = store.Enqueue(target.SessionID, state.Message{From: messageSender, Text: text}); err != nil {
