@@ -20,12 +20,21 @@ func IsTranscriptSource(source string) bool {
 	}
 }
 
-// TranscriptFormat is the file format a transcript source is written in, which
-// selects its parser. An API transcript is written in Claude Code's format: the
-// content blocks of an API exchange are the ones a Claude transcript records.
-func TranscriptFormat(source string) string {
+// TranscriptFormat is the file format a transcript is written in, which selects
+// its parser. It is distinct from the source, which names whose session it is.
+type TranscriptFormat string
+
+const (
+	FormatClaude TranscriptFormat = "claude"
+	FormatCodex  TranscriptFormat = "codex"
+)
+
+// FormatOf is the format a source's transcripts are written in. An API
+// transcript is written in Claude Code's format: the content blocks of an API
+// exchange are the ones a Claude transcript records.
+func FormatOf(source string) TranscriptFormat {
 	if source == TranscriptSourceAPI {
-		return TranscriptSourceClaude
+		return FormatClaude
 	}
-	return source
+	return TranscriptFormat(source)
 }

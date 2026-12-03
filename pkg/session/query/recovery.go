@@ -184,8 +184,8 @@ func findCodexHistory(providerID string) (string, error) {
 }
 
 func parseProviderHistory(source, path, providerID string) (*session.Session, error) {
-	switch api.TranscriptFormat(source) {
-	case "claude":
+	switch api.FormatOf(source) {
+	case api.FormatClaude:
 		recovered, info, err := session.BuildTranscriptFile(path)
 		if err != nil {
 			return nil, err
@@ -194,7 +194,7 @@ func parseProviderHistory(source, path, providerID string) (*session.Session, er
 			return nil, fmt.Errorf("%s transcript identifies %s", source, info.RootSessionID)
 		}
 		return recovered, nil
-	case "codex":
+	case api.FormatCodex:
 		recovered, err := session.BuildCodexFile(path)
 		if err != nil {
 			return nil, err
