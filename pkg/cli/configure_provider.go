@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
 	"github.com/flanksource/captain/pkg/credentials"
+	"github.com/flanksource/captain/pkg/session/amp"
 )
 
 type ConfigureTokenResult struct {
@@ -37,9 +38,15 @@ var (
 )
 
 func runProviderConfigure(ctx context.Context, opts ConfigureOptions) (any, error) {
+	if strings.EqualFold(strings.TrimSpace(opts.Provider), amp.CredentialName) {
+		if opts.Mode != "" || opts.Model != "" || opts.Effort != "" || opts.Active {
+			return nil, fmt.Errorf("amp only stores a token for thread delivery; it has no mode, model, effort, or active defaults")
+		}
+		return runAmpTokenConfigure(ctx, opts)
+	}
 	provider, known := api.ProviderByName(strings.TrimSpace(opts.Provider))
 	if !known {
-		return nil, fmt.Errorf("provider must be one of: %s (got %q)", api.ProviderList(), opts.Provider)
+		return nil, fmt.Errorf("provider must be one of: %s, %s (got %q)", api.ProviderList(), amp.CredentialName, opts.Provider)
 	}
 	hasDefaults := opts.Mode != "" || opts.Model != "" || opts.Effort != "" || opts.Active
 	if hasDefaults {
@@ -193,7 +200,7 @@ func runProviderTokenConfigure(ctx context.Context, provider *api.ModelProvider,
 			return ConfigureTokenResult{}, fmt.Errorf("no credential configured for %s", provider.Name)
 		}
 	} else if token == "" {
-		token, err = promptConfigureToken(provider)
+		token, err = promptConfigureToken(provider.Name)
 		if err != nil {
 			return ConfigureTokenResult{}, err
 		}
@@ -215,7 +222,47 @@ func runProviderTokenConfigure(ctx context.Context, provider *api.ModelProvider,
 	return result, nil
 }
 
-func promptConfigureToken(provider *api.ModelProvider) (string, error) {
+// runAmpTokenConfigure validates an Amp personal access token by resolving the
+// account it belongs to, then saves it in the vault for Amp thread delivery.
+func runAmpTokenConfigure(ctx context.Context, opts ConfigureOptions) (ConfigureTokenResult, error) {
+	vault, err := credentials.DefaultVault()
+	if err != nil {
+		return ConfigureTokenResult{}, err
+	}
+	token := strings.TrimSpace(opts.Token.Value())
+	source := "candidate"
+	if token == "" && opts.Test {
+		resolved, err := amp.ResolveToken()
+		if err != nil {
+			return ConfigureTokenResult{}, err
+		}
+		token, source = resolved.Token, resolved.Source
+		if token == "" {
+			return ConfigureTokenResult{}, fmt.Errorf("no credential configured for %s", amp.CredentialName)
+		}
+	} else if token == "" {
+		token, err = promptConfigureToken(amp.CredentialName)
+		if err != nil {
+			return ConfigureTokenResult{}, err
+		}
+	}
+	if err := amp.New(token).Check(ctx); err != nil {
+		return ConfigureTokenResult{}, fmt.Errorf("validate %s credential: %w", amp.CredentialName, err)
+	}
+	result := ConfigureTokenResult{
+		Path: vault.Path(), Provider: amp.CredentialName, MaskedToken: ai.MaskKey(token),
+		Source: source, Saved: !opts.Test,
+	}
+	if !opts.Test {
+		if err := vault.Set(amp.CredentialName, token); err != nil {
+			return ConfigureTokenResult{}, err
+		}
+		result.Source = credentials.SourceVault
+	}
+	return result, nil
+}
+
+func promptConfigureToken(provider string) (string, error) {
 	info, err := os.Stdin.Stat()
 	if err != nil {
 		return "", fmt.Errorf("inspect stdin: %w", err)
@@ -225,7 +272,7 @@ func promptConfigureToken(provider *api.ModelProvider) (string, error) {
 	}
 	var token string
 	form := huh.NewForm(huh.NewGroup(
-		huh.NewInput().Title(fmt.Sprintf("%s API token", provider.Name)).EchoMode(huh.EchoModePassword).
+		huh.NewInput().Title(fmt.Sprintf("%s API token", provider)).EchoMode(huh.EchoModePassword).
 			Value(&token).Validate(func(value string) error {
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("token cannot be empty")

@@ -154,6 +154,11 @@ func newRootCommand() *cobra.Command {
 	deliverCmd.Short = "Send a message into a live session through its own channel"
 	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
 
+	ampCmd := &cobra.Command{Use: "amp", Short: "List and start Amp orb threads"}
+	ampCmd.Long = "Amp orb threads, through Amp's Threads HTTP API with the access token saved by `captain configure amp` (or AMP_API_KEY). The monitor mirrors the account's threads into sessions, and `captain sessions deliver` sends a follow-up to one."
+	rootCmd.AddCommand(ampCmd)
+	clicky.AddNamedCommandWithContext("threads", ampCmd, cli.AmpThreadsOptions{}, cli.RunAmpThreads).Short = "List your Amp threads"
+	clicky.AddNamedCommandWithContext("new", ampCmd, cli.AmpNewOptions{}, cli.RunAmpNew).Short = "Start an Amp orb thread"
 
 	rootCmd.AddCommand(cli.NewBrowserCommand())
 	rootcmd.RegisterLintCommand(rootCmd, isStdinAvailable)
