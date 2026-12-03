@@ -1,0 +1,95 @@
+---
+layout: ../layouts/DocsLayout.astro
+title: Quick start
+description: Install captain, check which runtimes are ready, then run, compare and verify a prompt.
+section: Start
+---
+
+# Quick start
+
+Install the binary, check which runtimes are ready, run a prompt against the current repository, then review what it did and cost.
+
+## Install
+
+Download the latest release for your platform and extract the `captain` binary into the current directory. Releases are built for macOS and Linux on arm64 and x86-64:
+
+```sh
+# macOS arm64
+curl -fsSL https://github.com/flanksource/captain/releases/latest/download/captain_darwin_arm64.tar.gz | tar -xz captain
+# macOS x86-64
+curl -fsSL https://github.com/flanksource/captain/releases/latest/download/captain_darwin_amd64.tar.gz | tar -xz captain
+# Linux x86-64
+curl -fsSL https://github.com/flanksource/captain/releases/latest/download/captain_linux_amd64.tar.gz | tar -xz captain
+# Linux arm64
+curl -fsSL https://github.com/flanksource/captain/releases/latest/download/captain_linux_arm64.tar.gz | tar -xz captain
+```
+
+Move it onto your `PATH`, for example `sudo mv captain /usr/local/bin/`. To build from source instead, follow the repository [README](https://github.com/flanksource/captain#quick-start).
+
+## Check your runtimes
+
+A runtime is a model plus a mode: `api`, `agent`, `cli` or `cmux`. Local agent runtimes use their own CLI and its login (`claude`, `codex`, `gemini`). API runtimes need provider credentials; `captain configure anthropic` validates a token and stores it.
+
+```sh
+captain whoami --models=false
+captain configure
+```
+
+`whoami` reports which runtimes are ready. `configure` saves defaults to `~/.captain.yaml`; see [Configuration](/configuration/).
+
+## Run a prompt
+
+```sh
+captain prompt list
+captain prompt run --model agent:sonnet -p 'Explain this repository'
+```
+
+## Keep the prompt in a file
+
+Save this as `review.prompt`:
+
+```yaml
+---
+name: Review a package
+model: agent:sonnet
+permissions:
+  access: read-only
+budget:
+  timeout: 10m
+input:
+  default:
+    target: pkg/cli
+---
+{{role "user"}}
+Review {{target}} for correctness. Report findings with file paths and lines.
+```
+
+Preview the effective request without calling a model, run it, then run it once per runtime to compare:
+
+```sh
+captain lint promptfile review.prompt
+captain prompt render review.prompt -V target=pkg/promptrun --json
+captain prompt run review.prompt -V target=pkg/promptrun
+captain prompt run review.prompt -M agent:sonnet -M agent:gpt-6.2-sol
+```
+
+See [Prompt format](/prompts/format/) and the [Prompt CLI](/prompts/cli/).
+
+## Verify, review history and cost
+
+```sh
+captain verify --command 'make build' --command 'go test ./...'
+captain history --summary
+captain cost --group-by model
+captain changes
+```
+
+`verify` runs shell commands, LLM-judge prompts or fixtures as pass/fail checks; see [Verification](/agents/verification/). `changes` defaults to the latest session in the current directory; see [Sessions](/sessions/).
+
+## Open the workbench
+
+```sh
+captain serve --open
+```
+
+`serve` starts the embedded API and prompt workbench in your browser. Server and session persistence uses PostgreSQL, and the startup logs name the selected database; see [Serve](/serve/).
