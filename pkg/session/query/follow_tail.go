@@ -172,10 +172,10 @@ func (t *transcriptTail) messages() ([]session.Message, error) {
 	}
 	var parsed *session.Session
 	var err error
-	switch api.TranscriptFormat(t.source) {
-	case "claude":
+	switch api.FormatOf(t.source) {
+	case api.FormatClaude:
 		parsed, err = buildClaudeTail(t.path, t.source)
-	case "codex":
+	case api.FormatCodex:
 		parsed, err = session.BuildCodexFile(t.path)
 		if errors.Is(err, session.ErrCodexEmpty) {
 			return nil, nil
