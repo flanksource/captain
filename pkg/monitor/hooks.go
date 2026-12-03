@@ -198,6 +198,9 @@ func hookTranscriptRoots(provider string) ([]string, error) {
 	case api.TranscriptSourceAPI:
 		root, err := history.APITranscriptRoot()
 		return []string{root}, err
+	case api.TranscriptSourceAmp:
+		root, err := history.AmpTranscriptRoot()
+		return []string{root}, err
 	default:
 		return nil, fmt.Errorf("unknown hook provider %q", provider)
 	}
