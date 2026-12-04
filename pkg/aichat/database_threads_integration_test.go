@@ -178,11 +178,10 @@ var _ = Describe("Database chat sessions", func() {
 		Expect(metadata).To(ContainSubstring(`"forkedFrom"`))
 		Expect(metadata).NotTo(ContainSubstring(`"aichatRuntime"`))
 
-		var seedTurnID *uuid.UUID
-		Expect(db.Gorm().WithContext(ctx).Raw(`
-			SELECT turn_id FROM captain_messages WHERE session_id = ?
-		`, fork.ID).Row().Scan(&seedTurnID)).To(Succeed())
-		Expect(seedTurnID).To(BeNil())
+		seed, err := db.ListTranscriptMessages(ctx, database.TranscriptPage{SessionID: uuid.MustParse(fork.ID)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(seed).To(HaveLen(1))
+		Expect(seed[0].TurnID).To(BeNil())
 		roots, err := store.List(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(roots).To(HaveLen(2))

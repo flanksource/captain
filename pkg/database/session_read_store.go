@@ -390,7 +390,8 @@ func (db *DB) getSessionOverviewByID(ctx context.Context, id uuid.UUID) (*Sessio
 	return &row, nil
 }
 
-// TranscriptMessage is one row of the captain_session_transcript view.
+// TranscriptMessage is one transcript message: read from the transcript store,
+// or from the legacy captain_session_transcript view for a session not moved yet.
 type TranscriptMessage struct {
 	ID                uuid.UUID       `gorm:"column:id" json:"id"`
 	SessionID         uuid.UUID       `gorm:"column:session_id" json:"sessionId"`
@@ -437,6 +438,31 @@ func (db *DB) ListTranscriptMessages(ctx context.Context, page TranscriptPage) (
 	if page.SessionID == uuid.Nil {
 		return nil, fmt.Errorf("%w: session ID is required", ErrInvalidSession)
 	}
+	pointers, err := db.transcriptPointers(ctx, []uuid.UUID{page.SessionID})
+	if err != nil {
+		return nil, err
+	}
+	if len(pointers) == 0 {
+		return db.listLegacyTranscriptMessages(ctx, page)
+	}
+	rows, err := db.storedTranscriptMessages(ctx, pointers)
+	if err != nil {
+		return nil, err
+	}
+	orderTranscript(rows)
+	if page.Tail > 0 {
+		return rows[max(len(rows)-page.Tail, 0):], nil
+	}
+	rows = rows[min(max(page.Offset, 0), len(rows)):]
+	if page.Limit > 0 && len(rows) > page.Limit {
+		rows = rows[:page.Limit]
+	}
+	return rows, nil
+}
+
+// listLegacyTranscriptMessages pages a session whose messages are still in
+// captain_messages.
+func (db *DB) listLegacyTranscriptMessages(ctx context.Context, page TranscriptPage) ([]TranscriptMessage, error) {
 	query := db.gorm.WithContext(ctx).Model(&TranscriptMessage{}).Where("session_id = ?", page.SessionID)
 	var rows []TranscriptMessage
 	if page.Tail > 0 {

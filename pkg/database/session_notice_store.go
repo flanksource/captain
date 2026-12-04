@@ -10,7 +10,6 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/google/uuid"
-	"gorm.io/gorm/clause"
 )
 
 // noticeRole is the transcript role lifecycle notices are written under, so a
@@ -53,7 +52,7 @@ func (db *DB) PutSessionNotices(ctx context.Context, sessionID uuid.UUID, notice
 	if sessionID == uuid.Nil {
 		return fmt.Errorf("%w: session ID is required", ErrInvalidSession)
 	}
-	records := make([]messageRecord, 0, len(notices))
+	records := make([]transcriptRecord, 0, len(notices))
 	for i, notice := range notices {
 		text := strings.TrimSpace(notice.Text)
 		if text == "" {
@@ -71,9 +70,8 @@ func (db *DB) PutSessionNotices(ctx context.Context, sessionID uuid.UUID, notice
 		if at.IsZero() {
 			at = time.Now().UTC()
 		}
-		records = append(records, messageRecord{
-			ID: uuid.New(), SessionID: sessionID, Role: roleForNotice(notice),
-			Parts: parts, OccurredAt: &at,
+		records = append(records, transcriptRecord{
+			Role: roleForNotice(notice), Parts: parts, OccurredAt: &at,
 			// Stable across replays of the same run, so re-flushing the same
 			// workspace (a resumed run, a retried write) updates rather than
 			// duplicates.
@@ -83,28 +81,31 @@ func (db *DB) PutSessionNotices(ctx context.Context, sessionID uuid.UUID, notice
 	if len(records) == 0 {
 		return nil
 	}
-
-	var floor int64
-	if err := db.gorm.WithContext(ctx).Model(&messageRecord{}).Where("session_id = ?", sessionID).
-		Select("LEAST(COALESCE(MIN(sequence), 0), 0)").Scan(&floor).Error; err != nil {
-		return fmt.Errorf("select Captain notice sequence floor: %w", err)
-	}
-	for i := range records {
-		records[i].Sequence = floor - int64(i+1)
-	}
-
-	// A replayed flush must not stack duplicates, so the provider message ID is
-	// the conflict target rather than the sequence — the sequence is fresh on
-	// every attempt and would never collide with itself.
-	err := db.gorm.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "session_id"}, {Name: "provider_message_id"}},
-		// captain_messages_provider_message_id_key is partial; an inference
-		// clause only matches a partial index when it repeats the predicate.
-		TargetWhere: clause.Where{Exprs: []clause.Expression{
-			clause.Expr{SQL: "provider_message_id IS NOT NULL"},
-		}},
-		DoUpdates: clause.AssignmentColumns([]string{"role", "parts", "occurred_at"}),
-	}).CreateInBatches(&records, ingestBatchSize).Error
+	err := db.updateTranscript(ctx, sessionID, func(state *transcriptState, now time.Time) ([]transcriptRecord, error) {
+		var floor int64
+		for sequence := range state.bySequence {
+			floor = min(floor, sequence)
+		}
+		var written []transcriptRecord
+		for i, record := range records {
+			// A replayed flush must not stack duplicates, so the provider
+			// message ID decides: a known notice keeps its sequence.
+			if previous, ok := state.byProviderID(*record.ProviderMessageID); ok {
+				existing := previous
+				existing.Role, existing.Parts, existing.OccurredAt = record.Role, record.Parts, record.OccurredAt
+				if existing.sameContent(previous) {
+					continue
+				}
+				state.apply(existing)
+				written = append(written, existing)
+				continue
+			}
+			record.ID, record.RecordedAt, record.Sequence = uuid.New(), now, floor-int64(i+1)
+			state.apply(record)
+			written = append(written, record)
+		}
+		return written, nil
+	})
 	if err != nil {
 		return fmt.Errorf("write %d Captain session notice(s): %w", len(records), err)
 	}

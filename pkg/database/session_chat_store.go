@@ -333,42 +333,37 @@ func (db *DB) PutChatMessage(ctx context.Context, input PutChatMessageInput) err
 	if input.TurnID != uuid.Nil {
 		turnID = &input.TurnID
 	}
-	var existing messageRecord
-	err := db.gorm.WithContext(ctx).
-		Where("session_id = ? AND provider_message_id = ?", input.SessionID, input.ProviderMessageID).
-		First(&existing).Error
-	if err == nil {
-		if !input.Replace {
-			if existing.Role != input.Role || !bytes.Equal(bytes.TrimSpace(existing.Parts), bytes.TrimSpace(input.Parts)) {
-				return fmt.Errorf("captain chat message %q was replayed with different content", input.ProviderMessageID)
+	parts := compactJSON(input.Parts)
+	err := db.updateTranscript(ctx, input.SessionID, func(state *transcriptState, now time.Time) ([]transcriptRecord, error) {
+		existing, ok := state.byProviderID(input.ProviderMessageID)
+		if ok {
+			if !input.Replace {
+				if existing.Role != input.Role || !bytes.Equal(existing.Parts, parts) {
+					return nil, fmt.Errorf("captain chat message %q was replayed with different content", input.ProviderMessageID)
+				}
+				return nil, nil
 			}
-			return nil
+			existing.Role, existing.Parts, existing.TurnID = input.Role, parts, turnID
+			state.apply(existing)
+			return []transcriptRecord{existing}, nil
 		}
-		if err := db.gorm.WithContext(ctx).Model(&messageRecord{}).Where("id = ?", existing.ID).
-			Updates(map[string]any{"role": input.Role, "parts": append(json.RawMessage(nil), input.Parts...), "turn_id": turnID}).Error; err != nil {
-			return fmt.Errorf("replace Captain chat message %q: %w", input.ProviderMessageID, err)
+		if input.Replace {
+			return nil, fmt.Errorf("captain chat message %q cannot be replaced because it does not exist", input.ProviderMessageID)
 		}
-		return db.touchChatSession(ctx, input.SessionID)
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("read Captain chat message: %w", err)
-	}
-	if input.Replace {
-		return fmt.Errorf("captain chat message %q cannot be replaced because it does not exist", input.ProviderMessageID)
-	}
-	var sequence int64
-	if err := db.gorm.WithContext(ctx).Model(&messageRecord{}).Where("session_id = ?", input.SessionID).
-		Select("COALESCE(MAX(sequence), -1) + 1").Scan(&sequence).Error; err != nil {
-		return fmt.Errorf("select Captain chat message sequence: %w", err)
-	}
-	now := time.Now().UTC()
-	record := messageRecord{
-		ID: uuid.New(), SessionID: input.SessionID, TurnID: turnID,
-		ProviderMessageID: &input.ProviderMessageID, Sequence: sequence, Role: input.Role,
-		Parts: append([]byte(nil), input.Parts...), OccurredAt: &now,
-	}
-	if err := db.gorm.WithContext(ctx).Create(&record).Error; err != nil {
-		return fmt.Errorf("create Captain chat message: %w", err)
+		sequence := int64(0)
+		for existing := range state.bySequence {
+			sequence = max(sequence, existing+1)
+		}
+		providerID := input.ProviderMessageID
+		record := transcriptRecord{
+			ID: uuid.New(), TurnID: turnID, ProviderMessageID: &providerID, Sequence: sequence,
+			Role: input.Role, Parts: parts, OccurredAt: &now, RecordedAt: now,
+		}
+		state.apply(record)
+		return []transcriptRecord{record}, nil
+	})
+	if err != nil {
+		return fmt.Errorf("write Captain chat message %q: %w", input.ProviderMessageID, err)
 	}
 	return db.touchChatSession(ctx, input.SessionID)
 }

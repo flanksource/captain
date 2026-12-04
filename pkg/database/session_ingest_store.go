@@ -100,21 +100,6 @@ type modelCallRecord struct {
 
 func (modelCallRecord) TableName() string { return "captain_model_calls" }
 
-type messageRecord struct {
-	ID                uuid.UUID  `gorm:"column:id;type:uuid;primaryKey;default:gen_random_uuid()"`
-	SessionID         uuid.UUID  `gorm:"column:session_id;type:uuid"`
-	TurnID            *uuid.UUID `gorm:"column:turn_id;type:uuid"`
-	ProviderMessageID *string    `gorm:"column:provider_message_id"`
-	Sequence          int64      `gorm:"column:sequence"`
-	Role              string     `gorm:"column:role"`
-	Parts             []byte     `gorm:"column:parts;type:jsonb"`
-	Raw               []byte     `gorm:"column:raw;type:jsonb"`
-	SourceLine        *int64     `gorm:"column:source_line"`
-	OccurredAt        *time.Time `gorm:"column:occurred_at"`
-}
-
-func (messageRecord) TableName() string { return "captain_messages" }
-
 // IngestSessionInput identifies and projects the session one transcript file
 // belongs to. Agent transcripts are child sessions of the root transcript's
 // session via ParentSessionID.
