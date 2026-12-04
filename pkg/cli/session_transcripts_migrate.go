@@ -25,7 +25,9 @@ type SessionTranscriptMigrateResult struct {
 // session moves in its own transaction, and a moved session leaves no row
 // behind, so a re-run continues where an interrupted one stopped.
 func RunSessionTranscriptMigrate(ctx context.Context, opts SessionTranscriptMigrateOptions) (any, error) {
-	db, err := captainDefaultDB(ctx)
+	// Migrating: on a database only a previous release has migrated, the
+	// transcript pointer table does not exist yet.
+	db, err := captainServeDB(ctx)
 	if err != nil {
 		return nil, err
 	}
