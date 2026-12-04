@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 
-	"github.com/flanksource/captain/cmd/captain/internal/rootcmd"
+	"github.com/flanksource/captain/pkg/rootcmd"
 	"github.com/flanksource/clicky"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
