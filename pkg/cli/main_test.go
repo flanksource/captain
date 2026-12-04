@@ -14,10 +14,14 @@ import (
 // of building cmd/captain). It must come before any test setup, which would
 // otherwise replace the HOME and database settings the spec gave the child.
 //
-// Otherwise it disables the embedded-postgres session store by default so unit tests
-// degrade to uncached summarization instead of booting a postgres server (slow,
-// and not permitted in the sandbox). Integration tests that want a real store
-// set CAPTAIN_SESSION_DB_URL to a DSN before running.
+// Otherwise it forces every database DSN env var captainDSN consults
+// (GAVEL_DB_DSN, GAVEL_GITHUB_CACHE_DSN, CAPTAIN_SESSION_DB_URL) to the
+// unconnectable "off", overriding values inherited from a developer's shell, so
+// unit tests degrade to uncached summarization instead of booting a postgres
+// server or recording into a developer's real database (GAVEL_DB_DSN outranks
+// CAPTAIN_SESSION_DB_URL, so "runs unrecorded" specs would see a session). Specs that want
+// a real store open one explicitly (openCLIRecordDB, or a child env as in the
+// gitagent e2e).
 //
 // It also gives the package its own HOME. Config loading now rejects removed
 // keys loudly, so a developer's real ~/.captain.yaml could fail specs that never
@@ -31,8 +35,8 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CAPTAIN_E2E_AS_CAPTAIN") == "1" {
 		os.Exit(rootcmd.Main(rootcmd.BuildInfo{Version: "dev", Commit: "unknown", Date: "unknown", Dirty: "unknown"}))
 	}
-	if _, ok := os.LookupEnv("CAPTAIN_SESSION_DB_URL"); !ok {
-		_ = os.Setenv("CAPTAIN_SESSION_DB_URL", "off")
+	for _, env := range []string{"GAVEL_DB_DSN", "GAVEL_GITHUB_CACHE_DSN", "CAPTAIN_SESSION_DB_URL"} {
+		_ = os.Setenv(env, "off")
 	}
 	home, err := os.MkdirTemp("", "captain-cli-home")
 	if err != nil {
