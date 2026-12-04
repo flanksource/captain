@@ -379,6 +379,23 @@ func buildThreadStartParams(model string, req ai.Request, callerTools *api.Calle
 	return p, nil
 }
 
+// codexUserInput is the UserInput list turn/start and turn/steer carry: the
+// prompt text, then each prepared attachment as a local image.
+func codexUserInput(req ai.Request) ([]map[string]any, error) {
+	input := make([]map[string]any, 0, len(req.Prompt.Attachments)+1)
+	if text := composePrompt(req); text != "" {
+		input = append(input, map[string]any{"type": "text", "text": text})
+	}
+	for i, attachment := range req.Prompt.Attachments {
+		content, ok := attachment.PreparedContent()
+		if !ok || content.Path == "" {
+			return nil, fmt.Errorf("attachment %d (%s) has no prepared local path", i+1, attachment.ID)
+		}
+		input = append(input, map[string]any{"type": "localImage", "path": content.Path})
+	}
+	return input, nil
+}
+
 // buildTurnStartParams builds the turn/start params. outputSchema, when
 // non-empty, is sent as the turn-scoped `outputSchema` that constrains the final
 // assistant message to validated JSON (structured output); the raw JSON Schema
@@ -390,16 +407,9 @@ func buildTurnStartParams(model string, req ai.Request, threadID string, outputS
 	if err := api.RequireToolPolicySupport(api.OpenAI, api.ModeAgent, req.Permissions); err != nil {
 		return nil, err
 	}
-	input := make([]map[string]any, 0, len(req.Prompt.Attachments))
-	if text := composePrompt(req); text != "" {
-		input = append(input, map[string]any{"type": "text", "text": text})
-	}
-	for i, attachment := range req.Prompt.Attachments {
-		content, ok := attachment.PreparedContent()
-		if !ok || content.Path == "" {
-			return nil, fmt.Errorf("attachment %d (%s) has no prepared local path", i+1, attachment.ID)
-		}
-		input = append(input, map[string]any{"type": "localImage", "path": content.Path})
+	input, err := codexUserInput(req)
+	if err != nil {
+		return nil, err
 	}
 	p := map[string]any{
 		"threadId": threadID,

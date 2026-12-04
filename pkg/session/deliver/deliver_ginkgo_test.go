@@ -162,7 +162,7 @@ var _ = Describe("Deliver to a session running captain-hook", func() {
 		Expect(err).NotTo(HaveOccurred())
 		session, err := store.Load(claudeSessionID)
 		Expect(err).NotTo(HaveOccurred())
-		run := delivery{store: store, target: target, session: &session, message: queued}
+		run := delivery{store: store, target: target, session: &session, hooked: true, message: queued}
 
 		done, err := run.send(ChannelClaudeSocket, StatusSent, func() error {
 			Fail("a claimed message must not be pushed again")

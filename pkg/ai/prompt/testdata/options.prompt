@@ -10,9 +10,8 @@ permissions:
   presets:
     - edit
   tools:
-    allow:
-      - Read
-      - Edit
+    Read: allow
+    Edit: allow
   mcp:
     disabled: true
 toolPolicy:

@@ -70,6 +70,28 @@ var _ = Describe("Approval broker", Ordered, func() {
 		Expect(run.state(ctx)).To(Equal(database.PromptRunStateRunning))
 	})
 
+	It("records an answer given over a session control socket on its durable row", func(ctx SpecContext) {
+		run := newProviderRun(ctx, db)
+		slotCtx, recorder := api.WithApprovalRecorderSlot(ctx)
+		outcomes := run.callTool(slotCtx, run.broker(time.Minute), api.ApprovalRequest{
+			Kind: api.ApprovalKindTool,
+			Tool: "Bash", Input: map[string]any{"command": "make release"}, ToolUseID: "toolu_socket",
+		})
+		event := run.awaitPermission()
+		Expect(recorder()).NotTo(BeNil(), "the broker offers its row to a socket answer once it is surfaced")
+
+		Expect(recorder()(ctx, api.ApprovalDecision{Message: "not on a friday"})).To(Succeed())
+
+		Eventually(outcomes).Should(Receive(Equal(outcome{decision: api.ApprovalDecision{Message: "not on a friday"}})))
+		resolved, err := db.GetTurnRequest(ctx, uuid.MustParse(event.ApprovalID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*resolved).To(MatchFields(IgnoreExtras, Fields{
+			"State":      Equal(database.TurnRequestStateDenied),
+			"ResolvedBy": Equal(approval.ResolvedByControlSocket),
+		}))
+		Expect(run.state(ctx)).To(Equal(database.PromptRunStateRunning))
+	})
+
 	It("returns the denial reason as the decision message", func(ctx SpecContext) {
 		run := newProviderRun(ctx, db)
 		outcomes := run.callTool(ctx, run.broker(time.Minute), api.ApprovalRequest{

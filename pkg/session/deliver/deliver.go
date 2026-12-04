@@ -3,12 +3,17 @@
 // It never types into the agent's prompt and never resumes the session in a
 // second process.
 //
+// A session captain runs itself (the claude agent, the codex app-server)
+// records a control socket in its state file (pkg/session/control); a message
+// to it is steered straight into the running turn.
+//
 // A session running captain-hook has a state file (pkg/session/state) naming
 // its messaging socket and an inbox its hooks drain. Delivery queues the
 // message in that inbox first, so every message has an id, then tries, in
-// order: Claude Code's messaging socket, captain's armed waiter, the Codex
-// message queue, cmux's agent inbox, and finally leaves it queued for the next
-// prompt. Every channel tried and why it was passed over is in the Result.
+// order: captain's control socket, Claude Code's messaging socket, captain's
+// armed waiter, the Codex message queue, cmux's agent inbox, and finally
+// leaves it queued for the next prompt. Every channel tried and why it was
+// passed over is in the Result.
 //
 // An Amp thread has no state file; it is sent through Amp's API.
 package deliver
@@ -22,7 +27,9 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session/amp"
+	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/captain/pkg/session/process"
 	"github.com/flanksource/captain/pkg/session/state"
@@ -32,6 +39,7 @@ type Channel = state.Channel
 
 const (
 	ChannelClaudeSocket         = state.ChannelClaudeSocket
+	ChannelControl              = state.ChannelControl
 	ChannelHookContext          = state.ChannelHookContext
 	ChannelWaiter               = state.ChannelWaiter
 	ChannelCodexQueue           = state.ChannelCodexQueue
@@ -120,7 +128,10 @@ type delivery struct {
 	Deliverer
 	store   state.Store
 	target  Target
-	session *state.State // nil when the session has no live state file
+	session *state.State // nil when no live process serves the state file
+	// hooked marks a session whose captain-hook process is live: only its hooks
+	// drain the inbox, so only then is the message queued there.
+	hooked  bool
 	message state.Message
 	result  Result
 }
@@ -137,14 +148,14 @@ func (d Deliverer) Deliver(ctx context.Context, target Target, text string) (Res
 	if err := run.loadSession(); err != nil {
 		return Result{}, err
 	}
-	if run.session != nil {
+	if run.hooked {
 		if run.message, err = store.Enqueue(target.SessionID, state.Message{From: messageSender, Text: text}); err != nil {
 			return Result{}, err
 		}
 		run.result.MessageID = run.message.ID
 	}
 	for _, step := range []func(context.Context, string) (bool, error){
-		run.viaClaudeSocket, run.viaWaiter, run.viaCodexQueue, run.viaCmux, run.viaInbox,
+		run.viaControl, run.viaClaudeSocket, run.viaWaiter, run.viaCodexQueue, run.viaCmux, run.viaInbox,
 	} {
 		done, err := step(ctx, text)
 		if err != nil || done {
@@ -162,7 +173,8 @@ func (r *delivery) loadSession() error {
 	if err != nil {
 		return err
 	}
-	if session.Process != nil && session.EndedAt == nil && state.Live(*session.Process) {
+	r.hooked = session.Process != nil && session.EndedAt == nil && state.Live(*session.Process)
+	if r.hooked || session.Control.Live() {
 		r.session = &session
 	}
 	return nil
@@ -184,7 +196,7 @@ func (r *delivery) noChannel() error {
 // the next channel try; any other failure is final, since the agent may
 // already have it. A message a hook claimed first is already delivered.
 func (r *delivery) send(channel Channel, status Status, push func() error, unavailable error) (bool, error) {
-	if r.session != nil {
+	if r.hooked {
 		claimed, won, err := r.store.Claim(r.target.SessionID, r.message.ID, channel)
 		if err != nil {
 			return false, err
@@ -203,7 +215,7 @@ func (r *delivery) send(channel Channel, status Status, push func() error, unava
 		return false, err
 	}
 	r.result.Attempts = append(r.result.Attempts, Attempt{Channel: channel, Error: err.Error()})
-	if r.session != nil {
+	if r.hooked {
 		if releaseErr := r.store.Release(r.target.SessionID, r.message.ID); releaseErr != nil {
 			return false, errors.Join(err, releaseErr)
 		}
@@ -227,8 +239,25 @@ func (r *delivery) claimedElsewhere() (bool, error) {
 	return false, fmt.Errorf("message %s left session %s's queue without a delivery record", r.message.ID, r.target.SessionID)
 }
 
+// viaControl steers the message into the running turn of a session captain's
+// own provider host serves. A session between turns refuses it before anything
+// is sent, so the next channel tries.
+func (r *delivery) viaControl(ctx context.Context, text string) (bool, error) {
+	if r.session == nil || !r.session.Control.Live() {
+		return false, nil
+	}
+	client := control.Client{Socket: r.session.Control.Socket, Dial: r.Dial}
+	return r.send(ChannelControl, StatusSent, func() error {
+		err := client.Message(ctx, r.payload(text))
+		if errors.Is(err, api.ErrNoActiveTurn) {
+			return fmt.Errorf("%w: %w", control.ErrUnavailable, err)
+		}
+		return err
+	}, control.ErrUnavailable)
+}
+
 func (r *delivery) viaClaudeSocket(ctx context.Context, _ string) (bool, error) {
-	if r.target.Source != "claude" || r.session == nil {
+	if r.target.Source != "claude" || !r.hooked {
 		return false, nil
 	}
 	if r.session.Messaging == nil {
@@ -241,7 +270,7 @@ func (r *delivery) viaClaudeSocket(ctx context.Context, _ string) (bool, error) 
 }
 
 func (r *delivery) viaWaiter(context.Context, string) (bool, error) {
-	if r.session == nil || r.target.Source != "claude" {
+	if !r.hooked || r.target.Source != "claude" {
 		return false, nil
 	}
 	if !r.session.Waiter.Armed(time.Now()) {
@@ -291,7 +320,7 @@ func (r *delivery) viaCmux(ctx context.Context, text string) (bool, error) {
 // viaInbox leaves the message queued: the session's next prompt or SessionStart
 // hook pulls it as additional context.
 func (r *delivery) viaInbox(context.Context, string) (bool, error) {
-	if r.session == nil {
+	if !r.hooked {
 		return false, nil
 	}
 	r.result.Channel, r.result.Status = ChannelInbox, StatusQueued
@@ -301,7 +330,7 @@ func (r *delivery) viaInbox(context.Context, string) (bool, error) {
 // payload is the text a channel carries: framed with the inbox id when the
 // session has a state file, so transcript ingest can record the agent read it.
 func (r *delivery) payload(text string) string {
-	if r.session == nil {
+	if !r.hooked {
 		return text
 	}
 	return hook.FormatMessages([]state.Message{r.message})

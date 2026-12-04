@@ -26,8 +26,9 @@ const SchemaVersion = 1
 
 // State is one session's file. Each section has a single writer: the hook owns
 // Process, Messaging, Codex, Surface, Turns and Waiter; the statusline owns
-// Stats; launchers own PromptSpec and share Lineage with the hook; hosts write
-// their own Metadata key.
+// Stats; launchers own PromptSpec and share Lineage with the hook; the
+// provider host that runs the agent owns Control; hosts write their own
+// Metadata key.
 type State struct {
 	Version        int    `json:"version"`
 	SessionID      string `json:"sessionId"`
@@ -38,6 +39,7 @@ type State struct {
 
 	Process   *Process   `json:"process,omitempty"`
 	Messaging *Messaging `json:"messaging,omitempty"`
+	Control   *Control   `json:"control,omitempty"`
 	Codex     *Codex     `json:"codex,omitempty"`
 	Surface   *Surface   `json:"surface,omitempty"`
 	Turns     *Turns     `json:"turns,omitempty"`
@@ -69,6 +71,19 @@ type Messaging struct {
 	Socket string `json:"socket"`
 	Token  string `json:"token"`
 }
+
+// Control is the socket captain's own provider host serves for an agent it
+// runs (pkg/session/control): it takes messages for the live turn, interrupts,
+// and answers to the approvals and questions the agent is waiting on. Process
+// is the host serving it, not the agent; the socket is 0600 in this 0700
+// directory, so only the user reaches it.
+type Control struct {
+	Socket  string  `json:"socket"`
+	Process Process `json:"process"`
+}
+
+// Live reports whether the host that recorded the socket is still running.
+func (c *Control) Live() bool { return c != nil && c.Socket != "" && Live(c.Process) }
 
 type Codex struct {
 	Home     string `json:"home,omitempty"`

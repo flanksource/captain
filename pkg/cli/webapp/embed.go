@@ -14,5 +14,6 @@ import "embed"
 // Vite assets; all: ensures the placeholder is embedded too. Captain validates
 // index.html when starting the embedded frontend.
 //
-//go:embed all:dist/app
+//go:generate pnpm run build
+//go:embed all:dist
 var FS embed.FS
