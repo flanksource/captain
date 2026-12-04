@@ -148,7 +148,13 @@ func New(info BuildInfo) *cobra.Command {
 	clicky.AddNamedCommandWithContext("tokens", sessionsCmd, cli.SessionTokensOptions{}, cli.RunSessionTokens).Short = "Size canonical transcript rows without changing recorded usage"
 	deliverCmd := clicky.AddNamedCommandWithContext("deliver", sessionsCmd, cli.SessionDeliverOptions{}, cli.RunSessionDeliver)
 	deliverCmd.Short = "Send a message into a live session through its own channel"
-	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
+	requestsCmd := clicky.AddNamedCommandWithContext("requests", sessionsCmd, cli.SessionRequestsOptions{}, cli.RunSessionRequests)
+	requestsCmd.Short = "List the approvals and questions a session captain runs is waiting on"
+	requestsCmd.Long = "Read the pending tool approvals, questions and elicitations of a claude agent or codex session captain runs, from the control socket recorded in its session state file. Each has an id to pass to 'captain sessions answer'."
+	answerCmd := clicky.AddNamedCommandWithContext("answer", sessionsCmd, cli.SessionAnswerOptions{}, cli.RunSessionAnswer)
+	answerCmd.Short = "Answer a pending approval or question of a session captain runs"
+	answerCmd.Long = "Answer --request over the session's control socket: --allow approves (without it the request is denied with --message), --answer INDEX=VALUE answers a question, --input supplies an elicitation form's JSON. The first answer wins, whether given here, at the terminal or from the dashboard; a durable approval records it."
+	deliverCmd.Long = "Deliver --text into a running claude or codex session. A session captain runs gets it steered into its running turn over its control socket. Otherwise, a session running captain-hook gets the message in its captain inbox, pushed over Claude Code's messaging socket or left for its armed waiter or next prompt; otherwise `codex queue` or cmux's agent inbox carries it. The result names every channel passed over and why. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
 
 	ampCmd := &cobra.Command{Use: "amp", Short: "List and start Amp orb threads"}
 	ampCmd.Long = "Amp orb threads, through Amp's Threads HTTP API with the access token saved by `captain configure amp` (or AMP_API_KEY). The monitor mirrors the account's threads into sessions, and `captain sessions deliver` sends a follow-up to one."
