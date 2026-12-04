@@ -105,6 +105,8 @@ describe("RuntimeProfilesPage", () => {
     );
     expect(screen.getAllByText("file").length).toBeGreaterThan(0);
     expect(screen.getAllByText("db").length).toBeGreaterThan(0);
+    // The server's resolution shows on the preset's Preview tab.
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
     await waitFor(() =>
       expect(screen.getByText("Resolved")).toBeInTheDocument(),
     );
