@@ -35,7 +35,7 @@ describe("promptCatalogEntry", () => {
       variables: ["diff", "notes"],
       effective: {
         model: "claude-sonnet-4-6",
-        backend: "agent",
+        mode: "agent",
         modelSource: "prompt default",
       },
       layers: [
