@@ -54,6 +54,11 @@ type sessionReadResponse struct {
 //   - GET /{id}/messages lists the session's captain inbox, oldest first, each
 //     message with its state (queued, delivered or read) and the channel that
 //     carried it: a SessionMessagesResponse.
+//   - GET /{id}/requests lists the approvals and questions a session captain
+//     runs is waiting on, from its control socket: a SessionRequestsResponse.
+//   - POST /{id}/requests/{request}/answer answers one with an
+//     api.ApprovalDecision body: 404 when it is no longer pending, 422 when
+//     the decision does not fit it, 409 when the session has no live socket.
 //   - PUT /{id}/metadata/{owner} stores a JSON body under owner (e.g. "gavel")
 //     in the session's state file, beside the live-process facts, and answers 204.
 //   - GET /{id}/chat answers the SessionChat projection of the session's live
@@ -72,6 +77,8 @@ func SessionHandler() http.Handler {
 	mux.Handle("POST /{id}/message", handleSessionMessage(promptChats))
 	mux.HandleFunc("POST /{id}/deliver", handleSessionDeliver)
 	mux.HandleFunc("GET /{id}/messages", handleSessionMessages)
+	mux.HandleFunc("GET /{id}/requests", handleSessionRequests)
+	mux.HandleFunc("POST /{id}/requests/{request}/answer", handleSessionAnswer)
 	mux.HandleFunc("PUT /{id}/metadata/{owner}", handleSessionMetadataPut)
 	mux.Handle("GET /{id}/chat", handleSessionChat(promptChats))
 	mux.Handle("POST /{id}/interrupt", handleSessionChatControl(promptChats, interruptChat))

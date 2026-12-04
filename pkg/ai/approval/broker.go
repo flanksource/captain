@@ -183,6 +183,7 @@ func (b *Broker) OnApproval(
 	if hookErr := b.observe(ctx, run, held); hookErr != nil {
 		return api.ApprovalDecision{}, hookErr
 	}
+	api.RegisterApprovalRecorder(ctx, b.recorder(pending.ID))
 	if notifyErr := b.Notify(ctx, api.Event{
 		Kind: api.EventPermission, Tool: req.Tool, ToolCallID: req.ToolUseID,
 		ApprovalID: pending.ID.String(), Input: req.Input, Request: &req,
@@ -190,6 +191,23 @@ func (b *Broker) OnApproval(
 		return api.ApprovalDecision{}, notifyErr
 	}
 	return b.wait(ctx, pending.ID)
+}
+
+// ResolvedByControlSocket attributes an answer given over a session's control
+// socket (pkg/session/control).
+const ResolvedByControlSocket = "session control socket"
+
+// recorder resolves the durable row for an answer given outside the broker,
+// so the wait reads it back as it would any other host's answer.
+func (b *Broker) recorder(requestID uuid.UUID) api.ApprovalRecorder {
+	return func(ctx context.Context, decision api.ApprovalDecision) error {
+		_, err := Resolve(ctx, b.DB, ResolveInput{
+			RequestID: requestID, SessionID: b.SessionID, ExpectedTurnID: b.TurnID,
+			Approved: decision.Allow, ResolvedBy: ResolvedByControlSocket, Reason: decision.Message,
+			UpdatedInput: decision.UpdatedInput, Interrupt: decision.Interrupt, Scope: decision.Scope, Grants: decision.Grants,
+		})
+		return err
+	}
 }
 
 // abandon cancels an approval the broker cannot see through, and returns why.

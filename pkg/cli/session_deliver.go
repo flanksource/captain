@@ -36,10 +36,10 @@ var (
 	errSessionNotLive      = errors.New("no live process")
 )
 
-// RunSessionDeliver sends text into a live claude or codex session that captain
-// did not launch, through its captain inbox, messaging socket, codex queue or
-// cmux agent inbox, or into a synced Amp thread through Amp's API. A session
-// that is not live is a 409.
+// RunSessionDeliver sends text into a live claude or codex session: over the
+// control socket of one captain runs, else through its captain inbox,
+// messaging socket, codex queue or cmux agent inbox, or into a synced Amp
+// thread through Amp's API. A session that is not live is a 409.
 func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver.Result, error) {
 	if strings.TrimSpace(opts.Text) == "" {
 		return deliver.Result{}, newChatError(http.StatusBadRequest, "message text is required")
@@ -177,7 +177,8 @@ func originalSessionProcess(processes []agentProcess, source, sessionID string) 
 	return original
 }
 
-// hookedDeliveryTarget is the target a live captain-hook state file names.
+// hookedDeliveryTarget is the target a live state file names: one whose
+// captain-hook process or captain control socket is still served.
 func hookedDeliveryTarget(item SessionGetItem, source string) (deliver.Target, bool, error) {
 	if item.ProviderSessionID == "" || (source != "claude" && source != "codex") {
 		return deliver.Target{}, false, nil
@@ -193,7 +194,8 @@ func hookedDeliveryTarget(item SessionGetItem, source string) (deliver.Target, b
 	if err != nil {
 		return deliver.Target{}, false, err
 	}
-	if session.Process == nil || session.EndedAt != nil || !sessionstate.Live(*session.Process) {
+	hooked := session.Process != nil && session.EndedAt == nil && sessionstate.Live(*session.Process)
+	if !hooked && !session.Control.Live() {
 		return deliver.Target{}, false, nil
 	}
 	return deliver.Target{Source: source, SessionID: item.ProviderSessionID, Surface: session.Surface}, true, nil

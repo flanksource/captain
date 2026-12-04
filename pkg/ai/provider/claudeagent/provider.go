@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/commons/logger"
@@ -130,6 +132,10 @@ type Provider struct {
 	sessMu    sync.Mutex
 	sessionID string
 
+	// control serves the session's control socket once its id is known, and
+	// gates cfg.OnApproval so another process can answer what the agent asks.
+	control *control.Server
+
 	// sessionSchema is the JSON schema the SDK query() session was initialized
 	// with (nil = text mode). The SDK's outputFormat is a session-level option,
 	// so it is pinned from the first turn and every later turn must match it.
@@ -157,6 +163,8 @@ func New(cfg ai.Config) (*Provider, error) {
 		initDone:   make(chan struct{}),
 		procExited: make(chan struct{}),
 	}
+	provider.control = control.NewServer(provider)
+	provider.cfg.OnApproval = provider.control.Gate(cfg.OnApproval)
 	if cfg.CallerTools != nil {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneHeaders(cfg.CallerTools.Headers)
@@ -296,6 +304,9 @@ func (p *Provider) ExecuteStream(ctx context.Context, req ai.Request) (<-chan ai
 	// structured session, or a differing schema, cannot be honoured).
 	p.sessionSchemaOnce.Do(func() { p.sessionSchema = schema })
 
+	if err := p.control.Preflight(); err != nil {
+		return nil, fmt.Errorf("claude-agent: session control socket: %w", err)
+	}
 	if err := p.prepareCallerTools(req); err != nil {
 		return nil, err
 	}
@@ -347,10 +358,11 @@ func (p *Provider) Close() error {
 	if p.baseCancel != nil {
 		p.baseCancel()
 	}
+	controlErr := p.control.Close()
 	if p.callerToolsRuntime != nil {
-		return p.callerToolsRuntime.Close()
+		return errors.Join(controlErr, p.callerToolsRuntime.Close())
 	}
-	return nil
+	return controlErr
 }
 
 // ensureStarted provisions and supervises the process and waits for the

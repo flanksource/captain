@@ -38,7 +38,25 @@ func TestMain(m *testing.M) {
 		runFakeServer()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runIsolated(m))
+}
+
+// runIsolated runs the tests with the session state directory, where a bound
+// session records its control socket, in a short throwaway directory: the
+// user's own cache stays untouched, and the test runner's temp dir is too long
+// for a unix socket address.
+func runIsolated(m *testing.M) int {
+	cache, err := os.MkdirTemp("/tmp", "cagent")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(cache)
+	if err := os.Setenv("XDG_CACHE_HOME", cache); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
 }
 
 func runFakeServer() {

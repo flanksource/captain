@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // ApprovalFunc answers a question the agent runtime cannot answer on its own:
@@ -31,6 +32,43 @@ func WithApprovalFunc(ctx context.Context, fn ApprovalFunc) context.Context {
 func ApprovalFuncFrom(ctx context.Context) (ApprovalFunc, bool) {
 	fn, ok := ctx.Value(approvalFuncKey{}).(ApprovalFunc)
 	return fn, ok && fn != nil
+}
+
+// ApprovalRecorder records an answer given outside the ApprovalFunc that is
+// waiting on it — over a session control socket — in that callback's own
+// store, so the callback returns the answer as though it were given there and
+// its store keeps the true verdict rather than a withdrawal.
+type ApprovalRecorder func(ctx context.Context, decision ApprovalDecision) error
+
+type approvalRecorderKey struct{}
+
+type approvalRecorderSlot struct {
+	mu     sync.Mutex
+	record ApprovalRecorder
+}
+
+// WithApprovalRecorderSlot gives an ApprovalFunc called with the returned
+// context somewhere to register its ApprovalRecorder; recorder reports the one
+// it registered, or nil.
+func WithApprovalRecorderSlot(ctx context.Context) (context.Context, func() ApprovalRecorder) {
+	slot := &approvalRecorderSlot{}
+	return context.WithValue(ctx, approvalRecorderKey{}, slot), func() ApprovalRecorder {
+		slot.mu.Lock()
+		defer slot.mu.Unlock()
+		return slot.record
+	}
+}
+
+// RegisterApprovalRecorder offers record for the request ctx was handed with;
+// it does nothing when no caller asked for one.
+func RegisterApprovalRecorder(ctx context.Context, record ApprovalRecorder) {
+	slot, ok := ctx.Value(approvalRecorderKey{}).(*approvalRecorderSlot)
+	if !ok {
+		return
+	}
+	slot.mu.Lock()
+	slot.record = record
+	slot.mu.Unlock()
 }
 
 // ApprovalKind discriminates the payload an ApprovalRequest carries.

@@ -170,13 +170,20 @@ func (p *Provider) runTurn(ctx context.Context, req ai.Request, events chan ai.E
 // on the turn's quit and the provider's base context.
 func (p *Provider) onNotification(method string, params json.RawMessage) {
 	ev, ok := mapNotification(method, params, p.model)
+	var bindErr error
 	if ok && ev.SessionID != "" {
-		p.rememberSession(ev.SessionID)
+		bindErr = p.rememberSession(ev.SessionID)
 	}
 
 	p.activeMu.Lock()
 	ts := p.active
 	p.activeMu.Unlock()
+	if bindErr != nil {
+		log.Errorf("claude-agent: session %s has no control socket: %v", ev.SessionID, bindErr)
+		if ts != nil {
+			p.deliver(ts, ai.Event{Kind: ai.EventError, Error: fmt.Sprintf("claude-agent: session control socket: %v", bindErr), Model: p.model})
+		}
+	}
 	if ts == nil {
 		return
 	}
@@ -357,7 +364,7 @@ func (p *Provider) Steer(ctx context.Context, req api.Spec) error {
 	p.activeMu.Unlock()
 	promptID := uuid.NewString()
 	if ts == nil || !ts.addPrompt(promptID) {
-		return fmt.Errorf("claude-agent: no active turn to steer")
+		return fmt.Errorf("claude-agent: %w to steer", api.ErrNoActiveTurn)
 	}
 	params, err := buildPromptParams(req, promptID)
 	if err == nil {
@@ -382,7 +389,7 @@ func (p *Provider) Interrupt(ctx context.Context) error {
 	ts := p.active
 	p.activeMu.Unlock()
 	if ts == nil {
-		return fmt.Errorf("claude-agent: no active turn to interrupt")
+		return fmt.Errorf("claude-agent: %w to interrupt", api.ErrNoActiveTurn)
 	}
 	ts.interrupting.Store(true)
 	if _, err := p.rpc.Call(ctx, methodInterrupt, nil); err != nil {
@@ -435,10 +442,17 @@ func (p *Provider) clearActive() {
 	p.activeMu.Unlock()
 }
 
-func (p *Provider) rememberSession(id string) {
+// rememberSession records the SDK session id and, the first time it sees an
+// id, serves its control socket; a bind that failed is reported once.
+func (p *Provider) rememberSession(id string) error {
 	p.sessMu.Lock()
+	changed := p.sessionID != id
 	p.sessionID = id
 	p.sessMu.Unlock()
+	if !changed {
+		return nil
+	}
+	return p.control.Bind(id)
 }
 
 // summary projects the turn for a task snapshot. It reads the unsettled

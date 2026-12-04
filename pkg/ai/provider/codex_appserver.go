@@ -17,6 +17,7 @@ import (
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/codexhome"
+	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/commons/logger"
 )
@@ -62,6 +63,10 @@ type CodexAppServer struct {
 	// change it, so a later turn that needs the other is refused.
 	codexHome string
 
+	// control serves the thread's control socket once its id is known, and
+	// gates cfg.OnApproval so another process can answer what the agent asks.
+	control *control.Server
+
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
@@ -80,6 +85,8 @@ func NewCodexAppServer(cfg ai.Config) (*CodexAppServer, error) {
 		model = CodexCLIDefaultModel
 	}
 	provider := &CodexAppServer{model: model, cfg: cfg}
+	provider.control = control.NewServer(provider)
+	provider.cfg.OnApproval = provider.control.Gate(cfg.OnApproval)
 	if cfg.CallerTools != nil {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneStringMap(cfg.CallerTools.Headers)
@@ -95,6 +102,7 @@ func (c *CodexAppServer) SupportsCallerTools() bool { return true }
 var (
 	_ api.ToolCapableProvider          = (*CodexAppServer)(nil)
 	_ api.PermissionSwitchableProvider = (*CodexAppServer)(nil)
+	_ api.SteerableProvider            = (*CodexAppServer)(nil)
 )
 
 // Execute drains the streaming output into a buffered ai.Response. When the
@@ -148,6 +156,9 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		return nil, err
 	}
 
+	if err := c.control.Preflight(); err != nil {
+		return nil, fmt.Errorf("codex app-server: session control socket: %w", err)
+	}
 	if err := c.prepareCallerTools(req); err != nil {
 		return nil, err
 	}
@@ -410,8 +421,7 @@ func (c *CodexAppServer) startThread(ctx context.Context, req ai.Request) (strin
 			return "", err
 		}
 		threadID = firstNonEmpty(parseAppServerNotif(raw).threadID(), req.SessionID)
-		c.rememberThread(threadID)
-		return threadID, nil
+		return threadID, c.bindThread(threadID)
 	}
 	params, err := buildThreadStartParams(c.model, req, c.callerTools)
 	if err != nil {
@@ -426,14 +436,22 @@ func (c *CodexAppServer) startThread(ctx context.Context, req ai.Request) (strin
 	if threadID == "" {
 		return "", fmt.Errorf("codex app-server: thread/start returned no thread id")
 	}
-	c.rememberThread(threadID)
-	return threadID, nil
+	return threadID, c.bindThread(threadID)
 }
 
 func (c *CodexAppServer) rememberThread(threadID string) {
 	c.mu.Lock()
 	c.threadID = threadID
 	c.mu.Unlock()
+}
+
+// bindThread records the thread the server runs and serves its control socket.
+func (c *CodexAppServer) bindThread(threadID string) error {
+	c.rememberThread(threadID)
+	if err := c.control.Bind(threadID); err != nil {
+		return fmt.Errorf("codex app-server: thread %s control socket: %w", threadID, err)
+	}
+	return nil
 }
 
 func (c *CodexAppServer) startTurn(ctx context.Context, req ai.Request, threadID string, outputSchema json.RawMessage) (string, error) {
@@ -473,7 +491,7 @@ func (c *CodexAppServer) interrupt(threadID, turnID string) {
 func (c *CodexAppServer) Interrupt(ctx context.Context) error {
 	ts := c.currentTurn()
 	if ts == nil {
-		return fmt.Errorf("codex app-server: no active turn to interrupt")
+		return fmt.Errorf("codex app-server: %w to interrupt", api.ErrNoActiveTurn)
 	}
 	threadID, turnID, err := ts.waitIDs(ctx)
 	if err != nil {
@@ -489,12 +507,38 @@ func (c *CodexAppServer) Interrupt(ctx context.Context) error {
 	return nil
 }
 
-func (c *CodexAppServer) Close() error {
-	c.teardown(true)
-	if c.callerToolsRuntime != nil {
-		return c.callerToolsRuntime.Close()
+// Steer adds req's input to the running turn through turn/steer; Codex refuses
+// it unless the turn named is still the one running.
+func (c *CodexAppServer) Steer(ctx context.Context, req api.Spec) error {
+	ts := c.currentTurn()
+	if ts == nil {
+		return fmt.Errorf("codex app-server: %w to steer", api.ErrNoActiveTurn)
+	}
+	threadID, turnID, err := ts.waitIDs(ctx)
+	if err != nil {
+		return err
+	}
+	input, err := codexUserInput(req)
+	if err != nil {
+		return fmt.Errorf("codex app-server steer: %w", err)
+	}
+	rpc := c.client()
+	if rpc == nil {
+		return fmt.Errorf("codex app-server: not started")
+	}
+	if _, err := rpc.Call(ctx, "turn/steer", map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": input}); err != nil {
+		return fmt.Errorf("codex app-server steer failed: %w", err)
 	}
 	return nil
+}
+
+func (c *CodexAppServer) Close() error {
+	c.teardown(true)
+	controlErr := c.control.Close()
+	if c.callerToolsRuntime != nil {
+		return errors.Join(controlErr, c.callerToolsRuntime.Close())
+	}
+	return controlErr
 }
 
 func (c *CodexAppServer) prepareCallerTools(req ai.Request) error {
