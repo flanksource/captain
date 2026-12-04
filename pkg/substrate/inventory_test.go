@@ -69,6 +69,20 @@ func TestGetActorReportsWhereAnActorRunsAndWhatItWasSnapshottedAs(t *testing.T) 
 	assert.Equal(t, placed.Snapshots, actor.Snapshots)
 }
 
+func TestGetActorReportsWhyACrashedActorCrashed(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server)
+	_, err := client.Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	server.Place("ate-env", "run-1", substrate.Actor{State: "crashed", Crash: "the sandbox ran out of memory"})
+
+	actor, err := client.GetActor(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, "crashed", actor.State)
+	assert.Equal(t, "the sandbox ran out of memory", actor.Crash)
+}
+
 func TestListWorkersReportsTheirCapacityAndWhatActorsUse(t *testing.T) {
 	server := substratetest.Start(t)
 	server.ListPageSize = 1
