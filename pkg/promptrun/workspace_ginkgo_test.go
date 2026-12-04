@@ -54,4 +54,25 @@ var _ = Describe("active run workspace reconciliation", func() {
 		Expect(run.Version).To(Equal(version))
 		Expect(git(path, "status", "--porcelain")).To(Equal(before))
 	})
+
+	It("records nothing for an active run whose workspace directory is gone", func(ctx SpecContext) {
+		db := openRecordDB()
+		gone := filepath.Join(GinkgoT().TempDir(), "removed-worktree")
+		session, err := db.CreateOrGetSession(ctx, hostTree()[0])
+		Expect(err).NotTo(HaveOccurred())
+		run, err := db.CreatePromptRun(ctx, database.CreatePromptRunInput{
+			SessionID: session.ID, RenderedSpec: map[string]any{"setup": map[string]any{"cwd": gone}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		state := database.PromptRunStateRunning
+		run, err = db.UpdatePromptRun(ctx, database.UpdatePromptRunInput{ID: run.ID, ExpectedVersion: run.Version, State: &state})
+		Expect(err).NotTo(HaveOccurred())
+		version := run.Version
+
+		Expect(promptrun.ReconcileWorkspace(ctx, db, run)).To(Succeed())
+
+		stored, err := db.GetPromptRun(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{run.Workspace == nil, stored.Workspace == nil, stored.Version, stored.State}).To(Equal([]any{true, true, version, state}))
+	})
 })
