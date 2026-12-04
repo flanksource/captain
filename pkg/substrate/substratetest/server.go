@@ -451,6 +451,9 @@ func (env *Environment) actorMessage() *ateapipb.Actor {
 			actorStatus.WorkerAssignment.SandboxRuntime = &ateapipb.ActorSandboxRuntime{SandboxClass: env.actor.SandboxRuntime}
 		}
 	}
+	if env.actor.Crash != "" {
+		actorStatus.Crash = &ateapipb.ActorCrash{Message: env.actor.Crash}
+	}
 	for _, snapshot := range env.actor.Snapshots {
 		message := &ateapipb.Snapshot{Generation: int32(snapshot.Generation), Locality: snapshot.Locality}
 		if snapshot.Durable {
