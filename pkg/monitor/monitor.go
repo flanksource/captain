@@ -331,6 +331,11 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 		case <-backfillTicker.C:
 			m.maintenanceDue.Store(true)
 			requestBackfill(backfillRequests)
+			// Objects of deleted sessions and replaced transcript generations
+			// wait an hour, so a reader holding the old pointer finishes first.
+			if _, err := m.db.SweepTranscriptGarbage(runCtx, time.Hour); err != nil {
+				log.Warnf("transcript garbage sweep: %v", err)
+			}
 		case <-approvalTicker.C:
 			m.reclaimOrphanedRuns(runCtx)
 			m.sweepApprovals(runCtx)

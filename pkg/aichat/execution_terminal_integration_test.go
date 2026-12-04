@@ -30,8 +30,8 @@ var _ = Describe("Database terminal execution", func() {
 		Expect(ok).To(BeTrue())
 
 		Expect(db.Gorm().WithContext(ctx).Exec(`
-			ALTER TABLE captain_messages
-			ADD CONSTRAINT reject_test_assistant_message CHECK (role <> 'assistant')
+			ALTER TABLE captain_session_transcripts
+			ADD CONSTRAINT reject_test_transcript_write CHECK (message_count = 0)
 		`).Error).To(Succeed())
 		err = committer.CommitTerminal(ctx, aichat.TerminalCommit{
 			Event: api.Event{Kind: api.EventResult, Success: true, SessionID: "provider-terminal-atomicity"},
