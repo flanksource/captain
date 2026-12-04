@@ -254,35 +254,70 @@ func (h *host) serve(port string, args ...string) {
 func (h *host) killProcesses() {
 	h.t.Helper()
 	ctx := context.Background()
-	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
-		Environment: &clickyprocess.EnvironmentOptions{Keys: []string{"HOME"}},
-	})
-	if err != nil {
-		h.t.Errorf("listing processes to stop for %s: %v", h.home, err)
-		return
+	deadline := time.Now().Add(15 * time.Second)
+	discover := func() (*clickyprocess.Snapshot, bool) {
+		snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
+			Environment: &clickyprocess.EnvironmentOptions{Keys: []string{"HOME"}},
+		})
+		if err != nil {
+			h.t.Errorf("listing processes to stop for %s: %v", h.home, err)
+		}
+		return snapshot, err == nil
 	}
-	var pids []int
-	for _, p := range snapshot.All() {
-		if p.Environment["HOME"] == h.home {
-			if err := syscall.Kill(p.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				h.t.Errorf("killing %d (%s): %v", p.PID, p.Command, err)
-			}
-			pids = append(pids, p.PID)
+	signal := func(p clickyprocess.Process, sig syscall.Signal) {
+		if err := syscall.Kill(p.PID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			h.t.Errorf("signalling %d (%s) with %v: %v", p.PID, p.Command, sig, err)
 		}
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for len(pids) > 0 {
-		snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{})
-		if err != nil {
-			h.t.Errorf("listing processes stopped for %s: %v", h.home, err)
+
+	// Freeze the whole tree before killing any of it. Killing the sidecar's
+	// agent first lets the npm install it was forking slip out: the child's
+	// environment is unreadable while it execs, so it never matches this HOME,
+	// and once its parent is dead nothing links it back. A stopped process cannot
+	// fork, so rescanning for this HOME and for children of everything already
+	// stopped converges on the complete tree.
+	var frozen []int
+	for fresh := true; fresh; {
+		snapshot, ok := discover()
+		if !ok {
 			return
 		}
-		pids = slices.DeleteFunc(pids, func(pid int) bool {
+		fresh = false
+		for _, p := range snapshot.All() {
+			if slices.Contains(frozen, p.PID) || p.Status == "zombie" {
+				continue
+			}
+			if p.Environment["HOME"] == h.home || slices.Contains(frozen, p.PPID) {
+				signal(p, syscall.SIGSTOP)
+				frozen = append(frozen, p.PID)
+				fresh = true
+			}
+		}
+	}
+	snapshot, ok := discover()
+	if !ok {
+		return
+	}
+	for _, pid := range frozen {
+		if p, found := snapshot.Get(pid); found {
+			signal(p, syscall.SIGKILL)
+		}
+	}
+
+	// A SIGKILLed process stuck in a slow filesystem call (npm writing
+	// node_modules on an external TMPDIR) reads as exiting while its pending
+	// creations still land, so wait for each pid to leave the table entirely.
+	for len(frozen) > 0 {
+		snapshot, ok := discover()
+		if !ok {
+			return
+		}
+		frozen = slices.DeleteFunc(frozen, func(pid int) bool {
 			p, found := snapshot.Get(pid)
-			return !found || !p.Active
+			return !found || p.Status == "zombie"
 		})
-		if len(pids) > 0 && time.Now().After(deadline) {
-			h.t.Errorf("processes of %s survived SIGKILL: %v", h.home, pids)
+		if len(frozen) > 0 && time.Now().After(deadline) {
+			h.t.Errorf("processes of %s survived SIGKILL: %v", h.home, frozen)
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
