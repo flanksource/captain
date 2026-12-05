@@ -303,6 +303,11 @@ table "captain_model_calls" {
     columns = [column.turn_id, column.provider_call_id]
     where   = "provider_call_id IS NOT NULL"
   }
+  # gavel's usage rollups read the calls filed in the last hours across every
+  # organization each minute; without it each read scans the whole table.
+  index "captain_model_calls_created_at_idx" {
+    columns = [column.created_at]
+  }
   # Kept despite never being scanned by a query: it is the referencing side of
   # both captain_model_calls_prompt_run_id_fkey and the composite
   # captain_model_calls_iteration_id_fkey, so without it every prompt-run or
