@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/timberio/go-datemath"
+	"github.com/flanksource/captain/pkg/timeexpr"
 )
 
 var (
@@ -93,11 +93,11 @@ func parseSessionQueryTime(opts sessionQueryTimeOptions) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("invalid %s timestamp %q", opts.Name, value)
 	}
 
-	expression, err := datemath.Parse(value)
+	parsed, err := timeexpr.Evaluate(value, opts.Now)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid %s timestamp %q: %w", opts.Name, value, err)
 	}
-	return expression.Time(datemath.WithNow(opts.Now)), nil
+	return parsed, nil
 }
 
 func handleSessionsThroughput() http.HandlerFunc {
