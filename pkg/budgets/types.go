@@ -96,21 +96,42 @@ func cleanList(values []string) []string {
 }
 
 // WindowStart is where a budget window that ends at now starts: raw is datemath relative to now,
-// such as now/M or now-30d, evaluated in UTC. An absolute or future start is refused.
+// such as now/M or now-30d, evaluated in UTC with weeks from Monday. An absolute or future start is
+// refused.
 func WindowStart(raw string, now time.Time) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "now") {
 		return time.Time{}, fmt.Errorf("budget window %q must be relative to now", raw)
 	}
-	start, err := datemath.ParseAndEvaluate(raw, datemath.WithNow(now.UTC()), datemath.WithLocation(time.UTC))
-	if err != nil {
+	if _, err := datemath.Parse(raw); err != nil {
 		return time.Time{}, fmt.Errorf("invalid budget window %q: %w", raw, err)
+	}
+	// datemath rounds a Sunday to the Friday before, not the Monday, so each "/w" is rounded here
+	// and datemath evaluates the steps between them, which it does right.
+	start := now.UTC()
+	steps := strings.Split(strings.TrimPrefix(raw, "now"), "/w")
+	for i, step := range steps {
+		if step != "" {
+			var err error
+			if start, err = datemath.ParseAndEvaluate("now"+step, datemath.WithNow(start), datemath.WithLocation(time.UTC)); err != nil {
+				return time.Time{}, fmt.Errorf("invalid budget window %q: %w", raw, err)
+			}
+		}
+		if i < len(steps)-1 {
+			start = weekStart(start)
+		}
 	}
 	start = start.UTC()
 	if start.After(now.UTC()) {
 		return time.Time{}, fmt.Errorf("budget window %q starts after now", raw)
 	}
 	return start, nil
+}
+
+// weekStart is midnight on the Monday that begins t's week.
+func weekStart(t time.Time) time.Time {
+	sinceMonday := (int(t.Weekday()) + 6) % 7
+	return time.Date(t.Year(), t.Month(), t.Day()-sinceMonday, 0, 0, 0, 0, t.Location())
 }
 
 func ruleMatches(rule Rule, dimensions map[string]string, model api.Model) bool {
