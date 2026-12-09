@@ -72,6 +72,8 @@ type Server struct {
 	workers  []*ateapipb.Worker
 	// templates are the actor templates, by atespace/name.
 	templates map[string]*ateapipb.ActorTemplate
+	// accessPolicies are the atespaces' access policies, by atespace.
+	accessPolicies map[string]*ateapipb.AccessPolicy
 }
 
 // Environment is one environment the server created.
@@ -94,7 +96,7 @@ type Environment struct {
 // Start serves an in-process Substrate until t ends.
 func Start(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{root: t.TempDir(), envs: map[string]*Environment{}, policies: map[string]*ateapipb.EgressPolicy{}, templates: map[string]*ateapipb.ActorTemplate{}}
+	s := &Server{root: t.TempDir(), envs: map[string]*Environment{}, policies: map[string]*ateapipb.EgressPolicy{}, templates: map[string]*ateapipb.ActorTemplate{}, accessPolicies: map[string]*ateapipb.AccessPolicy{}}
 
 	envServer := grpc.NewServer()
 	ateenvv1alpha.RegisterEnvironmentServiceServer(envServer, environments{s: s})
@@ -564,6 +566,79 @@ func (c control) DeleteActorTemplate(_ context.Context, req *ateapipb.DeleteActo
 
 // page is the range of a list of n items that options' page covers, and the token of the page
 // after it: a page token is the index of the page's first item.
+// AccessPolicy returns a copy of the atespace's access policy.
+func (s *Server) AccessPolicy(atespace string) (*ateapipb.AccessPolicy, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policy, ok := s.accessPolicies[atespace]
+	if !ok {
+		return nil, false
+	}
+	return proto.Clone(policy).(*ateapipb.AccessPolicy), true
+}
+
+// SetAccessPolicy gives the atespace an access policy of bindings, as an operator created it.
+func (s *Server) SetAccessPolicy(atespace string, bindings []*ateapipb.Binding) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accessPolicies[atespace] = &ateapipb.AccessPolicy{
+		Metadata: &ateapipb.ResourceMetadata{Name: "default", Uid: uuid.NewString(), Version: 1, CreateTime: timestamppb.Now()},
+		Bindings: bindings,
+	}
+}
+
+// GetAtespaceAccessPolicy returns the atespace's policy, which is always named default.
+func (c control) GetAtespaceAccessPolicy(_ context.Context, req *ateapipb.GetAtespaceAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+	if req.GetName() != "default" {
+		return nil, status.Errorf(codes.InvalidArgument, "access policy name must be default, not %q", req.GetName())
+	}
+	atespace := req.GetAtespace().GetName()
+	policy, ok := c.s.AccessPolicy(atespace)
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "access policy of atespace %s not found", atespace)
+	}
+	return policy, nil
+}
+
+// CreateAtespaceAccessPolicy keeps the atespace's first policy, at version 1.
+func (c control) CreateAtespaceAccessPolicy(_ context.Context, req *ateapipb.CreateAtespaceAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	atespace := req.GetAtespace().GetName()
+	if _, ok := s.accessPolicies[atespace]; ok {
+		return nil, status.Errorf(codes.AlreadyExists, "access policy of atespace %s already exists", atespace)
+	}
+	policy := proto.Clone(req.GetAccessPolicy()).(*ateapipb.AccessPolicy)
+	if policy.GetMetadata().GetName() != "default" {
+		return nil, status.Errorf(codes.InvalidArgument, "access policy name must be default, not %q", policy.GetMetadata().GetName())
+	}
+	policy.Metadata.Uid, policy.Metadata.Version, policy.Metadata.CreateTime = uuid.NewString(), 1, timestamppb.Now()
+	s.accessPolicies[atespace] = policy
+	return proto.Clone(policy).(*ateapipb.AccessPolicy), nil
+}
+
+// UpdateAtespaceAccessPolicy replaces the atespace's policy, refusing an update whose UID and
+// version aren't the policy's current ones, as Substrate's preconditions do.
+func (c control) UpdateAtespaceAccessPolicy(_ context.Context, req *ateapipb.UpdateAtespaceAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	atespace := req.GetAtespace().GetName()
+	current, ok := s.accessPolicies[atespace]
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "access policy of atespace %s not found", atespace)
+	}
+	policy := proto.Clone(req.GetAccessPolicy()).(*ateapipb.AccessPolicy)
+	if policy.GetMetadata().GetUid() != current.GetMetadata().GetUid() || policy.GetMetadata().GetVersion() != current.GetMetadata().GetVersion() {
+		return nil, status.Errorf(codes.Aborted, "access policy of atespace %s changed since it was read", atespace)
+	}
+	policy.Metadata.Version++
+	policy.Metadata.CreateTime, policy.Metadata.UpdateTime = current.GetMetadata().GetCreateTime(), timestamppb.Now()
+	s.accessPolicies[atespace] = policy
+	return proto.Clone(policy).(*ateapipb.AccessPolicy), nil
+}
+
 func (s *Server) page(options *ateapipb.ListOptions, n int) (start, end int, next string, err error) {
 	if token := options.GetPageToken(); token != "" {
 		if start, err = strconv.Atoi(token); err != nil || start < 0 || start > n {

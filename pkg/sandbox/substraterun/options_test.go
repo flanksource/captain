@@ -120,3 +120,20 @@ func TestABackendsMistakesNameTheirKey(t *testing.T) {
 		})
 	}
 }
+
+func TestClientOptionsAreHowTheBackendReachesItsSubstrate(t *testing.T) {
+	options, err := ClientOptions(backend(map[string]any{
+		"tokenFile":  "/home/alice/.captain/substrate/beta-substrate/token",
+		"clientCert": "/home/alice/.captain/substrate/beta-substrate/tls.crt", "clientKey": "/home/alice/.captain/substrate/beta-substrate/tls.key",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, substrate.Options{
+		EnvAPI: "env.example:443", Control: "control.example:443", ControlTokenFile: "/home/alice/.captain/substrate/beta-substrate/token",
+		ClientCertFile: "/home/alice/.captain/substrate/beta-substrate/tls.crt", ClientKeyFile: "/home/alice/.captain/substrate/beta-substrate/tls.key",
+		Atespace: "ate-env", Template: "captain-runner",
+	}, options)
+
+	_, err = ClientOptions(backend(map[string]any{"template": ""}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `sandbox backend "beta-substrate"`)
+}

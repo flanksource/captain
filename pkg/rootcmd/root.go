@@ -267,6 +267,8 @@ func New(info BuildInfo) *cobra.Command {
 	substrateRunTask.Hidden = true
 	clicky.AddNamedCommandWithContext("sweep", substrateCmd, cli.SubstrateSweepOptions{}, cli.RunSubstrateSweep).Short =
 		"Delete the environments a substrate backend's runs left behind, older than its maxLifetime"
+	clicky.AddNamedCommandWithContext("configure", substrateCmd, cli.SubstrateConfigureOptions{}, cli.RunSubstrateConfigure).Short =
+		"Enroll this machine with a substrate behind a client-certificate gateway, or renew its certificate and token"
 
 	tokenCmd := &cobra.Command{
 		Use:   "token",
