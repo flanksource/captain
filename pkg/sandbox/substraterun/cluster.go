@@ -28,11 +28,11 @@ type ClusterTemplate struct {
 
 // InspectBackend reads what the cluster of the backend cfg selects holds for it.
 func InspectBackend(ctx context.Context, cfg api.SandboxConfig) (Cluster, error) {
-	options, err := decodeOptions(cfg)
+	options, err := ClientOptions(cfg)
 	if err != nil {
 		return Cluster{}, err
 	}
-	client, err := substrate.Dial(options.client)
+	client, err := substrate.Dial(options)
 	if err != nil {
 		return Cluster{}, err
 	}
@@ -41,7 +41,7 @@ func InspectBackend(ctx context.Context, cfg api.SandboxConfig) (Cluster, error)
 	if err != nil {
 		return Cluster{}, err
 	}
-	environments, err := client.ListActors(ctx, options.client.Atespace)
+	environments, err := client.ListActors(ctx, options.Atespace)
 	if err != nil {
 		return Cluster{}, err
 	}
@@ -49,7 +49,7 @@ func InspectBackend(ctx context.Context, cfg api.SandboxConfig) (Cluster, error)
 	if err != nil {
 		return Cluster{}, err
 	}
-	cluster := Cluster{Atespace: options.client.Atespace, Environments: environments, Workers: workers}
+	cluster := Cluster{Atespace: options.Atespace, Environments: environments, Workers: workers}
 	for _, template := range templates {
 		cluster.Templates = append(cluster.Templates, ClusterTemplate{
 			Name: template.Name, CPUMillicores: template.Size.CPUMillicores, MemoryBytes: template.Size.MemoryBytes,

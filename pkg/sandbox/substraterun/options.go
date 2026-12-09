@@ -121,6 +121,15 @@ func decodeOptions(cfg api.SandboxConfig) (options, error) {
 	return decoded, nil
 }
 
+// ClientOptions are how the backend cfg selects reaches its substrate.
+func ClientOptions(cfg api.SandboxConfig) (substrate.Options, error) {
+	decoded, err := decodeOptions(cfg)
+	if err != nil {
+		return substrate.Options{}, err
+	}
+	return decoded.client, nil
+}
+
 func decode(raw map[string]any) (options, error) {
 	if err := knownKeys(raw); err != nil {
 		return options{}, err
