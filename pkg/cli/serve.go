@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +17,6 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/budgets"
 	"github.com/flanksource/captain/pkg/captaintoken"
-	"github.com/flanksource/captain/pkg/cli/webapp"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/gitagent"
 	"github.com/flanksource/captain/pkg/monitor"
@@ -105,6 +102,8 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	if stderr == nil {
 		stderr = io.Discard
 	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -231,25 +230,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		return err
 	}
 
-	var vite *captainViteDevServer
-	if opts.Dev {
-		vite, err = startCaptainViteDevServer(ctx, viteDevServerOptions{
-			APIHost: opts.Host,
-			APIPort: servePort,
-			UIPort:  opts.UIPort,
-			Stdout:  stdout,
-			Stderr:  stderr,
-		})
-		if err != nil {
-			return err
-		}
-		defer vite.stop()
-	}
-	uiOptions := captainUIHandlerOptions{Dev: opts.Dev}
-	if vite != nil {
-		uiOptions.ViteURL = vite.url
-	}
-	uiHandler, err := newCaptainUIHandler(uiOptions)
+	uiHandler, err := startCaptainUI(ctx, opts, servePort, stderr)
 	if err != nil {
 		return err
 	}
@@ -258,6 +239,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	root := http.NewServeMux()
 	root.Handle("/api/", mux)
 	root.Handle("/health", mux)
+	root.Handle(gitagent.GitHTTPPrefix, mux)
 	root.Handle("/", uiHandler)
 
 	tlsConfig := serveTLSConfig(certificate)
@@ -290,9 +272,6 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		// /api/chat streams SSE; a fixed write timeout truncates long turns.
 		IdleTimeout: 60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	mon, err := monitor.New(monitor.Config{DB: db, HostID: captainHostID()})
 	if err != nil {
@@ -367,45 +346,6 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	case err := <-errCh:
 		return err
 	}
-}
-
-func newCaptainWebappHandler() (http.Handler, error) {
-	sub, err := fs.Sub(webapp.FS, "dist")
-	if err != nil {
-		return nil, err
-	}
-	fileServer := http.FileServer(http.FS(sub))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requested := strings.TrimPrefix(r.URL.Path, "/")
-		if requested == "" {
-			serveCaptainIndex(w, sub)
-			return
-		}
-		if _, err := fs.Stat(sub, requested); err != nil {
-			if !looksLikeAssetRequest(requested) {
-				serveCaptainIndex(w, sub)
-				return
-			}
-			http.NotFound(w, r)
-			return
-		}
-		fileServer.ServeHTTP(w, r)
-	}), nil
-}
-
-func serveCaptainIndex(w http.ResponseWriter, sub fs.FS) {
-	data, err := fs.ReadFile(sub, "index.html")
-	if err != nil {
-		http.Error(w, "webapp index.html missing; run pnpm --dir pkg/cli/webapp build", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
-func looksLikeAssetRequest(path string) bool {
-	base := filepath.Base(path)
-	return strings.Contains(base, ".")
 }
 
 func writeServeJSON(w http.ResponseWriter, status int, v any) {

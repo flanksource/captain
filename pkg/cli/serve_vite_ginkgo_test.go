@@ -4,7 +4,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"testing/fstest"
 
+	"github.com/flanksource/deps"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -19,7 +21,7 @@ var _ = Describe("Vite development proxy", func() {
 		}))
 		DeferCleanup(vite.Close)
 
-		handler, err := newCaptainUIHandler(captainUIHandlerOptions{
+		handler, err := newCaptainUIHandler(deps.ServeOptions{
 			Dev:     true,
 			ViteURL: vite.URL,
 		})
@@ -34,9 +36,42 @@ var _ = Describe("Vite development proxy", func() {
 		Expect(response.Body.String()).To(Equal("vite response"))
 	})
 
-	It("rejects development mode without a Vite target", func() {
-		_, err := newCaptainUIHandler(captainUIHandlerOptions{Dev: true})
+	It("rejects a Vite target outside loopback", func() {
+		_, err := newCaptainUIHandler(deps.ServeOptions{
+			Dev:     true,
+			ViteURL: "http://192.0.2.1:5173",
+		})
 
-		Expect(err).To(MatchError("vite development URL is required"))
+		Expect(err).To(MatchError(ContainSubstring("loopback")))
+	})
+})
+
+var _ = Describe("embedded Captain frontend", func() {
+	DescribeTable("serves pages and assets through the deps handler",
+		func(path, accept string, status int, body string) {
+			handler, err := newCaptainUIHandler(deps.ServeOptions{Embedded: fstest.MapFS{
+				"index.html":    {Data: []byte("<title>Captain</title>")},
+				"assets/app.js": {Data: []byte("export {}")},
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Accept", accept)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+
+			Expect(response.Code).To(Equal(status))
+			Expect(response.Body.String()).To(ContainSubstring(body))
+		},
+		Entry("entrypoint", "/", "text/html", http.StatusOK, "<title>Captain</title>"),
+		Entry("HTML deep link", "/sessions/example", "text/html", http.StatusOK, "<title>Captain</title>"),
+		Entry("script", "/assets/app.js", "*/*", http.StatusOK, "export {}"),
+		Entry("missing asset", "/assets/missing.js", "text/html", http.StatusNotFound, "404"),
+		Entry("non-navigation request", "/sessions/example", "application/json", http.StatusNotFound, "404"),
+	)
+
+	It("reports how to build a missing bundle at startup", func() {
+		_, err := newCaptainUIHandler(deps.ServeOptions{Embedded: fstest.MapFS{}})
+
+		Expect(err).To(MatchError(ContainSubstring("build with make build")))
 	})
 })

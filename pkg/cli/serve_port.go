@@ -7,26 +7,6 @@ import (
 	"strings"
 )
 
-func viteDevServerArgs(configuredPort int) ([]string, int, error) {
-	port := configuredPort
-	if port == 0 {
-		listener, _, selectedPort, err := listenCaptainServer("localhost", 0)
-		if err != nil {
-			return nil, 0, fmt.Errorf("select Vite dev port: %w", err)
-		}
-		if err := listener.Close(); err != nil {
-			return nil, 0, fmt.Errorf("release Vite dev port %d: %w", selectedPort, err)
-		}
-		port = selectedPort
-	}
-
-	args := []string{"exec", "vite", "--port", strconv.Itoa(port)}
-	if configuredPort != 0 {
-		args = append(args, "--strictPort")
-	}
-	return append(args, "--host", "localhost"), port, nil
-}
-
 func (o ServeOptions) validate() error {
 	if strings.TrimSpace(o.Host) == "" {
 		return fmt.Errorf("host cannot be empty")
