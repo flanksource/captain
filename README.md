@@ -126,7 +126,7 @@ make test
 task install
 ```
 
-`make build install` updates `.bin/captain` and the copy in your Go bin directory. Vite rebuilds the embedded UI when frontend inputs change or its outputs are missing. `task www:dev` starts Captain with Vite hot reload through Deps.
+`make build install` updates `.bin/captain`, `.bin/captain-hook`, and the copies in your Go bin directory. Vite rebuilds the embedded UI when frontend inputs change or its outputs are missing. `task www:dev` starts Captain with Vite hot reload through Deps.
 
 ```sh
 task docs:dev

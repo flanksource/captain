@@ -15,5 +15,5 @@ import "embed"
 // index.html when starting the embedded frontend.
 //
 //go:generate pnpm run build
-//go:embed all:dist
+//go:embed all:dist/app
 var FS embed.FS
