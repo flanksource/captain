@@ -6,6 +6,21 @@ vars:
   APP_NAME: captain
   REGISTRY: '{{.REGISTRY | default "docker.lab"}}'
   IMAGE: "{{.REGISTRY}}/{{.APP_NAME}}"
+  VERSION:
+    sh: git describe --tags --always
+  COMMIT:
+    sh: git rev-parse --short HEAD
+  DATE:
+    sh: git show -s --format=%cI HEAD
+  DIRTY:
+    sh: |
+      if test -n "$(git status --porcelain)"
+      then
+        echo true
+      else
+        echo false
+      fi
+  LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.dirty={{.DIRTY}}
 
 tasks:
   default:
@@ -14,44 +29,51 @@ tasks:
 
   build:
     desc: Build the captain binary
+    deps: [www:build]
     vars:
-      VERSION:
-        sh: git describe --tags --always
-      COMMIT:
-        sh: git rev-parse --short HEAD
-      DATE:
-        sh: date -u '+%Y-%m-%dT%H:%M:%SZ'
-      DIRTY:
-        sh: |
-          if test -n "$(git status --porcelain)"
-          then
-            echo true
-          else
-            echo false
-          fi
-      LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.dirty={{.DIRTY}}
       OUTPUT: '{{.OUTPUT | default (printf "%s/%s" .BIN_DIR .BINARY)}}'
     cmds:
-      - mkdir -p {{dir .OUTPUT}}
-      # CGO_ENABLED=0 unconditionally: every dependency is pure Go (sqlite comes
-      # from modernc.org/sqlite), so a cross-compile for image:lab produces the
-      # same binary the host build does, with no linux cgo toolchain needed.
-      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "{{.LDFLAGS}}" -o {{.OUTPUT}} ./cmd/captain'
+      - task: '{{if or .GOOS (ne (base .OUTPUT) .BINARY)}}build:output{{else}}install:host{{end}}'
+        vars:
+          OUTPUT: '{{.OUTPUT}}'
+          GOBIN_DIR: '{{if isAbs .OUTPUT}}{{dir .OUTPUT}}{{else}}{{.ROOT_DIR}}/{{dir .OUTPUT}}{{end}}'
+
+  build:output:
+    internal: true
+    cmds:
+      - mkdir -p '{{dir .OUTPUT}}'
+      - 'CGO_ENABLED=0 {{if .GOOS}}GOOS={{.GOOS}} GOARCH={{.GOARCH}} {{end}}go build -ldflags "{{.LDFLAGS}}" -o "{{.OUTPUT}}" ./cmd/captain'
 
   www:build:
     desc: Build the embedded Captain web UI
     dir: pkg/cli/webapp
+    method: checksum
+    sources:
+      - src/**/*
+      - public/**/*
+      - index.html
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.json
+      - vite.config.ts
+      - viteBrowserDefines.ts
+      - ../../../package.json
+      - ../../../Taskfile.yaml
+    generates:
+      - dist/app/.gitkeep
+      - dist/app/index.html
+      - dist/app/assets/*.js
+      - dist/app/assets/*.css
     cmds:
       - CI=true pnpm install --frozen-lockfile
       - pnpm run build
-      - touch dist/.gitkeep
+      - touch dist/app/.gitkeep
 
   www:dev:
-    desc: Start Captain with the Vite dev proxy and open the browser
-    dir: pkg/cli/webapp
+    desc: Start Captain with the deps Vite dev server and open the browser
     cmds:
-      - CI=true pnpm install --frozen-lockfile
-      - cd ../../.. && go run ./cmd/captain serve --dev --open
+      - go run ./cmd/captain serve --dev --open
 
   docs:build:
     desc: Build the Captain Astro documentation site
@@ -82,9 +104,6 @@ tasks:
 
   image:lab:
     desc: "Build and push the sandbox image with the working tree's captain binary to the lab registry. Requires image:base once. Defaults REGISTRY=docker.lab; override with REGISTRY=docker.example.com."
-    # The binary embeds pkg/cli/webapp/dist (serve.go), so the UI is rebuilt
-    # first or the image ships a stale one.
-    deps: [www:build]
     vars:
       VERSION:
         sh: git describe --tags --always --dirty 2>/dev/null || echo dev
@@ -145,24 +164,23 @@ tasks:
 
   install:
     desc: Build and install captain to the default Go bin
-    vars:
-      VERSION:
-        sh: git describe --tags --always
-      COMMIT:
-        sh: git rev-parse --short HEAD
-      DATE:
-        sh: date -u '+%Y-%m-%dT%H:%M:%SZ'
-      DIRTY:
-        sh: |
-          if test -n "$(git status --porcelain)"
-          then
-            echo true
-          else
-            echo false
-          fi
-      LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}} -X main.dirty={{.DIRTY}}
+    deps: [www:build]
     cmds:
-      - go install -ldflags "{{.LDFLAGS}}" ./cmd/captain
+      - task: install:host
+
+  install:host:
+    internal: true
+    vars:
+      GO_ENV: 'CGO_ENABLED=0 {{if .GOBIN_DIR}}GOBIN="{{.GOBIN_DIR}}"{{end}}'
+      GO_FLAGS: '-ldflags "{{.LDFLAGS}}" ./cmd/captain'
+    status:
+      # go install touches up-to-date binaries. Check their build IDs through go list first.
+      - |
+        set -e
+        stale=$({{.GO_ENV}} go list -f '{{`{{if .Stale}}{{.ImportPath}}{{end}}`}}' {{.GO_FLAGS}})
+        test -z "$stale"
+    cmds:
+      - '{{.GO_ENV}} go install {{.GO_FLAGS}}'
 
   fmt:
     desc: Format Go code

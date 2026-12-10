@@ -36,12 +36,10 @@ Unknown API paths remain API errors rather than falling through to the UI's SPA 
 ## Development
 
 ```sh
-task www:build
-make build
-.bin/captain serve --dev --open
+task www:dev
 ```
 
-`--dev` starts Vite from `pkg/cli/webapp`, chooses a free UI port, and proxies `/api` to the Go server. `--ui-port 5173` pins that port. `task www:dev` installs dependencies and starts the same development mode. Rebuild the web assets before building a distributable binary; the Go binary embeds `pkg/cli/webapp/dist`.
+In `--dev` mode, Deps starts Vite from `pkg/cli/webapp` on a free loopback port. Open the Captain server URL for the API and hot-reloading UI. To pin Vite to a specific port, run `pnpm --dir pkg/cli/webapp install --frozen-lockfile` before starting `captain serve --dev --ui-port 5173`. `make build install` builds the frontend when its inputs change and embeds the bundle in the resulting binaries.
 
 The documentation site is a separate Astro app:
 

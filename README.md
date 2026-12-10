@@ -7,7 +7,6 @@ Captain is a Go CLI and embeddable runtime for AI prompts, agent execution, veri
 Build with the Go version declared in [go.mod](go.mod), Node.js/pnpm for the web assets, and [Task](https://taskfile.dev) installed:
 
 ```sh
-task www:build
 make build
 .bin/captain configure
 .bin/captain prompt list
@@ -124,7 +123,7 @@ make test
 task install
 ```
 
-`make` forwards to [Taskfile.yaml](Taskfile.yaml). Build writes `.bin/captain`; install uses `go install` and its configured Go bin directory. Rebuild `task www:build` before the Go binary when changing embedded UI assets. `task www:dev` starts the Go-backed Vite development proxy.
+`make build install` updates `.bin/captain` and the copy in your Go bin directory. Vite rebuilds the embedded UI when frontend inputs change or its outputs are missing. `task www:dev` starts Captain with Vite hot reload through Deps.
 
 ```sh
 task docs:dev

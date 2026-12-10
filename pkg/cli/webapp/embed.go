@@ -9,10 +9,10 @@ package webapp
 
 import "embed"
 
-// The built webapp under dist is generated locally and gitignored. The tracked
+// The built webapp under dist/app is generated locally and gitignored. The tracked
 // .gitkeep lets the embed pattern compile before `task www:build` generates the
-// Vite assets; all: ensures the placeholder is embedded too. When index.html is
-// absent, serve.go reports it at runtime.
+// Vite assets; all: ensures the placeholder is embedded too. Captain validates
+// index.html when starting the embedded frontend.
 //
-//go:embed all:dist
+//go:embed all:dist/app
 var FS embed.FS

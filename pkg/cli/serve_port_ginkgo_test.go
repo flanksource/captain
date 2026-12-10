@@ -32,26 +32,6 @@ var _ = Describe("serve ports", func() {
 		Expect(flag.DefValue).To(Equal("0"))
 	})
 
-	It("builds Vite arguments with an available port", func() {
-		args, port, err := viteDevServerArgs(0)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(args).To(HaveLen(6))
-		Expect(args[:3]).To(Equal([]string{"exec", "vite", "--port"}))
-		argPort, err := strconv.Atoi(args[3])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(port).To(BeNumerically(">", 0))
-		Expect(argPort).To(Equal(port))
-		Expect(args[4:]).To(Equal([]string{"--host", "localhost"}))
-		Expect(args).NotTo(ContainElement("--strictPort"))
-	})
-
-	It("keeps an explicit Vite port strict", func() {
-		args, port, err := viteDevServerArgs(62183)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(port).To(Equal(62183))
-		Expect(args).To(Equal([]string{"exec", "vite", "--port", "62183", "--strictPort", "--host", "localhost"}))
-	})
-
 	It("reserves an automatically selected port while choosing it", func() {
 		listener, addr, port, err := listenCaptainServer("127.0.0.1", 0)
 		Expect(err).NotTo(HaveOccurred())

@@ -2,8 +2,7 @@ ai: {}
 checks: {}
 commit:
   allow:
-  - pkg/cli/webapp/dist/.gitkeep
-  - pkg/cli/webapp/dist/index.html
+  - pkg/cli/webapp/dist/app/.gitkeep
   grouping: {}
   lint: {}
   message: {}

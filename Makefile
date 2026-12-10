@@ -1,6 +1,7 @@
 # Makefile stub - forwards to Taskfile
 # Install task: https://taskfile.dev/installation/
 
+.NOTPARALLEL:
 .PHONY: build lint test install fmt tidy clean all models-update
 
 build:

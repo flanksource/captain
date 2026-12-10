@@ -1,4 +1,5 @@
 .bin/
+.task/
 out.html
 captain
 specs/
@@ -14,16 +15,12 @@ pkg/cli/webapp/*.tsbuildinfo
 # goreleaser output at repo root.
 /dist/
 dist/
-# The built webapp under pkg/cli/webapp/dist is gitignored — it's a large
-# minified bundle whose vite build needs a local clicky-ui link: dependency
-# that isn't available in CI. A global `dist/` ignore excludes the directory,
-# so re-include the directory first, then ignore its contents except the
-# .gitkeep placeholder — enough for //go:embed all:webapp/dist in serve.go to
-# compile. serve.go reports a missing index.html at runtime; build the real
-# webapp locally with `task www:build`.
+# Keep the embed directory available to Go commands before the frontend build.
 !pkg/cli/webapp/dist/
 pkg/cli/webapp/dist/*
-!pkg/cli/webapp/dist/.gitkeep
+!pkg/cli/webapp/dist/app/
+pkg/cli/webapp/dist/app/*
+!pkg/cli/webapp/dist/app/.gitkeep
 .grite/
 # hack/ is local scratch space, except the git-agent substrate harness the
 # protocol tests rerun on every git version (SPEC-git-agent-protocol §1).
@@ -37,7 +34,6 @@ hack/*
 .ok/
 .okignore
 .ginkgo/
-!pkg/cli/webapp/dist/index.html
 *.test
 .codegraph/
 /assets/brand/captain-formation/presentation/

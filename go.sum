@@ -307,6 +307,8 @@ github.com/flanksource/commons-db/tracing v0.1.100 h1:ODAQ9MlknTDQ/P0ge/eiS1QWSI
 github.com/flanksource/commons-db/tracing v0.1.100/go.mod h1:60G2+w8510OAPc/oMspW9CpWeufFZa770phf/7HFmRY=
 github.com/flanksource/deps v1.0.53 h1:M7VMCb3V3Hnrzsdb+Y1XQSmxapov6e7iAS1EHwo94/4=
 github.com/flanksource/deps v1.0.53/go.mod h1:l3DqkfS6B7Eum/XJbv4lj5zufOJRwgpkEkmnuMEvRSI=
+github.com/flanksource/deps v1.0.60 h1:oJvfMumsBCNNjZKQbJnRynw56duzrYN1M2vUjFvfKRU=
+github.com/flanksource/deps v1.0.60/go.mod h1:2+MwLoOnk+HIRhFcT7o2oCAvaM3iyH2f1vZBYwxUvv4=
 github.com/flanksource/deps/start v1.0.53 h1:Z+bKyjAzJXoJEI2pVVFIOGblb2c0HbOVoHJ9aXBY/ic=
 github.com/flanksource/deps/start v1.0.53/go.mod h1:AKtj95vGQAnmy/eKOLE3LwSpBVa5oNwYVWDOuCL+/1s=
 github.com/flanksource/gavel v0.0.79 h1:j45uzhdvtVPrH51wcaRlqj5LM2iImrsqj7gAtH0zFes=
