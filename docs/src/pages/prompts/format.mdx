@@ -35,7 +35,7 @@ A `.prompt` file has YAML frontmatter followed by a Handlebars body. dotprompt o
     <tr>
       <td><code>input.schema</code>, <code>input.default</code></td>
       <td>dotprompt metadata</td>
-      <td>Used by the workbench to discover variables and defaults.</td>
+      <td>Used by the workbench to discover variables and defaults. Every render applies the defaults beneath the request's variables and validates the result against the schema; see <a href="/prompts/runtime/#template-variables">Template variables</a>.</td>
     </tr>
     <tr>
       <td><code>output.schema</code></td>

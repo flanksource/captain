@@ -40,11 +40,19 @@ func renderPrompt(ctx context.Context, id string, renderReq PromptRenderRequest)
 			}
 		}
 	}
-	vars := renderReq.Variables
-	if vars == nil {
-		vars = map[string]any{}
+	base, err := selectPromptBase(ctx, content, renderReq, saved)
+	if err != nil {
+		return PromptRenderResult{}, err
 	}
-	return renderWithFanOut(ctx, content, vars, func(ctx context.Context, data map[string]any, deferHooks bool) (PromptRenderResult, error) {
+	detail, err := promptInputDetail(record, content)
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
+	variables, err := defaultPromptVariables(detail, base.requestLayers(renderReq.Spec), renderReq.Variables)
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
+	return renderWithFanOut(ctx, content, variables.Values, func(ctx context.Context, data map[string]any, deferHooks bool) (PromptRenderResult, error) {
 		opts := promptlib.RenderOptions{Data: data, Declared: true, Dir: promptDir(record)}
 		tmpl := promptlib.Load(content)
 		var frontmatter ai.Request
@@ -59,12 +67,23 @@ func renderPrompt(ctx context.Context, id string, renderReq PromptRenderRequest)
 			return PromptRenderResult{}, err
 		}
 		frontmatter.Prompt.Source = record.Rel
-		resolved, warnings, err := renderLayers(ctx, record.Rel, content, frontmatter, renderReq, saved)
+		resolved, err := promptLayers(base.Layers, record.Rel, frontmatter, renderReq.Spec)
 		if err != nil {
 			return PromptRenderResult{}, err
 		}
-		return completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: warnings, Runtimes: renderReq.Runtimes, Saved: saved, Skip: skip})
+		resolved = append(resolved, variables.Layers...)
+		return completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: base.Warnings, Runtimes: renderReq.Runtimes, Saved: saved, Skip: skip})
 	})
+}
+
+// promptInputDetail is the part of a prompt's detail its variables are
+// defaulted and validated from: its id, input schema and input defaults.
+func promptInputDetail(record promptRecord, content string) (PromptDetail, error) {
+	inspection, err := inspectPrompt(content, nil)
+	if err != nil {
+		return PromptDetail{}, err
+	}
+	return PromptDetail{PromptSummary: PromptSummary{ID: record.ID}, InputSchema: inspection.InputSchema, InputDefault: inspection.InputDefault}, nil
 }
 
 func renderEphemeralPrompt(ctx context.Context, renderReq PromptRenderRequest) (PromptRenderResult, error) {
@@ -79,11 +98,15 @@ func renderEphemeralPrompt(ctx context.Context, renderReq PromptRenderRequest) (
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
-	resolved, warnings, err := renderLayers(ctx, record.Rel, content, frontmatter, renderReq, saved)
+	base, err := selectPromptBase(ctx, content, renderReq, saved)
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
-	return completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: warnings, Runtimes: renderReq.Runtimes, Saved: saved})
+	resolved, err := promptLayers(base.Layers, record.Rel, frontmatter, renderReq.Spec)
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
+	return completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: base.Warnings, Runtimes: renderReq.Runtimes, Saved: saved})
 }
 
 // promptDir is the directory a saved prompt's hooks resolve relative child
@@ -168,19 +191,45 @@ func renderPromptCLI(ctx context.Context, id string, opts AIPromptOptions, varsJ
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
+	base, err := selectCLIPromptBase(ctx, body, opts, saved)
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
+	variables, err := cliPromptVariables(body, opts, base.requestLayers(opts.Spec), vars.Data)
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
+	vars.Data = variables.Values
 	render := func(ctx context.Context, data map[string]any, deferHooks bool) (PromptRenderResult, error) {
 		childOpts, childVars := opts, vars
 		childOpts.deferInputHooks, childVars.Data = deferHooks || opts.deferInputHooks, data
-		layers, warnings, skip, err := renderLoadedLayers(ctx, body, childVars, stdin, childOpts, saved)
+		layers, skip, err := renderLoadedLayers(ctx, body, childVars, stdin, childOpts, base)
 		if err != nil {
 			return PromptRenderResult{}, err
 		}
-		return completePromptRender(promptRenderInput{Record: body.Record, Content: body.Text, Literal: body.Literal, Layers: layers, Warnings: warnings, Runtimes: fallbackModelsFromFlags(opts.MultiModels), Options: opts, Saved: saved, Skip: skip})
+		layers = append(layers, variables.Layers...)
+		return completePromptRender(promptRenderInput{Record: body.Record, Content: body.Text, Literal: body.Literal, Layers: layers, Warnings: base.Warnings, Runtimes: fallbackModelsFromFlags(opts.MultiModels), Options: opts, Saved: saved, Skip: skip})
 	}
 	if body.Literal {
 		return render(ctx, vars.Data, false)
 	}
 	return renderWithFanOut(ctx, body.Text, vars.Data, render)
+}
+
+// cliPromptVariables defaults the CLI's template data. A literal body is data,
+// not a template: it declares no input schema or defaults to inspect.
+func cliPromptVariables(body promptBody, opts AIPromptOptions, layers []api.SpecLayer, supplied map[string]any) (promptVariables, error) {
+	detail := PromptDetail{}
+	if !body.Literal {
+		var err error
+		if detail, err = promptInputDetail(body.Record, body.Text); err != nil {
+			return promptVariables{}, err
+		}
+	}
+	if opts.inspectOnly {
+		return composePromptVariables(detail, layers, supplied)
+	}
+	return defaultPromptVariables(detail, layers, supplied)
 }
 
 // literalOrParsedDetail describes the prompt behind a render. A literal body is

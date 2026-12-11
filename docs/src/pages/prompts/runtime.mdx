@@ -21,6 +21,18 @@ Captain combines runtime presets, rendered frontmatter, and explicit CLI or work
 3. **Fill saved defaults.** `captain configure` values supply missing model, mode, effort, generation, budget and memory settings. Each fallback inherits defaults from its own provider.
 4. **Normalize and validate.** Relative or empty `setup.cwd` resolves against the invocation directory. Resolve model aliases and fallbacks and check runtime capabilities before dispatch.
 
+A process hosting Captain can contribute its own layer through `PromptSources.Layers` (built with `api.HostSpecLayer`, source `host`, scope `context`). It sits above global presets and beneath the prompt and the request.
+
+## Template variables
+
+Template data is the spec's `variables` field, and it layers like any other field: the last layer naming a variable owns it. Every render path (`captain prompt run` and `render`, the HTTP run and render endpoints, prepared prompts and each fan-out item) composes it before the template renders, so frontmatter such as `setup.cwd: "{{worktree}}"` sees the final values:
+
+1. `variables` from selected presets and host layers, such as a host's `gavelExecutable`.
+2. The prompt's defaults: `input.schema` property `default`s, with `input.default` over them.
+3. The request: a request spec's `variables`, then its `variables` map (`--var`, `--vars`, or the API body). An explicit empty string or `false` still replaces a default.
+
+The result is validated against the prompt's declared `input.schema`, and the error names the failing field. Keys the schema does not declare pass unless it sets `additionalProperties: false`. A prompt or draft without an input schema declares no contract, so its variables pass as given. Prompt frontmatter cannot set `variables`; declare defaults under `input.default`. `resolution.provenance` records each value's layer under `/variables/<name>`.
+
 Explicit `false`, zero, empty collections and null values retain their authored presence; lower-layer toggles are not permanently latched on. Every authored layer is structurally validated even if another layer would overwrite it. `resolution.trace`, `resolution.provenance` and `resolution.warnings` describe the result. Rendering previews this resolution without running setup or calling a model.
 
 ## Runtime payload

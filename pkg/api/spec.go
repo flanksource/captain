@@ -65,6 +65,12 @@ type Spec struct {
 	// tracks it by. Providers merge these with the runtime facts they own —
 	// model, provider, mode, session — so the two never have to agree.
 	Labels map[string]string `json:"labels,omitempty" yaml:"labels,omitempty"`
+
+	// Variables is template data supplied as an ordinary layered default: a
+	// host or preset layer contributes values, a prompt's input defaults and the
+	// request's variables are layered over them, and the last layer naming a
+	// variable owns it.
+	Variables map[string]any `json:"variables,omitempty" yaml:"variables,omitempty" pretty:"-"`
 }
 
 type specMarshal struct {
@@ -85,6 +91,7 @@ type specMarshal struct {
 	SessionID   string              `json:"sessionId,omitempty" yaml:"sessionId,omitempty"`
 	CLIArgs     map[string]any      `json:"cliArgs,omitempty" yaml:"cliArgs,omitempty"`
 	Labels      map[string]string   `json:"labels,omitempty" yaml:"labels,omitempty"`
+	Variables   map[string]any      `json:"variables,omitempty" yaml:"variables,omitempty"`
 }
 
 // IsEmpty reports whether v carries no instruction: every exported, serialized
@@ -188,6 +195,7 @@ func (s Spec) marshalValue() specMarshal {
 		SessionID:   s.SessionID,
 		CLIArgs:     s.CLIArgs,
 		Labels:      s.Labels,
+		Variables:   s.Variables,
 	}
 }
 

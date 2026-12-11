@@ -239,38 +239,47 @@ func parseCallerVariables(opts AIPromptOptions, varsJSON, stdin string, usedStdi
 // downstream reader agrees on what was sent: the layer trace, the persisted
 // spec, task labels, and each --multi-models variant (which re-derives its own
 // request from the resolved spec and would drop a later mutation).
-func renderLoadedLayers(ctx context.Context, body promptBody, vars promptVarsResult, stdin string, opts AIPromptOptions, saved captainconfig.Config) ([]api.SpecLayer, []string, *promptrun.Skip, error) {
+func renderLoadedLayers(ctx context.Context, body promptBody, vars promptVarsResult, stdin string, opts AIPromptOptions, base promptBase) ([]api.SpecLayer, *promptrun.Skip, error) {
 	frontmatter, skip, err := promptFrontmatter(ctx, body, vars, stdin, opts.deferInputHooks)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	layers, warnings, err := frontmatterLayers(ctx, body, frontmatter, opts, saved)
-	return layers, warnings, skip, err
+	layers, err := frontmatterLayers(body, frontmatter, opts, base)
+	return layers, skip, err
 }
 
-func frontmatterLayers(ctx context.Context, body promptBody, frontmatter ai.Request, opts AIPromptOptions, saved captainconfig.Config) ([]api.SpecLayer, []string, error) {
+// selectCLIPromptBase selects the CLI's presets (--preset, --no-presets, the
+// frontmatter's own, then any required by the caller) and the host's layers.
+func selectCLIPromptBase(ctx context.Context, body promptBody, opts AIPromptOptions, saved captainconfig.Config) (promptBase, error) {
 	presets := opts.Presets
 	if opts.NoPresets || (opts.PresetsSet && presets == nil) {
 		presets = []string{}
 	}
-	layers, warnings, err := renderLayers(ctx, body.Source, body.Text, frontmatter, PromptRenderRequest{Presets: presets, RuntimeProfile: opts.RuntimeProfile, Spec: opts.Spec, Literal: body.Literal}, saved)
+	base, err := selectPromptBase(ctx, body.Text, PromptRenderRequest{Presets: presets, RuntimeProfile: opts.RuntimeProfile, Literal: body.Literal}, saved)
+	if err != nil || len(opts.RequiredPresets) == 0 {
+		return base, err
+	}
+	required, _, err := selectRuntimePresets(ctx, runtimePresetSelection{Requested: opts.RequiredPresets, RequestedSet: true, Catalog: runtimeprofiles.DefaultCatalogOptions{Config: &saved}})
 	if err != nil {
-		return nil, nil, err
+		return promptBase{}, err
 	}
-	if len(opts.RequiredPresets) > 0 {
-		required, _, err := selectRuntimePresets(ctx, runtimePresetSelection{Requested: opts.RequiredPresets, RequestedSet: true, Catalog: runtimeprofiles.DefaultCatalogOptions{Config: &saved}})
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, layer := range required.Layers {
-			if !slices.ContainsFunc(layers, func(existing api.SpecLayer) bool { return existing.ID == layer.ID }) {
-				layers = append(layers, layer)
-			}
+	for _, layer := range required.Layers {
+		if !slices.ContainsFunc(base.Layers, func(existing api.SpecLayer) bool { return existing.ID == layer.ID }) {
+			base.Required = append(base.Required, layer)
 		}
 	}
+	return base, nil
+}
+
+func frontmatterLayers(body promptBody, frontmatter ai.Request, opts AIPromptOptions, base promptBase) ([]api.SpecLayer, error) {
+	layers, err := promptLayers(base.Layers, body.Source, frontmatter, opts.Spec)
+	if err != nil {
+		return nil, err
+	}
+	layers = append(layers, base.Required...)
 	promptFlags, err := opts.promptSpec()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(promptFlags.Prompt.Attachments) > 0 {
 		promptFlags.Prompt.Attachments = append(append([]api.AttachmentRef(nil), frontmatter.Prompt.Attachments...), promptFlags.Prompt.Attachments...)
@@ -278,7 +287,7 @@ func frontmatterLayers(ctx context.Context, body promptBody, frontmatter ai.Requ
 	if len(promptFlags.Fields()) > 0 {
 		layers = append(layers, api.RequestSpecLayer("prompt flags", promptFlags))
 	}
-	return layers, warnings, nil
+	return layers, nil
 }
 
 // promptFrontmatter turns the resolved body into the prompt's own spec — the

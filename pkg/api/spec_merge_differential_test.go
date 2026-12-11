@@ -231,6 +231,7 @@ func neutralize(s Spec) Spec {
 	s.Tools = nil
 	s.CLIArgs = nil
 	s.Labels = nil
+	s.Variables = nil
 	s.Prompt.Metadata = nil
 	s.Permissions.Plugins = nil
 	s.Permissions.Skills = nil
