@@ -33,6 +33,7 @@ func renderWithFanOut(ctx context.Context, content string, vars map[string]any, 
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
+	render = withHostCatalogs(render)
 	rendered, err := render(ctx, vars, document.FanOut != nil)
 	if err == nil && document.FanOut != nil {
 		rendered.FanOut = document.FanOut

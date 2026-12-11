@@ -35,7 +35,7 @@ A `.prompt` file has YAML frontmatter followed by a Handlebars body. dotprompt o
     <tr>
       <td><code>input.schema</code>, <code>input.default</code></td>
       <td>dotprompt metadata</td>
-      <td>Used by the workbench to discover variables and defaults.</td>
+      <td>Used by the workbench to discover variables and defaults. Every render applies the defaults beneath the request's variables and validates the result against the schema; see <a href="/prompts/runtime/#template-variables">Template variables</a>.</td>
     </tr>
     <tr>
       <td><code>output.schema</code></td>
@@ -351,6 +351,47 @@ A tool declared in a preset or request layer with the same name replaces the pro
 - A `destructive` tool retries, because a failed attempt may already have taken effect.
 - A `sandbox` tool uses `direct` credentials, which puts real secrets in the sandbox.
 - A `none` or `proxied` tool sits beside `setup.connections`, which still hand the agent those secrets.
+
+## Host catalog tools
+
+`mcp` selects tools from a tool catalog that the calling process already runs, keyed by the catalog's name. A host such as gavel's dashboard serves its own commands to its chat session as a tool catalog. A prompt run started from that host can use the same tools, with the same permission model, without spawning an MCP server. Inline `tools` are scripts the prompt declares; `mcp` tools are operations the host owns. The top-level `mcp` is separate from `permissions.mcp`, which turns the agent's own configured MCP servers on or off.
+
+```yaml
+---
+mcp:
+  gavel:                       # a catalog the calling host provides
+    set: {cwd: "{{worktree}}"} # pinned on every listed tool
+    tools:                     # the allowlist: only these are exposed
+      pr_status: allow
+      pr_logs: allow
+      pr_merge: ask
+      pr_auto_merge: {tool: pr_merge, set: {auto: true}, permission: allow, description: Enable auto-merge on the PR}
+---
+```
+
+- **Allowlist.** Only the names under `tools` reach the agent. A name the catalog does not hold fails the run with the catalog and tool named.
+- **Entries.** An entry is either a bare policy (`allow`, `ask` or `deny`) for the catalog tool of the same name, or an alias object. An alias exposes the catalog tool `tool` under the entry's name, with its own `set`, `permission` and `description`. An alias without `tool` is refused when the prompt is validated.
+- **Pinned arguments.** `set` keys are removed from the exposed input schema and forced on every call, so the agent can neither see nor override them. A catalog-level `set` applies to every listed tool, and an entry's own `set` wins key by key. A key the catalog tool does not take fails the run.
+- **Closed schema.** Every exposed tool, plain entry or alias, takes only the inputs its exposed schema lists (`additionalProperties: false`). A call that carries any other key is refused before the host's handler runs, with the tool and key named: `mcp catalog tool "pr_auto_merge" does not accept input "auto"`. This covers a pinned key and any input the catalog tool has that the entry does not expose.
+- **Permissions.** Each exposed name starts from the catalog's own answer: the host's rules and strategies, as its own session gets them. An entry's `permission` replaces that answer for that name only, within two rules:
+  - A host `ask` can be relaxed. An entry may set `allow` on a tool the host would ask about, so `pr_auto_merge` can be `allow` while plain `pr_merge` stays `ask`. An entry may also narrow a host `allow` to `ask` or `deny`.
+  - A host `deny` is a ceiling. An entry that sets `allow` or `ask` on a tool the host denies fails the run: `catalog "gavel" denies tool "pr_merge"; a prompt may narrow but never lift a host deny`. An entry without a `permission`, or with `deny`, leaves a denied tool out.
+
+  `deny` leaves the tool out. The run's `toolPolicy` rules still apply on top, as for any caller tool.
+- **Names.** A tool keeps its exposed name unless another caller tool, inline tool or catalog uses it. Then it is exposed as `<catalog>_<name>`.
+- **No host, no tools.** A catalog the calling process does not provide fails the run: `mcp catalog "gavel" is not provided by this host`. Running the prompt with `captain prompt run` from a bare shell therefore fails. Nothing is spawned in its place.
+
+The tools run in the host process and reach the agent like other caller tools: in-process for API runtimes, and through the per-run caller-tool MCP endpoint for agent CLIs. A chat cannot use them, so chat mode refuses a prompt with `mcp`. A later layer that names the same catalog replaces its selection whole; other catalogs are kept.
+
+A Go host provides its catalogs on the prompt sources it scopes requests to. The catalog is listed with the values of the request that started the run, so request-scoped identity reaches the tool handlers:
+
+```go
+handler = captaincli.PromptSourcesMiddleware(handler, captaincli.PromptSources{
+	Catalogs: map[string]aichat.ToolProvider{"gavel": chatTools}, // e.g. clicky's CobraToolProvider
+})
+```
+
+An embedding host that calls `promptrun.Run` itself passes the same providers as `Input.Catalogs`.
 
 ## Runtime preset selection
 
