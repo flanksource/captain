@@ -3,7 +3,6 @@ package monitor
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 const (
@@ -80,20 +78,11 @@ func TestRunOnceIngestsAndIsIncremental(t *testing.T) {
 		assert.EqualValues(t, 2, overview.MessageCount, "unchanged transcript must not re-ingest")
 
 		// Transcripts are append-only and a live session is appended to
-		// constantly, so what matters is not just the row count afterwards but
-		// how many rows the pass offered the database. Without a high-water
-		// mark every append re-submits the whole file and the conflict work
-		// grows with transcript length rather than with what was written.
-		attempted := 0
-		require.NoError(t, db.Gorm().Callback().Create().Before("gorm:create").
-			Register("test:count_message_writes", func(tx *gorm.DB) {
-				if tx.Statement.Table == "captain_messages" && tx.Statement.ReflectValue.Kind() == reflect.Slice {
-					attempted += tx.Statement.ReflectValue.Len()
-				}
-			}))
-		t.Cleanup(func() {
-			require.NoError(t, db.Gorm().Callback().Create().Remove("test:count_message_writes"))
-		})
+		// constantly, so an append must cost one small chunk holding what was
+		// written, not a rewrite of the whole transcript.
+		before, err := db.GetTranscriptPointer(t.Context(), overview.ID)
+		require.NoError(t, err)
+		require.NotNil(t, before)
 
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 		require.NoError(t, err)
@@ -105,7 +94,11 @@ func TestRunOnceIngestsAndIsIncremental(t *testing.T) {
 		overview, err = db.GetSessionOverviewByIdentity(t.Context(), fixtureSessionID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, overview.MessageCount, "appended message must ingest incrementally")
-		assert.Equal(t, 1, attempted, "only the appended line may be offered to the database")
+		after, err := db.GetTranscriptPointer(t.Context(), overview.ID)
+		require.NoError(t, err)
+		assert.Equal(t, before.Generation, after.Generation, "an append must not rewrite the transcript")
+		assert.Equal(t, append(before.Chunks, after.Chunks[len(after.Chunks)-1]), after.Chunks,
+			"the appended line must land as exactly one new chunk")
 
 		messages, err := db.ListTranscriptMessages(t.Context(), database.TranscriptPage{SessionID: overview.ID, Tail: 1})
 		require.NoError(t, err)

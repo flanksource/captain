@@ -64,6 +64,9 @@ BEGIN
     WHEN 'captain_artifacts' THEN
       session_id_value := NEW.session_id;
       agent_activity_at := NEW.occurred_at;
+    WHEN 'captain_session_transcripts' THEN
+      session_id_value := NEW.session_id;
+      agent_activity_at := NEW.last_message_at;
   END CASE;
 
   -- Above the activity guard: a message enriched in place (tool output landing
@@ -77,6 +80,7 @@ BEGIN
   -- table without an explicit activity contract must not affect idle checks.
   IF agent_activity_at IS NOT NULL AND TG_OP <> 'DELETE' AND TG_TABLE_NAME IN (
     'captain_messages',
+    'captain_session_transcripts',
     'captain_turns',
     'captain_turn_requests',
     'captain_model_calls',
