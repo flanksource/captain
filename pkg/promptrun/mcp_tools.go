@@ -66,9 +66,8 @@ func bindMCPTools(ctx context.Context, in *Input) error {
 }
 
 // selectCatalogTools keeps the allowlisted tools of one catalog, each under the
-// name it is exposed as, with its pinned arguments and its permission: the
-// entry's own, else the catalog's answer for the tool it exposes. A denied
-// entry is not exposed at all.
+// name it is exposed as, with its pinned arguments, a closed input schema and
+// its permission (see entryPermission). A denied entry is not exposed at all.
 func selectCatalogTools(catalog string, selection api.PromptMCP, set api.ToolSet, provider api.ToolProvider) ([]api.ToolDefinition, error) {
 	held := map[string]api.ToolDefinition{}
 	for _, definition := range set.Definitions {
@@ -92,9 +91,9 @@ func selectCatalogTools(catalog string, selection api.PromptMCP, set api.ToolSet
 	for _, name := range names {
 		entry := selection.Tools[name]
 		source := sourceTool(name, entry)
-		permission := entry.Permission
-		if permission == "" {
-			permission = policies[source]
+		permission, err := entryPermission(entry.Permission, policies[source])
+		if err != nil {
+			return nil, fmt.Errorf("promptrun: mcp.%s.tools.%s: catalog %q denies tool %q; %w", catalog, name, catalog, source, err)
 		}
 		if permission == api.ToolPolicyDeny {
 			continue
@@ -104,11 +103,11 @@ func selectCatalogTools(catalog string, selection api.PromptMCP, set api.ToolSet
 			pinned = map[string]any{}
 		}
 		maps.Copy(pinned, entry.Set)
-		definition, err := pinArguments(sources[source], pinned)
+		definition, err := exposeCatalogTool(sources[source], name, pinned)
 		if err != nil {
 			return nil, fmt.Errorf("promptrun: mcp.%s.tools.%s: %w", catalog, name, err)
 		}
-		definition.Name, definition.DefaultPermission = name, permission
+		definition.DefaultPermission = permission
 		if entry.Description != "" {
 			definition.Description = entry.Description
 		}
@@ -132,13 +131,28 @@ func catalogResolveOptions(provider api.ToolProvider) aitools.ResolveOptions {
 	return aitools.ResolveOptions{Policy: permissions.ToolPolicy(), Strategies: permissions.Strategies()}
 }
 
-// pinArguments removes the pinned keys from the tool's input schema and forces
-// them onto every call, so the agent can neither see nor override them. A key
-// the tool does not take is refused rather than passed through to fail later.
-func pinArguments(definition api.ToolDefinition, pinned map[string]any) (api.ToolDefinition, error) {
-	if len(pinned) == 0 {
-		return definition, nil
+// entryPermission is the permission an entry is exposed with. The catalog's
+// answer is the host's: its deny is a ceiling a prompt may not lift (stating
+// allow or ask on a denied tool is refused), while an ask may be relaxed to
+// allow, and an allow narrowed to ask or deny. An entry without a permission
+// keeps the catalog's answer.
+func entryPermission(entry, catalog api.ToolPolicy) (api.ToolPolicy, error) {
+	switch {
+	case entry == "":
+		return catalog, nil
+	case catalog == api.ToolPolicyDeny && entry != api.ToolPolicyDeny:
+		return "", fmt.Errorf("a prompt may narrow but never lift a host deny")
 	}
+	return entry, nil
+}
+
+// exposeCatalogTool publishes a catalog tool under the exposed name with a
+// closed input schema: the pinned keys are removed from it and forced onto
+// every call, and a call carrying any key the exposed schema does not declare
+// (a pinned key, or a hidden input of the catalog tool) is refused before the
+// catalog handler runs. A pinned key the tool does not take is refused rather
+// than passed through to fail later.
+func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map[string]any) (api.ToolDefinition, error) {
 	properties, _ := definition.InputSchema["properties"].(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(pinned)) {
 		if _, ok := properties[key]; !ok {
@@ -146,11 +160,17 @@ func pinArguments(definition api.ToolDefinition, pinned map[string]any) (api.Too
 		}
 	}
 	schema := maps.Clone(definition.InputSchema)
+	if schema == nil {
+		schema = map[string]any{"type": "object"}
+	}
 	properties = maps.Clone(properties)
+	if properties == nil {
+		properties = map[string]any{}
+	}
 	for key := range pinned {
 		delete(properties, key)
 	}
-	schema["properties"] = properties
+	schema["properties"], schema["additionalProperties"] = properties, false
 	if required, ok := schema["required"]; ok {
 		kept, err := withoutPinned(required, pinned)
 		if err != nil {
@@ -159,8 +179,13 @@ func pinArguments(definition api.ToolDefinition, pinned map[string]any) (api.Too
 		schema["required"] = kept
 	}
 	handler := definition.Handler
-	definition.InputSchema = schema
+	definition.Name, definition.InputSchema = exposed, schema
 	definition.Handler = func(ctx context.Context, input map[string]any) (any, error) {
+		for _, key := range slices.Sorted(maps.Keys(input)) {
+			if _, ok := properties[key]; !ok {
+				return nil, fmt.Errorf("mcp catalog tool %q does not accept input %q", exposed, key)
+			}
+		}
 		args := maps.Clone(input)
 		if args == nil {
 			args = map[string]any{}

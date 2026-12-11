@@ -120,10 +120,45 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		alias := tool("pr_auto_merge")
 		Expect(alias.InputSchema["properties"]).To(Equal(map[string]any{"number": map[string]any{"type": "string"}}))
 		Expect(alias.InputSchema["required"]).To(Equal([]any{"number"}))
-		_, err := alias.Handler(context.Background(), map[string]any{"number": "7", "auto": "false", "cwd": "/elsewhere"})
+		Expect(alias.InputSchema["additionalProperties"]).To(BeFalse())
+		_, err := alias.Handler(context.Background(), map[string]any{"number": "7"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(catalog.calls["pr_merge"]).To(Equal([]map[string]any{{"number": "7", "auto": "true", "cwd": worktree}}))
 	})
+
+	g.DescribeTable("refuses, before the catalog handler runs, an input the exposed schema does not declare",
+		func(exposed string, input map[string]any, message string) {
+			Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+			_, err := tool(exposed).Handler(context.Background(), input)
+			Expect(err).To(MatchError(message))
+			Expect(catalog.calls).To(BeEmpty())
+		},
+		g.Entry("a pinned key on an alias", "pr_auto_merge", map[string]any{"number": "7", "auto": "false"},
+			`mcp catalog tool "pr_auto_merge" does not accept input "auto"`),
+		g.Entry("a catalog-level pinned key on a plain entry", "pr_status", map[string]any{"cwd": "/elsewhere"},
+			`mcp catalog tool "pr_status" does not accept input "cwd"`),
+		g.Entry("a key the catalog tool never declared", "pr_auto_merge", map[string]any{"number": "7", "force": true},
+			`mcp catalog tool "pr_auto_merge" does not accept input "force"`),
+	)
+
+	g.DescribeTable("treats the catalog's deny as a ceiling and its ask as relaxable",
+		func(catalogPolicy, entry api.ToolPolicy, expected api.ToolPolicy) {
+			catalog.policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_close"}}, Policy: catalogPolicy}}
+			in.Resolved.Spec.MCP["gavel"].Tools["close"] = api.PromptMCPTool{Tool: "pr_close", Permission: entry}
+
+			Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+			if expected == api.ToolPolicyDeny {
+				Expect(names(in.Config.Tools)).NotTo(ContainElement("close"))
+				return
+			}
+			Expect(tool("close").DefaultPermission).To(Equal(expected))
+		},
+		g.Entry("a prompt allow relaxes a catalog ask", api.ToolPolicyAsk, api.ToolPolicyAllow, api.ToolPolicyAllow),
+		g.Entry("a prompt ask narrows a catalog allow", api.ToolPolicyAllow, api.ToolPolicyAsk, api.ToolPolicyAsk),
+		g.Entry("a prompt deny narrows a catalog allow", api.ToolPolicyAllow, api.ToolPolicyDeny, api.ToolPolicyDeny),
+		g.Entry("an entry without permission keeps a catalog deny", api.ToolPolicyDeny, api.ToolPolicy(""), api.ToolPolicyDeny),
+	)
 
 	g.It("evaluates the catalog under the run's context, so its handlers keep that context's values", func() {
 		ctx := context.WithValue(context.Background(), scopeKey{}, "ui-session")
@@ -155,6 +190,12 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		g.Entry("a set key the catalog tool does not declare", func(in *Input) {
 			in.Resolved.Spec.MCP["gavel"].Tools["pr_close"] = api.PromptMCPTool{Tool: "pr_close", Set: map[string]any{"force": true}}
 		}, `mcp.gavel.tools.pr_close: set key "force" is not an input of catalog tool "pr_close"`),
+		g.Entry("a prompt allow on a tool the catalog denies", func(in *Input) {
+			catalogOf(in).policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_merge"}}, Policy: api.ToolPolicyDeny}}
+		}, `mcp.gavel.tools.pr_auto_merge: catalog "gavel" denies tool "pr_merge"; a prompt may narrow but never lift a host deny`),
+		g.Entry("a prompt ask on a tool the catalog denies", func(in *Input) {
+			catalogOf(in).policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_status"}}, Policy: api.ToolPolicyDeny}}
+		}, `mcp.gavel.tools.pr_status: catalog "gavel" denies tool "pr_status"`),
 		g.Entry("a supplied provider that would never expose them", func(in *Input) { in.Provider = &bufferedOnlyProvider{} },
 			"supplied Provider"),
 	)
@@ -186,9 +227,9 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		Expect(served).To(HaveLen(2))
 		Expect(served["pr_auto_merge"].InputSchema.Properties).To(HaveKey("number"))
 		Expect(served["pr_auto_merge"].InputSchema.Properties).NotTo(HaveKey("auto"))
-		for _, name := range []string{"pr_auto_merge", "pr_status"} {
+		for name, arguments := range map[string]map[string]any{"pr_auto_merge": {"number": "7"}, "pr_status": {}} {
 			request := mcp.CallToolRequest{}
-			request.Params.Name, request.Params.Arguments = name, map[string]any{"number": "7"}
+			request.Params.Name, request.Params.Arguments = name, arguments
 			result, err := client.CallTool(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.IsError).To(BeFalse())
@@ -197,6 +238,8 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		Expect(catalog.calls["pr_merge"]).To(Equal([]map[string]any{{"number": "7", "auto": "true", "cwd": worktree}}))
 	}, g.SpecTimeout(10*time.Second))
 })
+
+func catalogOf(in *Input) *hostCatalog { return in.Catalogs["gavel"].(*hostCatalog) }
 
 func callerToolClient(ctx context.Context, endpoint api.CallerToolEndpoint) *mcpclient.Client {
 	channel, err := transport.NewStreamableHTTP(endpoint.URL, transport.WithHTTPHeaders(endpoint.Headers))

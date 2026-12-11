@@ -372,7 +372,12 @@ mcp:
 - **Allowlist.** Only the names under `tools` reach the agent. A name the catalog does not hold fails the run with the catalog and tool named.
 - **Entries.** An entry is either a bare policy (`allow`, `ask` or `deny`) for the catalog tool of the same name, or an alias object. An alias exposes the catalog tool `tool` under the entry's name, with its own `set`, `permission` and `description`. An alias without `tool` is refused when the prompt is validated.
 - **Pinned arguments.** `set` keys are removed from the exposed input schema and forced on every call, so the agent can neither see nor override them. A catalog-level `set` applies to every listed tool, and an entry's own `set` wins key by key. A key the catalog tool does not take fails the run.
-- **Permissions.** Each exposed name starts from the catalog's own answer: the host's rules and strategies, as its own session gets them. An entry's `permission` replaces that answer for that name only, so `pr_auto_merge` can be `allow` while plain `pr_merge` stays `ask`. `deny` leaves the tool out. The run's `toolPolicy` rules still apply on top, as for any caller tool.
+- **Closed schema.** Every exposed tool, plain entry or alias, takes only the inputs its exposed schema lists (`additionalProperties: false`). A call that carries any other key is refused before the host's handler runs, with the tool and key named: `mcp catalog tool "pr_auto_merge" does not accept input "auto"`. This covers a pinned key and any input the catalog tool has that the entry does not expose.
+- **Permissions.** Each exposed name starts from the catalog's own answer: the host's rules and strategies, as its own session gets them. An entry's `permission` replaces that answer for that name only, within two rules:
+  - A host `ask` can be relaxed. An entry may set `allow` on a tool the host would ask about, so `pr_auto_merge` can be `allow` while plain `pr_merge` stays `ask`. An entry may also narrow a host `allow` to `ask` or `deny`.
+  - A host `deny` is a ceiling. An entry that sets `allow` or `ask` on a tool the host denies fails the run: `catalog "gavel" denies tool "pr_merge"; a prompt may narrow but never lift a host deny`. An entry without a `permission`, or with `deny`, leaves a denied tool out.
+
+  `deny` leaves the tool out. The run's `toolPolicy` rules still apply on top, as for any caller tool.
 - **Names.** A tool keeps its exposed name unless another caller tool, inline tool or catalog uses it. Then it is exposed as `<catalog>_<name>`.
 - **No host, no tools.** A catalog the calling process does not provide fails the run: `mcp catalog "gavel" is not provided by this host`. Running the prompt with `captain prompt run` from a bare shell therefore fails. Nothing is spawned in its place.
 
