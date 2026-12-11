@@ -229,6 +229,7 @@ func neutralize(s Spec) Spec {
 	// each key is an independent setting.
 	s.ToolPreferences = nil
 	s.Tools = nil
+	s.MCP = nil
 	s.CLIArgs = nil
 	s.Labels = nil
 	s.Variables = nil

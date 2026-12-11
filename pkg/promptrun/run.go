@@ -138,6 +138,12 @@ type Input struct {
 	// Resolved.Spec before admission, so what is recorded and every verify retry
 	// carry the enriched prompt. Empty leaves the prompt untouched.
 	ContextSources []promptcontext.Source
+	// Catalogs are the tool catalogs the calling host provides in-process, keyed by
+	// the name a spec selects them under (spec.MCP). Run lists each selected one
+	// under its own context, so the host must hand over a catalog whose handlers
+	// keep the values they need from that context or from the one they were
+	// built under. A selected catalog missing here fails the run.
+	Catalogs map[string]api.ToolProvider
 
 	// inlineTools is the workspace the spec's inline tools run in, bound by
 	// bindInlineTools; Hooks orders its refresh after setup.
@@ -167,6 +173,9 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	if err := bindInlineTools(&in); err != nil {
+		return Result{}, err
+	}
+	if err := bindMCPTools(ctx, &in); err != nil {
 		return Result{}, err
 	}
 	if in.Record == nil {

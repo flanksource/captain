@@ -37,6 +37,10 @@ type Spec struct {
 	Tools InlineTools  `json:"tools,omitempty" yaml:"tools,omitempty" pretty:"-"`
 	Setup *shell.Setup `json:"setup,omitempty" yaml:"setup,omitempty"`
 
+	// MCP selects tools from tool catalogs the calling host provides, keyed by
+	// catalog name; see PromptMCP.
+	MCP map[string]PromptMCP `json:"mcp,omitempty" yaml:"mcp,omitempty" pretty:"-"`
+
 	// Sandbox selects the sandbox backend the run executes under. Absent = the
 	// configured default, ultimately "none".
 	Sandbox *SandboxRef `json:"sandbox,omitempty" yaml:"sandbox,omitempty"`
@@ -92,6 +96,8 @@ type specMarshal struct {
 	CLIArgs     map[string]any      `json:"cliArgs,omitempty" yaml:"cliArgs,omitempty"`
 	Labels      map[string]string   `json:"labels,omitempty" yaml:"labels,omitempty"`
 	Variables   map[string]any      `json:"variables,omitempty" yaml:"variables,omitempty"`
+
+	MCP map[string]PromptMCP `json:"mcp,omitempty" yaml:"mcp,omitempty"`
 }
 
 // IsEmpty reports whether v carries no instruction: every exported, serialized
@@ -196,6 +202,7 @@ func (s Spec) marshalValue() specMarshal {
 		CLIArgs:     s.CLIArgs,
 		Labels:      s.Labels,
 		Variables:   s.Variables,
+		MCP:         s.MCP,
 	}
 }
 

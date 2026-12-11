@@ -106,7 +106,9 @@ func renderEphemeralPrompt(ctx context.Context, renderReq PromptRenderRequest) (
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
-	return completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: base.Warnings, Runtimes: renderReq.Runtimes, Saved: saved})
+	rendered, err := completePromptRender(promptRenderInput{Directory: renderReq.Directory, Record: record, Content: content, Layers: resolved, Warnings: base.Warnings, Runtimes: renderReq.Runtimes, Saved: saved})
+	rendered.catalogs = hostCatalogs(ctx)
+	return rendered, err
 }
 
 // promptDir is the directory a saved prompt's hooks resolve relative child

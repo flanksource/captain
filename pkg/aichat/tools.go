@@ -8,17 +8,13 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 )
 
-// ToolSet couples executable Captain definitions with their optional canonical
-// frontend catalog rows. When Catalog is empty it is projected from Definitions.
-type ToolSet struct {
-	Definitions []api.ToolDefinition
-	Catalog     []aitools.ToolCatalogEntry
-}
-
-// ToolProvider loads an application or MCP tool set for the current request.
-type ToolProvider interface {
-	ToolSet(context.Context) (ToolSet, error)
-}
+// ToolSet and ToolProvider are api's, so a prompt run (which aichat depends
+// on) binds a host's tool catalogs through the very interface a chat session
+// takes its tools through.
+type (
+	ToolSet      = api.ToolSet
+	ToolProvider = api.ToolProvider
+)
 
 type ToolProviderFunc func(context.Context) (ToolSet, error)
 

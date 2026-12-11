@@ -1,0 +1,212 @@
+package promptrun
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	mcpclient "github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/mark3labs/mcp-go/mcp"
+	g "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/flanksource/captain/pkg/ai/callertools"
+	"github.com/flanksource/captain/pkg/api"
+	clickyentity "github.com/flanksource/clicky/entity"
+)
+
+// hostCatalog stands in for a host's in-process tool catalog (clicky's
+// CobraToolProvider): its tools are built per ToolSet call and their handlers
+// keep the values of the context the set was asked under, and it carries the
+// permission model the host built it with.
+type hostCatalog struct {
+	calls  map[string][]map[string]any
+	scoped map[string]any
+	policy api.PermissionPolicy
+}
+
+type scopeKey struct{}
+
+func (c *hostCatalog) ToolPolicy() api.PermissionPolicy     { return c.policy }
+func (c *hostCatalog) Strategies() []api.PermissionStrategy { return nil }
+
+func (c *hostCatalog) ToolSet(ctx context.Context) (api.ToolSet, error) {
+	tool := func(name, method string, inputs ...string) api.ToolDefinition {
+		properties := map[string]any{}
+		for _, input := range inputs {
+			properties[input] = map[string]any{"type": "string"}
+		}
+		return api.ToolDefinition{
+			Name: name, Description: "catalog " + name,
+			InputSchema: map[string]any{"type": "object", "properties": properties, "required": []any{inputs[0]}},
+			Operation:   &clickyentity.RPCOperation{Name: name, Method: method, Path: "/api/" + name},
+			Handler: func(_ context.Context, input map[string]any) (any, error) {
+				c.calls[name] = append(c.calls[name], input)
+				c.scoped[name] = ctx.Value(scopeKey{})
+				return name + " ok", nil
+			},
+		}
+	}
+	return api.ToolSet{Definitions: []api.ToolDefinition{
+		tool("pr_status", http.MethodGet, "cwd"),
+		tool("pr_merge", http.MethodPost, "number", "auto", "cwd"),
+		tool("pr_close", http.MethodPost, "number", "cwd"),
+	}}, nil
+}
+
+var _ = g.Describe("MCP catalog tool binding", func() {
+	const worktree = "/src/worktree"
+	var catalog *hostCatalog
+	var in Input
+	g.BeforeEach(func() {
+		catalog = &hostCatalog{calls: map[string][]map[string]any{}, scoped: map[string]any{}}
+		in = Input{
+			Resolved: api.ResolvedSpec{Spec: api.Spec{
+				Model: api.Model{Name: "sonnet", Mode: api.ModeAgent}, Prompt: api.Prompt{User: "ship it"},
+				MCP: map[string]api.PromptMCP{"gavel": {
+					Set: map[string]any{"cwd": worktree},
+					Tools: map[string]api.PromptMCPTool{
+						"pr_status":     {Permission: api.ToolPolicyAsk},
+						"pr_auto_merge": {Tool: "pr_merge", Set: map[string]any{"auto": "true"}, Permission: api.ToolPolicyAllow, Description: "Enable auto-merge"},
+					},
+				}},
+			}},
+			Catalogs: map[string]api.ToolProvider{"gavel": catalog},
+			Timeout:  time.Minute,
+		}
+	})
+	names := func(tools []api.ToolDefinition) []string {
+		out := []string{}
+		for _, tool := range tools {
+			out = append(out, tool.Name)
+		}
+		return out
+	}
+	tool := func(name string) api.ToolDefinition {
+		for _, definition := range in.Config.Tools {
+			if definition.Name == name {
+				return definition
+			}
+		}
+		g.Fail("no bound tool " + name)
+		return api.ToolDefinition{}
+	}
+
+	g.It("exposes only the allowlisted catalog tools, after the host's own, with the prompt's policy per exposed name", func() {
+		catalog.policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_merge"}}, Policy: api.ToolPolicyAsk}}
+		in.Config.Tools = []api.ToolDefinition{{Name: "host_tool", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}}
+
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+		Expect(names(in.Config.Tools)).To(Equal([]string{"host_tool", "pr_auto_merge", "pr_status"}))
+		Expect(tool("pr_status").DefaultPermission).To(Equal(api.ToolPolicyAsk), "the prompt asks for a GET the catalog would allow")
+		Expect(tool("pr_auto_merge").DefaultPermission).To(Equal(api.ToolPolicyAllow), "the prompt's allow wins over the catalog's ask rule")
+		Expect(tool("pr_auto_merge").Description).To(Equal("Enable auto-merge"))
+	})
+
+	g.It("keeps the catalog's own answer for an entry that states no permission", func() {
+		catalog.policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_close"}}, Policy: api.ToolPolicyAllow}}
+		in.Resolved.Spec.MCP["gavel"].Tools["close"] = api.PromptMCPTool{Tool: "pr_close"}
+
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+		Expect(tool("close").DefaultPermission).To(Equal(api.ToolPolicyAllow))
+	})
+
+	g.It("forces the catalog and entry set onto every call of an alias and hides those inputs from its schema", func() {
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+		alias := tool("pr_auto_merge")
+		Expect(alias.InputSchema["properties"]).To(Equal(map[string]any{"number": map[string]any{"type": "string"}}))
+		Expect(alias.InputSchema["required"]).To(Equal([]any{"number"}))
+		_, err := alias.Handler(context.Background(), map[string]any{"number": "7", "auto": "false", "cwd": "/elsewhere"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(catalog.calls["pr_merge"]).To(Equal([]map[string]any{{"number": "7", "auto": "true", "cwd": worktree}}))
+	})
+
+	g.It("evaluates the catalog under the run's context, so its handlers keep that context's values", func() {
+		ctx := context.WithValue(context.Background(), scopeKey{}, "ui-session")
+		Expect(bindMCPTools(ctx, &in)).To(Succeed())
+
+		_, err := tool("pr_status").Handler(context.Background(), map[string]any{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(catalog.scoped["pr_status"]).To(Equal("ui-session"))
+	})
+
+	g.It("namespaces an exposed name only where it collides with another tool", func() {
+		in.Config.Tools = []api.ToolDefinition{{Name: "pr_status", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}}
+
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+		Expect(names(in.Config.Tools)).To(Equal([]string{"pr_status", "pr_auto_merge", "gavel_pr_status"}))
+	})
+
+	g.DescribeTable("refuses a selection the host's catalog cannot serve",
+		func(mutate func(*Input), message string) {
+			mutate(&in)
+			Expect(bindMCPTools(context.Background(), &in)).To(MatchError(ContainSubstring(message)))
+		},
+		g.Entry("a catalog the host does not provide", func(in *Input) { in.Catalogs = nil },
+			`mcp catalog "gavel" is not provided by this host`),
+		g.Entry("a tool the catalog does not hold", func(in *Input) {
+			in.Resolved.Spec.MCP["gavel"].Tools["pr_reopen"] = api.PromptMCPTool{Permission: api.ToolPolicyAsk}
+		}, `mcp.gavel.tools.pr_reopen: catalog "gavel" has no tool "pr_reopen"`),
+		g.Entry("a set key the catalog tool does not declare", func(in *Input) {
+			in.Resolved.Spec.MCP["gavel"].Tools["pr_close"] = api.PromptMCPTool{Tool: "pr_close", Set: map[string]any{"force": true}}
+		}, `mcp.gavel.tools.pr_close: set key "force" is not an input of catalog tool "pr_close"`),
+		g.Entry("a supplied provider that would never expose them", func(in *Input) { in.Provider = &bufferedOnlyProvider{} },
+			"supplied Provider"),
+	)
+
+	g.It("refuses, before any model call, a catalog tool the prompt asks for when no broker can answer", func() {
+		_, err := Preflight(in)
+		Expect(err).To(MatchError(ContainSubstring("caller tools pr_status resolve to ask")))
+	})
+
+	g.It("serves the selected tools to a CLI agent over the caller-tool endpoint, asking only for the ask tool", func(ctx g.SpecContext) {
+		var asked []string
+		in.Config.OnApproval = func(_ context.Context, req api.ApprovalRequest) (api.ApprovalDecision, error) {
+			asked = append(asked, req.Tool)
+			return api.ApprovalDecision{Allow: true}, nil
+		}
+		Expect(bindMCPTools(ctx, &in)).To(Succeed())
+		run, err := callertools.StartCLI(ctx, in.Config, in.Resolved.Spec)
+		Expect(err).NotTo(HaveOccurred())
+		g.DeferCleanup(run.Close)
+		client := callerToolClient(ctx, run.Endpoint())
+		g.DeferCleanup(client.Close)
+
+		listed, err := client.ListTools(ctx, mcp.ListToolsRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		served := map[string]mcp.Tool{}
+		for _, tool := range listed.Tools {
+			served[tool.Name] = tool
+		}
+		Expect(served).To(HaveLen(2))
+		Expect(served["pr_auto_merge"].InputSchema.Properties).To(HaveKey("number"))
+		Expect(served["pr_auto_merge"].InputSchema.Properties).NotTo(HaveKey("auto"))
+		for _, name := range []string{"pr_auto_merge", "pr_status"} {
+			request := mcp.CallToolRequest{}
+			request.Params.Name, request.Params.Arguments = name, map[string]any{"number": "7"}
+			result, err := client.CallTool(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.IsError).To(BeFalse())
+		}
+		Expect(asked).To(Equal([]string{"pr_status"}))
+		Expect(catalog.calls["pr_merge"]).To(Equal([]map[string]any{{"number": "7", "auto": "true", "cwd": worktree}}))
+	}, g.SpecTimeout(10*time.Second))
+})
+
+func callerToolClient(ctx context.Context, endpoint api.CallerToolEndpoint) *mcpclient.Client {
+	channel, err := transport.NewStreamableHTTP(endpoint.URL, transport.WithHTTPHeaders(endpoint.Headers))
+	Expect(err).NotTo(HaveOccurred())
+	client := mcpclient.NewClient(channel)
+	Expect(client.Start(ctx)).To(Succeed())
+	request := mcp.InitializeRequest{}
+	request.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	request.Params.ClientInfo = mcp.Implementation{Name: "captain-test", Version: "1.0.0"}
+	_, err = client.Initialize(ctx, request)
+	Expect(err).NotTo(HaveOccurred())
+	return client
+}
