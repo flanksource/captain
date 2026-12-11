@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
@@ -55,16 +56,49 @@ type promptVariables struct {
 // the prompt's input.default and input-schema property defaults, then the
 // request's variables, last one wins. The result is validated against the
 // prompt's declared input schema; a prompt without one declares no contract, so
-// its variables pass as given.
+// its variables pass as given. Variables only a preset or the host contributes
+// and the schema does not declare are outside the prompt's contract: they reach
+// the template data but are not validated, so a strict schema
+// (additionalProperties: false) still runs under a host that offers extras. An
+// undeclared key the request supplies is validated, and refused by a strict
+// schema.
 func defaultPromptVariables(detail PromptDetail, layers []api.SpecLayer, supplied map[string]any) (promptVariables, error) {
 	variables, err := composePromptVariables(detail, layers, supplied)
 	if err != nil {
 		return promptVariables{}, err
 	}
-	if err := validatePromptInput(detail, variables.Values); err != nil {
+	if err := validatePromptInput(detail, contractVariables(detail, variables.Values, layers, supplied)); err != nil {
 		return promptVariables{}, err
 	}
 	return variables, nil
+}
+
+// contractVariables drops from values the keys the input schema does not
+// declare and that neither the request nor the prompt's input.default supplied.
+func contractVariables(detail PromptDetail, values map[string]any, layers []api.SpecLayer, supplied map[string]any) map[string]any {
+	properties, _ := detail.InputSchema["properties"].(map[string]any)
+	owned := func(key string) bool {
+		if _, ok := properties[key]; ok {
+			return true
+		}
+		if _, ok := supplied[key]; ok {
+			return true
+		}
+		if _, ok := detail.InputDefault[key]; ok {
+			return true
+		}
+		return slices.ContainsFunc(layers, func(layer api.SpecLayer) bool {
+			_, ok := layer.Spec.Variables[key]
+			return ok && layer.Source == api.SpecLayerSourceRequest
+		})
+	}
+	contract := make(map[string]any, len(values))
+	for key, value := range values {
+		if owned(key) {
+			contract[key] = value
+		}
+	}
+	return contract
 }
 
 // composePromptVariables is defaultPromptVariables without the input-schema

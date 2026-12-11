@@ -57,6 +57,31 @@ var _ = Describe("prompt variable defaulting layers", func() {
 		Expect(err).To(MatchError(ContainSubstring("count")))
 	})
 
+	Describe("a strict input schema", func() {
+		strict := PromptDetail{InputSchema: map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{"org": map[string]any{"type": "string"}},
+		}}
+		presetLayer := api.SpecLayer{Name: "preset", Source: api.SpecLayerSourcePreset, Scope: api.SpecLayerContext, Spec: api.Spec{Variables: map[string]any{"team": "platform"}}}
+
+		It("passes undeclared host and preset variables through to the template data", func() {
+			variables, err := defaultPromptVariables(strict, []api.SpecLayer{presetLayer, hostLayer}, map[string]any{"org": "acme"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(variables.Values).To(Equal(map[string]any{
+				"org": "acme", "team": "platform", "gavelExecutable": hostExecutable, "land": "host-land", "method": "host-method",
+			}))
+		})
+
+		DescribeTable("still refuses an undeclared key the request supplies",
+			func(layers []api.SpecLayer, supplied map[string]any) {
+				_, err := defaultPromptVariables(strict, append([]api.SpecLayer{hostLayer}, layers...), supplied)
+				Expect(err).To(MatchError(ContainSubstring("extra")))
+			},
+			Entry("as a request variable", nil, map[string]any{"org": "acme", "extra": "x"}),
+			Entry("on the request spec", []api.SpecLayer{api.RequestSpecLayer("request", api.Spec{Variables: map[string]any{"extra": "x"}})}, map[string]any{"org": "acme"}),
+		)
+	})
+
 	It("applies host and prompt defaults on the HTTP render path and records where each came from", func() {
 		ctx, id := promptContext(shipPrompt, hostLayer)
 		rendered, err := renderPrompt(ctx, id, PromptRenderRequest{Variables: map[string]any{"method": "rebase"}})
