@@ -198,6 +198,9 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	mux.HandleFunc("GET /api/captain/projects", handleProjects())
 	mux.HandleFunc("GET /api/captain/sessions/live", handleSessionsLive())
 	mux.HandleFunc("GET /api/captain/sessions/throughput", handleSessionsThroughput())
+	if err := registerSessionCacheRoutes(router, "/api/captain/cache"); err != nil {
+		return err
+	}
 	mux.HandleFunc("POST /api/captain/hooks/{provider}", handleMonitorHookEvent())
 	mux.Handle("GET /api/captain/ai/permissions/catalog", PermissionCatalogHandler(cwd))
 	mux.HandleFunc("GET /api/captain/ai/prompt/schema", handlePromptSchema())
@@ -259,10 +262,18 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		Verifier: captaintoken.NewVerifier(db.LookupAPIToken),
 		Touch:    db.TouchAPIToken,
 	})
+	// Built before the handler so every request carries it, including the
+	// RPC-executed commands, which run in the request's context.
+	sessionCache, err := NewSessionCache(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer RunSessionCache(ctx, sessionCache)()
 	httpSrv := &http.Server{
 		Addr: addr,
 		Handler: rpchttp.TimingMiddleware(
-			auth(DatabaseContextMiddleware(PromptSourcesMiddleware(root, PromptSources{Dirs: opts.PromptDirs})))),
+			auth(DatabaseContextMiddleware(SessionCacheMiddleware(sessionCache)(
+				PromptSourcesMiddleware(root, PromptSources{Dirs: opts.PromptDirs}))))),
 		TLSConfig: tlsConfig,
 		// Bounded at the headers rather than the whole request: a synchronous
 		// relay runs the supervisor's hook set inside the push, and a prompt

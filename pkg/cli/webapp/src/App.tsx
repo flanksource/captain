@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useSessionCacheChanges } from "./hooks/useSessionCacheChanges";
 import {
   AppShell,
   type AppShellProps,
@@ -89,6 +90,7 @@ export function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <SessionCacheChanges />
       <RouterProvider adapter={router}>
         <ChatWindowManagerProvider storageId="captain-chat">
           {route.kind === "sessions" ? (
@@ -284,4 +286,10 @@ function parseRoute(pathname: string, search: string): Route {
   }
   if (pathname.startsWith("/agent")) return { kind: "agent" };
   return { kind: "dashboard" };
+}
+
+/** SessionCacheChanges keeps session queries current from the server's session cache changelogs. */
+function SessionCacheChanges() {
+  useSessionCacheChanges();
+  return null;
 }

@@ -137,7 +137,7 @@ func (db *DB) ListSessionSummaries(ctx context.Context, filter SessionListFilter
 	}
 	if len(page.Rows) > limit {
 		page.Rows = page.Rows[:limit]
-		page.NextCursor, err = encodeSessionListCursor(page.Rows[limit-1])
+		page.NextCursor, err = EncodeSessionListCursor(page.Rows[limit-1].ActivityAt, page.Rows[limit-1].ID)
 		if err != nil {
 			return SessionListPage{}, err
 		}
@@ -176,8 +176,10 @@ func sessionListLimit(limit int) (int, error) {
 	return limit, nil
 }
 
-func encodeSessionListCursor(row SessionListSummary) (string, error) {
-	raw, err := json.Marshal(sessionListCursor{Version: 1, ActivityAt: row.ActivityAt, ID: row.ID})
+// EncodeSessionListCursor is the opaque keyset cursor that continues a session
+// list after the row at (activityAt, id).
+func EncodeSessionListCursor(activityAt time.Time, id uuid.UUID) (string, error) {
+	raw, err := json.Marshal(sessionListCursor{Version: 1, ActivityAt: activityAt, ID: id})
 	if err != nil {
 		return "", fmt.Errorf("encode Captain session cursor: %w", err)
 	}
@@ -262,3 +264,13 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
 
 const sessionListAfterCursor = `(CAST(@cursor_activity AS timestamptz) IS NULL OR
     (o.activity_at, o.id) < (CAST(@cursor_activity AS timestamptz), CAST(@cursor_id AS uuid)))`
+
+// DecodeSessionListCursor returns the position an EncodeSessionListCursor
+// cursor continues after; ok is false for an empty cursor.
+func DecodeSessionListCursor(value string) (activityAt time.Time, id uuid.UUID, ok bool, err error) {
+	cursor, err := decodeSessionListCursor(value)
+	if err != nil || cursor == nil {
+		return time.Time{}, uuid.Nil, false, err
+	}
+	return cursor.ActivityAt, cursor.ID, true, nil
+}

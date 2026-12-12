@@ -188,11 +188,12 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 		item.Chat = &activeCapabilities
 		chatRunning = !active.terminalState()
 	}
-	detail, provenance, err := loadSessionDetail(ctx, db, overview, folded.Transcript)
+	view, err := sessionView(ctx, db, folded)
 	if err != nil {
 		return SessionGetItem{}, err
 	}
-	item.DetailSource = provenance.Facets()
+	detail := view.Detail
+	item.DetailSource = view.Facets
 	enrichSessionDetail(detail, item.Summary)
 	hookStore, err := sessionDeliverer.StateStore()
 	if err != nil {
@@ -214,7 +215,7 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 	if chatRunning || (item.Summary.Live != nil && item.Summary.Live.Active) {
 		detail.AwaitingInput = nil
 	}
-	item.DetailAvailable = provenance.Of(load.FacetMessages) != load.SourceNone || provenance.Of(load.FacetPrompt) != load.SourceNone
+	item.DetailAvailable = facetSupplied(view.Facets, load.FacetMessages) || facetSupplied(view.Facets, load.FacetPrompt)
 	item.Summary.DetailAvailable = item.DetailAvailable
 	item.Summary.Messages = max(item.Summary.Messages, len(detail.Messages))
 	item.Summary.Provider = firstNonEmpty(item.Summary.Provider, detail.Provider)
