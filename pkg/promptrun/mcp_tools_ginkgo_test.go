@@ -48,10 +48,20 @@ func (c *hostCatalog) ToolSet(ctx context.Context) (api.ToolSet, error) {
 			},
 		}
 	}
+	referenced := tool("pr_comment", http.MethodPost, "number")
+	referenced.InputSchema = map[string]any{
+		"$ref": "#/$defs/comment",
+		"$defs": map[string]any{"comment": map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"number": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}, "cwd": map[string]any{"type": "string"}},
+			"required":   []any{"number", "cwd"},
+		}},
+	}
 	return api.ToolSet{Definitions: []api.ToolDefinition{
 		tool("pr_status", http.MethodGet, "cwd"),
 		tool("pr_merge", http.MethodPost, "number", "auto", "cwd"),
 		tool("pr_close", http.MethodPost, "number", "cwd"),
+		referenced,
 	}}, nil
 }
 
@@ -126,11 +136,27 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		Expect(catalog.calls["pr_merge"]).To(Equal([]map[string]any{{"number": "7", "auto": "true", "cwd": worktree}}))
 	})
 
-	g.DescribeTable("refuses, before the catalog handler runs, an input the exposed schema does not declare",
+	g.It("resolves a root $ref before exposing a catalog tool's inputs", func() {
+		in.Resolved.Spec.MCP["gavel"].Tools["pr_comment"] = api.PromptMCPTool{Permission: api.ToolPolicyAllow}
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+
+		exposed := tool("pr_comment")
+		Expect(exposed.InputSchema).NotTo(HaveKey("$ref"))
+		Expect(exposed.InputSchema["properties"]).To(Equal(map[string]any{
+			"number": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"},
+		}))
+		Expect(exposed.InputSchema["required"]).To(Equal([]any{"number"}))
+		Expect(exposed.InputSchema["additionalProperties"]).To(BeFalse())
+		_, err := exposed.Handler(context.Background(), map[string]any{"number": "7", "body": "lgtm"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(catalog.calls["pr_comment"]).To(Equal([]map[string]any{{"number": "7", "body": "lgtm", "cwd": worktree}}))
+	})
+
+	g.DescribeTable("refuses, before the catalog handler runs, a call the exposed schema does not accept",
 		func(exposed string, input map[string]any, message string) {
 			Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
 			_, err := tool(exposed).Handler(context.Background(), input)
-			Expect(err).To(MatchError(message))
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(catalog.calls).To(BeEmpty())
 		},
 		g.Entry("a pinned key on an alias", "pr_auto_merge", map[string]any{"number": "7", "auto": "false"},
@@ -139,6 +165,10 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 			`mcp catalog tool "pr_status" does not accept input "cwd"`),
 		g.Entry("a key the catalog tool never declared", "pr_auto_merge", map[string]any{"number": "7", "force": true},
 			`mcp catalog tool "pr_auto_merge" does not accept input "force"`),
+		g.Entry("a call missing a required input", "pr_auto_merge", map[string]any{},
+			`missing property 'number'`),
+		g.Entry("an input of the wrong type, as an approver's updated input could carry", "pr_auto_merge", map[string]any{"number": 7},
+			`want string`),
 	)
 
 	g.DescribeTable("treats the catalog's deny as a ceiling and its ask as relaxable",

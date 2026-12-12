@@ -147,36 +147,20 @@ func entryPermission(entry, catalog api.ToolPolicy) (api.ToolPolicy, error) {
 }
 
 // exposeCatalogTool publishes a catalog tool under the exposed name with a
-// closed input schema: the pinned keys are removed from it and forced onto
-// every call, and a call carrying any key the exposed schema does not declare
-// (a pinned key, or a hidden input of the catalog tool) is refused before the
-// catalog handler runs. A pinned key the tool does not take is refused rather
-// than passed through to fail later.
+// closed input schema (see closedCatalogSchema): the pinned keys are removed
+// from it and forced onto every call. Every call, whichever provider makes it
+// and whether or not an approver replaced its input, is checked against the
+// complete exposed schema before the catalog handler runs: a key it does not
+// declare (a pinned key, or a hidden input of the catalog tool), a missing
+// required input or a value of the wrong type is refused.
 func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map[string]any) (api.ToolDefinition, error) {
-	properties, _ := definition.InputSchema["properties"].(map[string]any)
-	for _, key := range slices.Sorted(maps.Keys(pinned)) {
-		if _, ok := properties[key]; !ok {
-			return api.ToolDefinition{}, fmt.Errorf("set key %q is not an input of catalog tool %q", key, definition.Name)
-		}
+	schema, properties, err := closedCatalogSchema(definition, pinned)
+	if err != nil {
+		return api.ToolDefinition{}, err
 	}
-	schema := maps.Clone(definition.InputSchema)
-	if schema == nil {
-		schema = map[string]any{"type": "object"}
-	}
-	properties = maps.Clone(properties)
-	if properties == nil {
-		properties = map[string]any{}
-	}
-	for key := range pinned {
-		delete(properties, key)
-	}
-	schema["properties"], schema["additionalProperties"] = properties, false
-	if required, ok := schema["required"]; ok {
-		kept, err := withoutPinned(required, pinned)
-		if err != nil {
-			return api.ToolDefinition{}, fmt.Errorf("catalog tool %q: %w", definition.Name, err)
-		}
-		schema["required"] = kept
+	compiled, err := compileExposedSchema(exposed, schema)
+	if err != nil {
+		return api.ToolDefinition{}, err
 	}
 	handler := definition.Handler
 	definition.Name, definition.InputSchema = exposed, schema
@@ -186,6 +170,9 @@ func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map
 				return nil, fmt.Errorf("mcp catalog tool %q does not accept input %q", exposed, key)
 			}
 		}
+		if err := validateExposedInput(exposed, compiled, input); err != nil {
+			return nil, err
+		}
 		args := maps.Clone(input)
 		if args == nil {
 			args = map[string]any{}
@@ -194,16 +181,6 @@ func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map
 		return handler(ctx, args)
 	}
 	return definition, nil
-}
-
-func withoutPinned(required any, pinned map[string]any) (any, error) {
-	switch names := required.(type) {
-	case []string:
-		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { _, ok := pinned[name]; return ok }), nil
-	case []any:
-		return slices.DeleteFunc(slices.Clone(names), func(name any) bool { key, _ := name.(string); _, ok := pinned[key]; return ok }), nil
-	}
-	return nil, fmt.Errorf("input schema required must be a list of names, got %T", required)
 }
 
 // namespaceCollisions names each bound tool <catalog>_<tool> only where its
