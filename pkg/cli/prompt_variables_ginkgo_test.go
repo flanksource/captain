@@ -94,6 +94,22 @@ var _ = Describe("prompt variable defaulting layers", func() {
 			})
 		})
 
+		DescribeTable("keeps a host variable a draft-07 dependencies keyword declares",
+			func(dependencies map[string]any) {
+				detail := PromptDetail{InputSchema: map[string]any{
+					"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+					"properties":   map[string]any{"org": map[string]any{"type": "string"}},
+					"dependencies": dependencies,
+				}}
+				layer := api.HostSpecLayer(hostName, api.Spec{Variables: map[string]any{"org": "acme", "team": "platform"}})
+				variables, err := defaultPromptVariables(detail, []api.SpecLayer{layer}, map[string]any{"org": "acme"})
+				Expect(err).NotTo(HaveOccurred(), "team must reach validation so the org dependency is met")
+				Expect(variables.Values).To(HaveKeyWithValue("team", "platform"))
+			},
+			Entry("in array form", map[string]any{"org": []any{"team"}}),
+			Entry("in schema form", map[string]any{"org": map[string]any{"allOf": []any{map[string]any{"required": []any{"team"}}}}}),
+		)
+
 		DescribeTable("still refuses an undeclared key the request supplies",
 			func(layers []api.SpecLayer, supplied map[string]any) {
 				_, err := defaultPromptVariables(strict, append([]api.SpecLayer{hostLayer}, layers...), supplied)

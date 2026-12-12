@@ -107,7 +107,7 @@ func contractVariables(schema *validator.Schema, detail PromptDetail, values map
 
 // schemaDeclares reports whether the compiled input schema names key as a
 // top-level variable: in properties, patternProperties, required or the
-// dependent keywords, directly or through $ref, $dynamicRef, allOf, anyOf,
+// dependent keywords (draft-07 dependencies too), directly or through $ref, $dynamicRef, allOf, anyOf,
 // oneOf and if/then/else. Nested object properties are not variables and
 // `not` declares nothing.
 func schemaDeclares(schema *validator.Schema, key string, seen map[*validator.Schema]bool) bool {
@@ -140,6 +140,19 @@ func schemaDeclares(schema *validator.Schema, key string, seen map[*validator.Sc
 		nested = append(nested, schema.DynamicRef.Ref)
 	}
 	nested = append(nested, slices.Collect(maps.Values(schema.DependentSchemas))...)
+	for name, dependency := range schema.Dependencies {
+		switch dependency := dependency.(type) {
+		case []string:
+			if name == key || slices.Contains(dependency, key) {
+				return true
+			}
+		case *validator.Schema:
+			if name == key {
+				return true
+			}
+			nested = append(nested, dependency)
+		}
+	}
 	return slices.ContainsFunc(nested, func(child *validator.Schema) bool { return schemaDeclares(child, key, seen) })
 }
 
