@@ -72,6 +72,28 @@ var _ = Describe("prompt variable defaulting layers", func() {
 			}))
 		})
 
+		Describe("declaring the host's variables through $ref and allOf", func() {
+			referenced := PromptDetail{InputSchema: map[string]any{
+				"type": "object", "required": []any{"org"}, "unevaluatedProperties": false,
+				"allOf": []any{map[string]any{"$ref": "#/$defs/target"}},
+				"$defs": map[string]any{"target": map[string]any{"properties": map[string]any{"org": map[string]any{"type": "string"}}}},
+			}}
+			hostOrg := func(org any) api.SpecLayer {
+				return api.HostSpecLayer(hostName, api.Spec{Variables: map[string]any{"org": org, "gavelExecutable": hostExecutable}})
+			}
+
+			It("keeps the declared host variable for validation and passes the undeclared extra through", func() {
+				variables, err := defaultPromptVariables(referenced, []api.SpecLayer{hostOrg("acme")}, nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(variables.Values).To(Equal(map[string]any{"org": "acme", "gavelExecutable": hostExecutable}))
+			})
+
+			It("validates the declared host variable against its referenced type", func() {
+				_, err := defaultPromptVariables(referenced, []api.SpecLayer{hostOrg(42)}, nil)
+				Expect(err).To(MatchError(And(ContainSubstring("/org"), ContainSubstring("want string"))))
+			})
+		})
+
 		DescribeTable("still refuses an undeclared key the request supplies",
 			func(layers []api.SpecLayer, supplied map[string]any) {
 				_, err := defaultPromptVariables(strict, append([]api.SpecLayer{hostLayer}, layers...), supplied)

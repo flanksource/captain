@@ -67,18 +67,22 @@ func defaultPromptVariables(detail PromptDetail, layers []api.SpecLayer, supplie
 	if err != nil {
 		return promptVariables{}, err
 	}
-	if err := validatePromptInput(detail, contractVariables(detail, variables.Values, layers, supplied)); err != nil {
+	schema, err := compilePromptInputSchema(detail)
+	if err != nil || schema == nil {
+		return variables, err
+	}
+	if err := validatePromptInput(schema, contractVariables(schema, detail, variables.Values, layers, supplied)); err != nil {
 		return promptVariables{}, err
 	}
 	return variables, nil
 }
 
 // contractVariables drops from values the keys the input schema does not
-// declare and that neither the request nor the prompt's input.default supplied.
-func contractVariables(detail PromptDetail, values map[string]any, layers []api.SpecLayer, supplied map[string]any) map[string]any {
-	properties, _ := detail.InputSchema["properties"].(map[string]any)
+// declare anywhere (see schemaDeclares) and that neither the request nor the
+// prompt's input.default supplied.
+func contractVariables(schema *validator.Schema, detail PromptDetail, values map[string]any, layers []api.SpecLayer, supplied map[string]any) map[string]any {
 	owned := func(key string) bool {
-		if _, ok := properties[key]; ok {
+		if schemaDeclares(schema, key, map[*validator.Schema]bool{}) {
 			return true
 		}
 		if _, ok := supplied[key]; ok {
@@ -99,6 +103,44 @@ func contractVariables(detail PromptDetail, values map[string]any, layers []api.
 		}
 	}
 	return contract
+}
+
+// schemaDeclares reports whether the compiled input schema names key as a
+// top-level variable: in properties, patternProperties, required or the
+// dependent keywords, directly or through $ref, $dynamicRef, allOf, anyOf,
+// oneOf and if/then/else. Nested object properties are not variables and
+// `not` declares nothing.
+func schemaDeclares(schema *validator.Schema, key string, seen map[*validator.Schema]bool) bool {
+	if schema == nil || seen[schema] {
+		return false
+	}
+	seen[schema] = true
+	if _, ok := schema.Properties[key]; ok {
+		return true
+	}
+	if _, ok := schema.DependentSchemas[key]; ok {
+		return true
+	}
+	if _, ok := schema.DependentRequired[key]; ok || slices.Contains(schema.Required, key) {
+		return true
+	}
+	for pattern := range schema.PatternProperties {
+		if pattern.MatchString(key) {
+			return true
+		}
+	}
+	for _, names := range schema.DependentRequired {
+		if slices.Contains(names, key) {
+			return true
+		}
+	}
+	nested := append([]*validator.Schema{schema.Ref, schema.RecursiveRef, schema.If, schema.Then, schema.Else}, schema.AllOf...)
+	nested = append(append(nested, schema.AnyOf...), schema.OneOf...)
+	if schema.DynamicRef != nil {
+		nested = append(nested, schema.DynamicRef.Ref)
+	}
+	nested = append(nested, slices.Collect(maps.Values(schema.DependentSchemas))...)
+	return slices.ContainsFunc(nested, func(child *validator.Schema) bool { return schemaDeclares(child, key, seen) })
 }
 
 // composePromptVariables is defaultPromptVariables without the input-schema
@@ -175,23 +217,29 @@ func promptInputDefaults(detail PromptDetail) (map[string]any, error) {
 	return defaults, nil
 }
 
-func validatePromptInput(detail PromptDetail, values map[string]any) error {
+// compilePromptInputSchema compiles the prompt's declared input schema, or
+// returns nil when the prompt declares none.
+func compilePromptInputSchema(detail PromptDetail) (*validator.Schema, error) {
 	raw, err := promptInputSchema(detail)
 	if err != nil || raw == nil {
-		return err
+		return nil, err
 	}
 	schema, err := validator.UnmarshalJSON(strings.NewReader(string(raw)))
 	if err != nil {
-		return fmt.Errorf("prompt %s: input schema: %w", detail.ID, err)
+		return nil, fmt.Errorf("prompt %s: input schema: %w", detail.ID, err)
 	}
 	compiler := validator.NewCompiler()
 	if err := compiler.AddResource("urn:captain:prompt-input", schema); err != nil {
-		return err
+		return nil, err
 	}
 	compiled, err := compiler.Compile("urn:captain:prompt-input")
 	if err != nil {
-		return fmt.Errorf("prompt %s: input schema: %w", detail.ID, err)
+		return nil, fmt.Errorf("prompt %s: input schema: %w", detail.ID, err)
 	}
+	return compiled, nil
+}
+
+func validatePromptInput(compiled *validator.Schema, values map[string]any) error {
 	data, err := json.Marshal(values)
 	if err != nil {
 		return fmt.Errorf("encode prompt variables: %w", err)
