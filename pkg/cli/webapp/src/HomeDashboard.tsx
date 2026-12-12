@@ -101,7 +101,9 @@ export function HomeDashboard({
   const sessionsQuery = useQuery({
     queryKey: ["sessions-dashboard", source, projectScope, query],
     queryFn: () => fetchLiveSessions({ source, project: projectScope, query, limit: 200 }),
-    refetchInterval: 5000,
+    // Database changes arrive through useSessionCacheChanges; this interval only
+    // re-samples the live process overlay (CPU, memory), which no change announces.
+    refetchInterval: 30000,
     refetchIntervalInBackground: false,
   });
   const throughputQuery = useQuery({

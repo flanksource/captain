@@ -40,6 +40,12 @@ type sessionRecordPage struct {
 // SessionRecord wire type. Transcript/detail metrics remain on the overview
 // path used by session get.
 func dbSessionRecords(ctx context.Context, db sessionListStore, q sessionRecordQuery) (sessionRecordPage, error) {
+	// The serve cache holds rows of the monitored database only.
+	if monitored, ok := db.(*database.DB); ok {
+		if page, cached, err := cachedSessionRecords(ctx, monitored, q); err != nil || cached {
+			return page, err
+		}
+	}
 	filter := database.SessionListFilter{
 		ProjectRoot:    q.ProjectRoot,
 		Query:          q.Query,
