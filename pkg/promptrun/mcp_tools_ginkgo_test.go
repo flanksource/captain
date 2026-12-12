@@ -49,13 +49,21 @@ func (c *hostCatalog) ToolSet(ctx context.Context) (api.ToolSet, error) {
 		}
 	}
 	referenced := tool("pr_comment", http.MethodPost, "number")
+	// The referenced definition carries its own $defs (text: integer), which
+	// must not shadow the document root's (text: string) that body points at;
+	// and its anyOf is met by the pinned cwd, not by the caller.
 	referenced.InputSchema = map[string]any{
 		"$ref": "#/$defs/comment",
-		"$defs": map[string]any{"comment": map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"number": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}, "cwd": map[string]any{"type": "string"}},
-			"required":   []any{"number", "cwd"},
-		}},
+		"$defs": map[string]any{
+			"text": map[string]any{"type": "string"},
+			"comment": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"number": map[string]any{"type": "string"}, "body": map[string]any{"$ref": "#/$defs/text"}, "cwd": map[string]any{"type": "string"}},
+				"required":   []any{"number", "cwd"},
+				"anyOf":      []any{map[string]any{"required": []any{"cwd"}}, map[string]any{"required": []any{"body"}}},
+				"$defs":      map[string]any{"text": map[string]any{"type": "integer"}},
+			},
+		},
 	}
 	return api.ToolSet{Definitions: []api.ToolDefinition{
 		tool("pr_status", http.MethodGet, "cwd"),
@@ -143,13 +151,17 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		exposed := tool("pr_comment")
 		Expect(exposed.InputSchema).NotTo(HaveKey("$ref"))
 		Expect(exposed.InputSchema["properties"]).To(Equal(map[string]any{
-			"number": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"},
+			"number": map[string]any{"type": "string"}, "body": map[string]any{"$ref": "#/$defs/text"},
 		}))
 		Expect(exposed.InputSchema["required"]).To(Equal([]any{"number"}))
 		Expect(exposed.InputSchema["additionalProperties"]).To(BeFalse())
 		_, err := exposed.Handler(context.Background(), map[string]any{"number": "7", "body": "lgtm"})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(catalog.calls["pr_comment"]).To(Equal([]map[string]any{{"number": "7", "body": "lgtm", "cwd": worktree}}))
+		Expect(err).NotTo(HaveOccurred(), "body resolves to the root's text definition, a string")
+		_, err = exposed.Handler(context.Background(), map[string]any{"number": "8"})
+		Expect(err).NotTo(HaveOccurred(), "the pinned cwd meets the root anyOf")
+		Expect(catalog.calls["pr_comment"]).To(Equal([]map[string]any{
+			{"number": "7", "body": "lgtm", "cwd": worktree}, {"number": "8", "cwd": worktree},
+		}))
 	})
 
 	g.DescribeTable("refuses, before the catalog handler runs, a call the exposed schema does not accept",

@@ -49,9 +49,12 @@ func closedCatalogSchema(definition api.ToolDefinition, pinned map[string]any) (
 
 // resolveRootRef returns a copy of schema whose root $ref chain is inlined, so
 // the exposed properties and required list are the ones the tool takes. Only
-// local JSON-pointer refs (#/...) resolve; $defs and definitions are kept for
-// refs nested below the root. A keyword both the root and its target set, a
-// ref cycle or a remote ref is refused.
+// local JSON-pointer refs (#/...) resolve. The document root's $defs and
+// definitions stay as they are, so every nested #/... ref still resolves
+// against the original document; the target's own $defs and definitions are
+// only reachable through pointers into the root's, so they are not copied up.
+// A keyword both the root and its target set, a ref cycle or a remote ref is
+// refused.
 func resolveRootRef(schema map[string]any) (map[string]any, error) {
 	resolved := maps.Clone(schema)
 	if resolved == nil {
@@ -74,7 +77,10 @@ func resolveRootRef(schema map[string]any) (map[string]any, error) {
 		}
 		delete(resolved, "$ref")
 		for key, value := range target {
-			if _, set := resolved[key]; set && key != "$defs" && key != "definitions" {
+			if key == "$defs" || key == "definitions" {
+				continue
+			}
+			if _, set := resolved[key]; set {
 				return nil, fmt.Errorf("input schema sets %q both at the root and in its $ref %q", key, ref)
 			}
 			resolved[key] = value
@@ -108,7 +114,12 @@ func withoutPinned(required any, pinned map[string]any) (any, error) {
 	return nil, fmt.Errorf("input schema required must be a list of names, got %T", required)
 }
 
-func compileExposedSchema(exposed string, schema map[string]any) (*jsonschema.Schema, error) {
+// compileCatalogSchema compiles the catalog tool's own input schema, the one a
+// call must satisfy once its pinned values are merged in.
+func compileCatalogSchema(exposed string, schema map[string]any) (*jsonschema.Schema, error) {
+	if schema == nil {
+		schema = map[string]any{"type": "object"}
+	}
 	document, err := jsonDocument(schema)
 	if err != nil {
 		return nil, fmt.Errorf("mcp catalog tool %q schema: %w", exposed, err)
@@ -125,10 +136,7 @@ func compileExposedSchema(exposed string, schema map[string]any) (*jsonschema.Sc
 	return compiled, nil
 }
 
-func validateExposedInput(exposed string, compiled *jsonschema.Schema, input map[string]any) error {
-	if input == nil {
-		input = map[string]any{}
-	}
+func validateCatalogInput(exposed string, compiled *jsonschema.Schema, input map[string]any) error {
 	document, err := jsonDocument(input)
 	if err != nil {
 		return fmt.Errorf("mcp catalog tool %q input: %w", exposed, err)

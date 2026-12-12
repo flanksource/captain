@@ -149,16 +149,18 @@ func entryPermission(entry, catalog api.ToolPolicy) (api.ToolPolicy, error) {
 // exposeCatalogTool publishes a catalog tool under the exposed name with a
 // closed input schema (see closedCatalogSchema): the pinned keys are removed
 // from it and forced onto every call. Every call, whichever provider makes it
-// and whether or not an approver replaced its input, is checked against the
-// complete exposed schema before the catalog handler runs: a key it does not
-// declare (a pinned key, or a hidden input of the catalog tool), a missing
-// required input or a value of the wrong type is refused.
+// and whether or not an approver replaced its input, is checked before the
+// catalog handler runs: a key the exposed schema does not declare (a pinned
+// key, or a hidden input of the catalog tool) is refused, and the input with
+// the pinned values merged must satisfy the catalog tool's own schema, so a
+// missing required input, a value of the wrong type or a broken root
+// constraint is refused while one the pinned values meet passes.
 func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map[string]any) (api.ToolDefinition, error) {
 	schema, properties, err := closedCatalogSchema(definition, pinned)
 	if err != nil {
 		return api.ToolDefinition{}, err
 	}
-	compiled, err := compileExposedSchema(exposed, schema)
+	compiled, err := compileCatalogSchema(exposed, definition.InputSchema)
 	if err != nil {
 		return api.ToolDefinition{}, err
 	}
@@ -170,14 +172,14 @@ func exposeCatalogTool(definition api.ToolDefinition, exposed string, pinned map
 				return nil, fmt.Errorf("mcp catalog tool %q does not accept input %q", exposed, key)
 			}
 		}
-		if err := validateExposedInput(exposed, compiled, input); err != nil {
-			return nil, err
-		}
 		args := maps.Clone(input)
 		if args == nil {
 			args = map[string]any{}
 		}
 		maps.Copy(args, pinned)
+		if err := validateCatalogInput(exposed, compiled, args); err != nil {
+			return nil, err
+		}
 		return handler(ctx, args)
 	}
 	return definition, nil
