@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
+	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/clicky"
@@ -149,6 +151,9 @@ type PromptRenderResult struct {
 	variants         []AIRuntimeResolved
 	FanOut           *promptlib.FanOut `json:"fanout,omitempty"`
 	fanOutSource     *promptFanOutSource
+	// catalogs are the host tool catalogs the render's request provides, scoped
+	// to its values, for the run to bind the spec's mcp selection from.
+	catalogs map[string]api.ToolProvider
 	// Resolution is the layer trace the render resolved through; its Spec is
 	// the final request after saved defaults, so the trace explains Input.
 	Resolution      api.ResolvedSpec `json:"resolution"`
@@ -257,20 +262,32 @@ type PromptFS struct {
 
 // PromptSources are the request-scoped prompt sources layered over captain's
 // embedded examples and configured prompt dirs: writable local Dirs (resolved
-// against the process cwd) and read-only host FS sources.
+// against the process cwd) and read-only host FS sources. Layers are the host's
+// own spec defaults (api.HostSpecLayer) composed into every prompt render
+// beneath the prompt and the request — the way a host supplies variables such as
+// its own executable path. Catalogs are the tool catalogs the host runs
+// in-process (a chat session's command tree), keyed by the name a prompt's mcp
+// frontmatter selects them under; a run lists them with the values of the
+// request that started it.
 type PromptSources struct {
-	Dirs []string
-	FS   []PromptFS
+	Dirs     []string
+	FS       []PromptFS
+	Layers   []api.SpecLayer
+	Catalogs map[string]aichat.ToolProvider
 }
 
-func (s PromptSources) empty() bool { return len(s.Dirs) == 0 && len(s.FS) == 0 }
+func (s PromptSources) empty() bool {
+	return len(s.Dirs) == 0 && len(s.FS) == 0 && len(s.Layers) == 0 && len(s.Catalogs) == 0
+}
 
 // ContextWithPromptSources scopes prompt discovery and resolution under ctx to
 // sources, so `prompt list|get|render|run` see them.
 func ContextWithPromptSources(ctx context.Context, sources PromptSources) context.Context {
 	return context.WithValue(ctx, promptSourcesContextKey{}, PromptSources{
-		Dirs: append([]string(nil), sources.Dirs...),
-		FS:   append([]PromptFS(nil), sources.FS...),
+		Dirs:     append([]string(nil), sources.Dirs...),
+		FS:       append([]PromptFS(nil), sources.FS...),
+		Layers:   append([]api.SpecLayer(nil), sources.Layers...),
+		Catalogs: maps.Clone(sources.Catalogs),
 	})
 }
 

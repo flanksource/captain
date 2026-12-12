@@ -135,6 +135,9 @@ func launchRendered(ctx context.Context, launch promptLaunch) (PromptRunResult, 
 		if workflowConfigured(rendered.Input.Workflow) {
 			return PromptRunResult{}, errors.New("chat mode does not support workflow-backed prompts")
 		}
+		if len(rendered.Input.MCP) > 0 {
+			return PromptRunResult{}, errors.New("chat mode does not support prompts that select mcp catalog tools")
+		}
 	}
 
 	if len(rendered.Runtimes) > 0 {
@@ -224,9 +227,10 @@ func workflowConfigured(workflow *api.Workflow) bool {
 }
 
 // requiresRunner reports a spec the direct provider call cannot honour: its
-// workflow's hooks and its inline tools are only built by promptrun.
+// workflow's hooks, its inline tools and its mcp catalog tools are only built
+// by promptrun.
 func requiresRunner(spec api.Spec) bool {
-	return workflowConfigured(spec.Workflow) || len(spec.Tools) > 0
+	return workflowConfigured(spec.Workflow) || len(spec.Tools) > 0 || len(spec.MCP) > 0
 }
 
 // executeSyncRun runs the prompt in-process (CLI) — live output to stderr, final

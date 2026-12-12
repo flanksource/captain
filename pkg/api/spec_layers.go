@@ -18,13 +18,14 @@ const (
 )
 
 // SpecLayerSource identifies where a trace row came from: a reusable preset,
-// the task-specific profile spec, a .prompt document's frontmatter, or the
-// caller's request.
+// the task-specific profile spec, the process hosting captain, a .prompt
+// document's frontmatter, or the caller's request.
 type SpecLayerSource string
 
 const (
 	SpecLayerSourcePreset  SpecLayerSource = "preset"
 	SpecLayerSourceProfile SpecLayerSource = "profile"
+	SpecLayerSourceHost    SpecLayerSource = "host"
 	SpecLayerSourcePrompt  SpecLayerSource = "prompt"
 	SpecLayerSourceRequest SpecLayerSource = "request"
 )
@@ -57,6 +58,13 @@ type ResolvedSpec struct {
 // PromptSpecLayer adapts parsed .prompt frontmatter into the normal surface layer.
 func PromptSpecLayer(name string, spec Spec) SpecLayer {
 	return SpecLayer{Name: name, Source: SpecLayerSourcePrompt, Scope: SpecLayerSurface, Spec: spec}
+}
+
+// HostSpecLayer adapts the defaults a process hosting captain contributes (such
+// as its own executable path) into the context layer: above presets, beneath the
+// prompt's frontmatter and the caller's request.
+func HostSpecLayer(name string, spec Spec) SpecLayer {
+	return SpecLayer{Name: name, Source: SpecLayerSourceHost, Scope: SpecLayerContext, Spec: spec}
 }
 
 // RequestSpecLayer adapts a caller's per-run overrides into the user layer, the

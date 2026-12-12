@@ -172,6 +172,10 @@ type AIPromptOptions struct {
 	// deferInputHooks renders the frontmatter without running its input hooks,
 	// for a render that only reads how to split the input files.
 	deferInputHooks bool
+	// inspectOnly renders the authored spec for inspection, never to run it, so
+	// variables are defaulted but not checked against the input schema: a
+	// posture report must not demand inputs only a run consumes.
+	inspectOnly bool
 }
 
 type AIPromptResult struct {

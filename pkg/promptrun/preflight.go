@@ -1,6 +1,7 @@
 package promptrun
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -14,6 +15,11 @@ import (
 // use four bytes per token; they are a guardrail, not an exact tokenizer count.
 func Preflight(in Input) ([]string, error) {
 	if err := bindInlineTools(&in); err != nil {
+		return nil, err
+	}
+	// Preflight never calls a tool, so the catalogs are only listed here: no
+	// request-scoped value a handler would need is missed.
+	if err := bindMCPTools(context.Background(), &in); err != nil {
 		return nil, err
 	}
 	admission, err := preflight(in)

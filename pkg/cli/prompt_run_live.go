@@ -65,6 +65,7 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 	result, err := promptrun.Run(ctx, promptrun.Input{
 		Resolved: promptResolution(rendered, req),
 		Config:   rendered.Config,
+		Catalogs: rendered.catalogs,
 		OnEvent:  onEvent,
 		Timeout:  timeout,
 		NoStream: noStream,

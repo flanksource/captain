@@ -43,6 +43,11 @@ var _ = Describe("Prompt validation", func() {
 		Entry("tool with an unknown field", "---\ntools:\n  lookup: {exec: 'true', retires: 3}\n---\nbody\n", "promptfile/frontmatter", "retires"),
 		Entry("tool with an invalid input schema", "---\ntools:\n  lookup:\n    exec: 'true'\n    input: {type: invalid}\n---\nbody\n", "promptfile/tools", "tools.lookup: input"),
 		Entry("tool with an invalid output schema", "---\ntools:\n  lookup:\n    exec: 'true'\n    output: {id: notatype}\n---\nbody\n", "promptfile/tools", "tools.lookup: output"),
+		Entry("mcp catalog exposing no tools", "---\nmcp:\n  gavel: {set: {cwd: /src}, tools: {}}\n---\nbody\n", "promptfile/spec", "mcp.gavel: tools must list at least one tool"),
+		Entry("mcp alias without the tool it exposes", "---\nmcp:\n  gavel:\n    tools:\n      pr_auto_merge: {set: {auto: true}, permission: allow}\n---\nbody\n", "promptfile/spec", "mcp.gavel.tools.pr_auto_merge: an alias needs tool"),
+		Entry("mcp tool with an invalid policy", "---\nmcp:\n  gavel:\n    tools:\n      pr_status: sometimes\n---\nbody\n", "promptfile/spec", `mcp.gavel.tools.pr_status: invalid permission "sometimes"`),
+		Entry("mcp tool with auto, which defers rather than selects", "---\nmcp:\n  gavel:\n    tools:\n      pr_status: auto\n---\nbody\n", "promptfile/spec", `invalid permission "auto"`),
+		Entry("mcp alias with an unknown field", "---\nmcp:\n  gavel:\n    tools:\n      pr_open: {tool: commit, sett: {push: true}}\n---\nbody\n", "promptfile/frontmatter", "sett"),
 	)
 
 	DescribeTable("warns where an inline tool's credentials end up somewhere other than declared",
@@ -81,6 +86,7 @@ var _ = Describe("Prompt validation", func() {
 		Entry("JSON Schema", "---\noutput:\n  schema: {type: object, properties: {answer: {type: string}}}\n---\nReview.\n"),
 		Entry("disabled hook", "---\nhook: {disabled: true}\n---\n"),
 		Entry("inline tool", "---\ntools:\n  lookup:\n    description: Fetch a ticket\n    input: {id: string}\n    output: {title: string}\n    exec: ./ticket.sh\n    readonly: true\n    timeout: 30s\n    retry: {attempts: 3, exitCodes: [75]}\n---\nReview.\n"),
+		Entry("mcp catalog selection", "---\nmcp:\n  gavel:\n    set: {cwd: /src}\n    tools:\n      pr_status: allow\n      pr_merge: ask\n      pr_auto_merge: {tool: pr_merge, set: {auto: true}, permission: allow, description: Enable auto-merge}\n---\nReview.\n"),
 	)
 
 	It("warns with the missing frontmatter variables and still checks the body", func() {

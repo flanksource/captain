@@ -276,7 +276,7 @@ var _ = Describe("prompt layers", func() {
 			"ID": BeEmpty(), "Name": Equal("Feedback"), "Model": Equal("claude-sonnet-4-6"), "User": Equal("Review welcome."),
 		}))
 		Expect(rendered.Input.Budget.MaxTurns).To(Equal(4))
-		Expect(traceNames(rendered.Resolution)).To(Equal([]string{"draft.prompt"}))
+		Expect(traceNames(rendered.Resolution)).To(Equal([]string{"draft.prompt", requestVariablesLayer}))
 	})
 
 	It("layers --preset beneath the CLI flags", func() {
