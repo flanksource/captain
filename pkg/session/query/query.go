@@ -97,6 +97,30 @@ func ComposeSession(
 	return result, failures, nil
 }
 
+// ReadPromptTranscript reads the synthetic prompt and verification messages separately from session metadata.
+func ReadPromptTranscript(ctx context.Context, db Store, id uuid.UUID, hasTranscript bool) (*session.Session, error) {
+	runs, err := sessionPromptRuns(ctx, db, id)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	facts := PromptRunFacts(runs[0])
+	facts.SuppressMessages = hasTranscript
+	iterations, err := db.ListPromptRunIterations(ctx, runs[0].ID)
+	if err != nil {
+		return nil, fmt.Errorf("list verifications for Captain prompt run %s: %w", runs[0].ID, err)
+	}
+	for _, iteration := range iterations {
+		if iteration.VerificationResult != nil {
+			facts.Verifications = append(facts.Verifications, session.Verification{Iteration: iteration.Iteration, Report: *iteration.VerificationResult})
+		}
+	}
+	result, failures := load.Load(ctx, load.PromptRun(facts))
+	for _, failure := range failures {
+		logger.Warnf("captain session %s: %v", id, failure)
+	}
+	return result.Session, nil
+}
+
 type promptRunLister interface {
 	ListPromptRuns(context.Context, database.PromptRunFilter) ([]database.PromptRun, error)
 }

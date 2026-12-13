@@ -58,12 +58,17 @@ func (q *Loader) Load(
 }
 
 func (q *Loader) StoredAggregate(ctx context.Context, overview database.SessionOverview) (*session.Session, error) {
+	return q.storedAggregate(ctx, overview, true)
+}
+
+// StoredMetadata projects a read-only aggregate from native rows and turn links.
+func (q *Loader) StoredMetadata(ctx context.Context, overview database.SessionOverview) (*session.Session, error) {
+	return q.storedAggregate(ctx, overview, false)
+}
+
+func (q *Loader) storedAggregate(ctx context.Context, overview database.SessionOverview, messages bool) (*session.Session, error) {
 	if overview.MessageCount == 0 {
 		return nil, nil
-	}
-	messages, err := q.db.ListTranscriptMessages(ctx, database.TranscriptPage{SessionID: overview.ID})
-	if err != nil {
-		return nil, err
 	}
 	turns, err := q.db.ListThreadTurns(ctx, overview.ID)
 	if err != nil {
@@ -84,7 +89,19 @@ func (q *Loader) StoredAggregate(ctx context.Context, overview database.SessionO
 		return nil, fmt.Errorf("decode Captain chat session %s metadata: %w", overview.ID, err)
 	}
 	applyThreadCosts(aggregate, costs)
-	aggregate.Messages, err = projectSessionMessages(messages)
+	if !messages {
+		links, err := q.storedTurnLinks(ctx, overview.ID, turns)
+		if err != nil {
+			return nil, err
+		}
+		aggregate.Turns = projectSessionTurns(turns, links)
+		return aggregate, nil
+	}
+	rows, err := q.db.ListTranscriptMessages(ctx, database.TranscriptPage{SessionID: overview.ID})
+	if err != nil {
+		return nil, err
+	}
+	aggregate.Messages, err = projectSessionMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +111,23 @@ func (q *Loader) StoredAggregate(ctx context.Context, overview database.SessionO
 	}
 	aggregate.Turns = projectSessionTurns(turns, aggregate.Messages)
 	return aggregate, nil
+}
+
+func (q *Loader) storedTurnLinks(ctx context.Context, rootID uuid.UUID, turns []database.SessionTurn) ([]session.Message, error) {
+	if len(turns) == 0 {
+		return nil, nil
+	}
+	var rows []database.TranscriptMessage
+	err := q.db.Gorm().WithContext(ctx).Table("captain_messages").Select("id, provider_message_id, turn_id").
+		Where("session_id = ? AND turn_id IS NOT NULL", rootID).Order("occurred_at NULLS LAST, sequence").Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read Captain session %s turn links: %w", rootID, err)
+	}
+	links := make([]session.Message, len(rows))
+	for i, row := range rows {
+		links[i] = session.Message{ID: firstString(stringValue(row.ProviderMessageID), row.ID.String()), TurnID: row.TurnID.String()}
+	}
+	return links, nil
 }
 
 func (q *Loader) Resolve(ctx context.Context, identity string) ([]database.SessionOverview, error) {
