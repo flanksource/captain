@@ -283,7 +283,7 @@ func getSession(ctx context.Context, url, accept string) *http.Response {
 	return response
 }
 
-type sseFrame struct{ event, data string }
+type sseFrame struct{ id, event, data string }
 
 // readSSEFrames reads the first n event frames, skipping keep-alive comments.
 func readSSEFrames(response *http.Response, n int) []sseFrame {
@@ -298,6 +298,8 @@ func readSSEFrames(response *http.Response, n int) []sseFrame {
 		for scanner.Scan() {
 			line := scanner.Text()
 			switch {
+			case strings.HasPrefix(line, "id: "):
+				current.id = strings.TrimPrefix(line, "id: ")
 			case strings.HasPrefix(line, "event: "):
 				current.event = strings.TrimPrefix(line, "event: ")
 			case strings.HasPrefix(line, "data: "):

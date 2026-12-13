@@ -90,6 +90,10 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 		},
 		Entry("a before cursor no message carries", "?before=p-missing", `no message "p-missing"`),
 		Entry("before combined with tail", "?before=p-4&tail=2", "before cannot be combined with tail or offset"),
+		Entry("zero page size", "?limit=0", "want a value between 1 and 256"),
+		Entry("oversized page", "?limit=257", "want a value between 1 and 256"),
+		Entry("zero tail", "?tail=0", "want a value between 1 and 256"),
+		Entry("oversized tail", "?tail=257", "want a value between 1 and 256"),
 	)
 
 	It("follows only the messages after ?after=, then the state", func(ctx SpecContext) {
@@ -127,7 +131,62 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
 	})
+
+	It("returns the newest 100 messages by default and reports the complete transcript size", func(ctx SpecContext) {
+		const total = 103
+		for i := messages; i < total; i++ {
+			Expect(captainDBForPaging(ctx).PutChatMessage(ctx, database.PutChatMessageInput{
+				SessionID: uuid.MustParse(pagedID), ProviderMessageID: fmt.Sprintf("p-%d", i), Role: "assistant",
+				Parts: json.RawMessage(`[{"type":"text","text":"page boundary"}]`),
+			})).To(Succeed())
+		}
+		status, ids, body := read(ctx, "")
+		Expect(status).To(Equal(http.StatusOK), body)
+		Expect(ids).To(HaveLen(100))
+		Expect(ids[0]).To(Equal("p-3"))
+		Expect(ids[99]).To(Equal("p-102"))
+		var detail session.Session
+		Expect(json.Unmarshal([]byte(body), &detail)).To(Succeed())
+		Expect(detail.Window).NotTo(BeNil())
+		Expect(detail.Window.Messages).To(Equal(total))
+	})
+
+	It("resumes via Last-Event-ID and replays an edited older entry after a gap without subscribers", func(ctx SpecContext) {
+		base := server.URL + "/api/captain/sessions/" + pagedID
+		response := getSession(ctx, base+"?tail=2&checkpoint=1", "application/json")
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		Expect(response.Body.Close()).To(Succeed())
+		cursor := response.Header.Get("X-Change-Cursor")
+		Expect(cursor).NotTo(BeEmpty())
+		const edited = "p-0 edited after snapshot"
+		Expect(captainDBForPaging(ctx).PutChatMessage(ctx, database.PutChatMessageInput{
+			SessionID: uuid.MustParse(pagedID), ProviderMessageID: "p-0", Role: "assistant", Replace: true,
+			Parts: json.RawMessage(fmt.Sprintf(`[{"type":"text","text":%q}]`, edited)),
+		})).To(Succeed())
+		streamCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		request, err := http.NewRequestWithContext(streamCtx, http.MethodGet, base+"?after=p-102", nil)
+		Expect(err).NotTo(HaveOccurred())
+		request.Header.Set("Last-Event-ID", cursor)
+		request.Header.Set("Accept", "text/event-stream")
+		stream, err := server.Client().Do(request)
+		Expect(err).NotTo(HaveOccurred())
+		defer stream.Body.Close()
+		frames := readSSEFrames(stream, 2)
+		Expect(frames[0].event).To(Equal("entry"))
+		Expect(frames[0].data).To(ContainSubstring(edited))
+		Expect(frames[0].id).NotTo(Equal(cursor))
+		Expect(frames[1].event).To(Equal("state"))
+		Expect(frames[1].id).To(Equal(frames[0].id))
+	})
 })
+
+func captainDBForPaging(ctx context.Context) *database.DB {
+	GinkgoHelper()
+	db, err := captainDB(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	return db
+}
 
 // sessionErrorText is the `error` field of a JSON error body.
 func sessionErrorText(body string) string {

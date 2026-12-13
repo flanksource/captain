@@ -2,14 +2,11 @@ package cli
 
 import (
 	"context"
-	stdlog "log"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/flanksource/commons-db/otel"
 	"github.com/spf13/pflag"
-	api "go.opentelemetry.io/otel"
 )
 
 const otelCollectorFlag = "otel-collector"
@@ -17,7 +14,6 @@ const otelCollectorFlag = "otel-collector"
 var (
 	otelCollector     string
 	telemetryShutdown func(context.Context) error
-	telemetryLogOnce  sync.Once
 )
 
 // BindTelemetryFlags binds --otel-collector, which overrides the standard
@@ -36,13 +32,7 @@ func InitTelemetry(ctx context.Context) error {
 		return err
 	}
 	telemetryShutdown, err = tracer.Start(ctx)
-	if err != nil {
-		return err
-	}
-	telemetryLogOnce.Do(func() {
-		api.SetErrorHandler(otel.NewTraceExportErrorHandler(func(err error) { stdlog.Print(err) }))
-	})
-	return nil
+	return err
 }
 
 // FlushTelemetry exports buffered spans and closes the exporter. cmd/captain

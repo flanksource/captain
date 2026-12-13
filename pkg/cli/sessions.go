@@ -34,7 +34,8 @@ type SessionGetOptions struct {
 	// Primary returns only the session the id names — the only match, or the
 	// root of the thread a root id expands to — hydrating nothing else and
 	// skipping browser discovery. Readers that serialize one session set it.
-	Primary bool
+	Primary  bool
+	readPage bool
 }
 
 func (SessionGetOptions) GetName() string { return "get <id>" }

@@ -11,11 +11,14 @@ func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
 		Tags: []string{"Sessions"}, Summary: "Get a unified session and its transcript availability", OperationID: "getSession",
 		Parameters: []rpc.OpenAPIParameter{
 			{Name: "id", In: "path", Required: true, Description: "Captain session UUID or provider session ID. The response id is the canonical Captain UUID.", Schema: &rpc.OpenAPISchema{Type: "string"}},
-			{Name: "tail", In: "query", Schema: &rpc.OpenAPISchema{Type: "integer"}},
+			{Name: "tail", In: "query", Description: "Return the newest N messages. The default window is the most recent 100 messages.", Schema: &rpc.OpenAPISchema{Type: "integer"}},
 			{Name: "offset", In: "query", Schema: &rpc.OpenAPISchema{Type: "integer"}},
-			{Name: "limit", In: "query", Schema: &rpc.OpenAPISchema{Type: "integer"}},
-			{Name: "before", In: "query", Description: "Return the messages before this message id; with limit, only the last N of them", Schema: &rpc.OpenAPISchema{Type: "string"}},
-			{Name: "after", In: "query", Description: "Resume an SSE follow after this event id", Schema: &rpc.OpenAPISchema{Type: "string"}},
+			{Name: "limit", In: "query", Description: "Maximum messages per page, from 1 to 256.", Schema: &rpc.OpenAPISchema{Type: "integer"}},
+			{Name: "before", In: "query", Description: "Return the most recent page before this message id.", Schema: &rpc.OpenAPISchema{Type: "string"}},
+			{Name: "after", In: "query", Description: "Replay messages after this message id when following without a changelog cursor.", Schema: &rpc.OpenAPISchema{Type: "string"}},
+			{Name: "cursor", In: "query", Description: "Follow transcript changes after this opaque changelog cursor.", Schema: &rpc.OpenAPISchema{Type: "string"}},
+			{Name: "Last-Event-ID", In: "header", Description: "Resume following after this SSE event id. Takes precedence over cursor.", Schema: &rpc.OpenAPISchema{Type: "string"}},
+			{Name: "X-Change-Checkpoint", In: "header", Description: "Send 1 to include an X-Change-Cursor response header for the transcript snapshot.", Schema: &rpc.OpenAPISchema{Type: "string"}},
 			{Name: "follow", In: "query", Description: "Follow session changes over SSE", Schema: &rpc.OpenAPISchema{Type: "boolean"}},
 		},
 		Responses: map[string]rpc.OpenAPIResponse{
@@ -23,7 +26,7 @@ func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
 				"application/json": {Schema: schema}, "text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}},
 			}},
 			"400": {Description: "Invalid transcript window"}, "404": {Description: "Session not found"},
-			"409": {Description: "Ambiguous session identity"}, "500": {Description: "Session read failed"},
+			"409": {Description: "Ambiguous session identity or expired changelog cursor"}, "500": {Description: "Session read failed"},
 		},
 	}}
 }
