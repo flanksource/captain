@@ -8,6 +8,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/database"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	"github.com/flanksource/clicky/cache/memory"
 	"github.com/google/uuid"
 )
 
@@ -136,14 +137,16 @@ func (s *Service) resync(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("session cache warm: %w", err)
 	}
-	if s.onWarm != nil {
+	if s.onWarm != nil && !s.scoped {
 		s.onWarm(rows, time.Since(started))
 	}
 	var viewed []uuid.UUID
-	s.viewed.Range(func(key, _ any) bool {
-		viewed = append(viewed, key.(uuid.UUID))
-		return true
-	})
+	for id, err := range s.viewed.Rows(ctx, memory.RangeRequest{}) {
+		if err != nil {
+			return err
+		}
+		viewed = append(viewed, id)
+	}
 	if len(viewed) == 0 {
 		return nil
 	}

@@ -26,6 +26,16 @@ captain sessions get SESSION_ID --json --limit 0
 
 Gavel hides inactive empty records from the Sessions list before pagination. Active processes and sessions awaiting input or approval remain visible, as do sessions with a transcript path, stored messages, an initial prompt or an associated prompt run. Existing direct links still load independently of the recent list.
 
+## Page and follow transcripts
+
+`GET /api/captain/sessions/{id}` defaults to the newest 100 messages in conversation order. Use `before=MESSAGE_ID&limit=100` to load an older page, or `tail=N` to choose a different recent window. Page sizes range from 1 to 256. A partial response includes `window` with the complete message, event and tool-call counts. Use `captain sessions get SESSION_ID --json --limit 0` to export the full transcript.
+
+Send `X-Change-Checkpoint: 1` with the initial GET. The response's `X-Change-Cursor` records where to start following changes. Open `GET /api/captain/sessions/{id}?follow=1&cursor=CURSOR` for a stream of `entry`, `state` and terminal `error` events. Each `entry` updates the message with that ID, including revisions to earlier messages. On reconnect, `Last-Event-ID` takes precedence over `cursor`. If the cursor has expired, the stream emits an error with code `session_stream_reset`. Fetch a new snapshot and reconnect with its cursor. A stream with revoked access emits `session_access_revoked`. Clients that resume by message position can still use `after=MESSAGE_ID`.
+
+Captain normally reads provider transcript files and PostgreSQL. Set `CAPTAIN_TRANSCRIPT_SOURCE` to `sqlite` or `ndjson` and `CAPTAIN_TRANSCRIPT_PATH` to the configured SQLite path or NDJSON root directory to use an existing recordstore for server pages and `captain sessions get --limit 0` exports. The stream name must be the canonical Captain session UUID, and the record kind must be `session_transcript`. Use a replacement key on `id` for SQLite or append message revisions under the same ID for NDJSON. Each row carries the canonical message fields `id`, `role`, `parts`, `turnId`, `provenance`, `sourceLine` and `placeholder`. `CAPTAIN_TRANSCRIPT_LOOKBACK` defaults to 100 records and accepts values from 1 through 256.
+
+For NDJSON, the `window.messages` count on a partial page is an upper bound until the entire history has been read. Earlier pages skip superseded revisions of messages already seen in later pages. A full export reads the complete history and includes the latest revision of each message ID in transcript order.
+
 ## Estimated tool cost
 
 In a session's transcript, open the three-dot menu and enable **Show estimated tool cost**. It is off by default. Each tool's summary line shows a compact estimated USD amount and its cache-read token delta when nonzero, such as `+8k` tokens. Hover the cache-read indicator for the exact count. Expand the tool row to see its token usage, reasoning tokens when available, and cache reads and writes in a footer beneath the details.
