@@ -85,10 +85,10 @@ var agreedCases = []parseCase{
 	{in: "sol", want: model("gpt-6.2-sol", api.OpenAI, api.ModeAgent, "")},
 	{in: "terra", want: model("gpt-6.1-terra", api.OpenAI, api.ModeAgent, "")},
 	{in: "luna", want: model("gpt-6-luna", api.OpenAI, api.ModeAgent, "")},
-	{in: "astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeAgent, "")},
-	{in: "api:astra:high", want: model("gpt-6.2-astra", api.OpenAI, api.ModeAPI, api.EffortHigh)},
-	{in: "cli:astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeCLI, "")},
-	{in: "cmux:astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeCmux, "")},
+	{in: "astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeAgent, "")},
+	{in: "api:astra:high", want: model("gpt-6.3-astra", api.OpenAI, api.ModeAPI, api.EffortHigh)},
+	{in: "cli:astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeCLI, "")},
+	{in: "cmux:astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeCmux, "")},
 
 	// A bare family sentinel resolves to that family's latest model on the mode
 	// the provider defaults to. It used to be asymmetric — "codex" forced the CLI
