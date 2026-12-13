@@ -78,6 +78,29 @@ var _ = Describe("Follow", Ordered, func() {
 		expectNoMessage(events)
 	})
 
+	It("reconciles a revision older than the default lookback", func(ctx SpecContext) {
+		stored := newSession(ctx)
+		const original = "original message"
+		putMessage(ctx, stored.ID, "oldest", original, false)
+		for i := range 100 {
+			putMessage(ctx, stored.ID, fmt.Sprintf("lookback-%d", i), original, false)
+		}
+		events := follow(ctx, stored.ID.String(), FollowOptions{})
+		nextState(events)
+		putMessage(ctx, stored.ID, "oldest", "edited beyond lookback", true)
+		Expect(messageTexts(nextMessages(events, 1))).To(Equal([]string{"oldest: edited beyond lookback"}))
+		expectNoMessage(events)
+	})
+
+	It("scopes retained transcript cursors to the selected tenant", func(ctx SpecContext) {
+		stored := newSession(ctx)
+		first, finish, err := TranscriptCheckpoint(WithTranscriptNamespace(ctx, "tenant-a"), db, stored.ID.String())
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+		_, err = Follow(WithTranscriptNamespace(ctx, "tenant-b"), db, stored.ID.String(), FollowOptions{Cursor: first})
+		Expect(err).To(MatchError(ErrTranscriptCursorExpired))
+	})
+
 	It("emits only changes without replay, a state frame per revision, and closes on terminal", func(ctx SpecContext) {
 		followed := newSession(ctx)
 		putMessage(ctx, followed.ID, "old", "already seen", false)

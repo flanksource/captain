@@ -32,10 +32,8 @@ func (f *follower) resolve(ctx context.Context) (followThread, error) {
 	if err != nil {
 		return followThread{}, err
 	}
-	thread := followThread{folded: folded, primary: primary, source: primary.Session}
-	if primary.Session.MessageCount == 0 && primary.Transcript != nil {
-		thread.source = *primary.Transcript
-	}
+	thread := followThread{folded: folded, primary: primary, source: transcriptOverview(primary)}
+	f.owners = make(map[string]database.SessionOverview, len(folded)*2)
 	for _, item := range folded {
 		f.owners[item.Session.ID.String()] = item.Session
 		if item.Transcript != nil {
@@ -87,13 +85,11 @@ func (t followThread) sessionIDs(rows []database.TranscriptMessage) []string {
 	return ids
 }
 
-// threadMessages uses the authoritative transcript when available, matching
-// the initial session read even while database ingestion is incomplete.
-func (f *follower) threadMessages(ctx context.Context, thread followThread, rows []database.TranscriptMessage) ([]session.Message, error) {
+func (f *follower) providerMessages(thread followThread) ([]session.Message, error) {
 	path, source, ok := preIngestTranscript(thread.primary)
 	if !ok {
 		f.stopTail()
-		return f.projectRows(ctx, rows)
+		return nil, nil
 	}
 	if f.tail == nil || f.tail.path != path {
 		f.stopTail()
@@ -110,7 +106,7 @@ func (f *follower) threadMessages(ctx context.Context, thread followThread, rows
 	if len(messages) > 0 {
 		return messages, nil
 	}
-	return f.projectRows(ctx, rows)
+	return nil, nil
 }
 
 func (f *follower) projectRows(ctx context.Context, rows []database.TranscriptMessage) ([]session.Message, error) {

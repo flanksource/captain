@@ -165,24 +165,28 @@ func (t *transcriptTail) close() {
 // that does not exist yet, or holds no conversation entry yet, has no
 // messages; any other parse failure is an error.
 func (t *transcriptTail) messages() ([]session.Message, error) {
-	if _, err := os.Stat(t.path); os.IsNotExist(err) {
+	return readProviderMessages(t.path, t.source)
+}
+
+func readProviderMessages(path, source string) ([]session.Message, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil, nil
 	} else if err != nil {
-		return nil, fmt.Errorf("stat transcript %s: %w", t.path, err)
+		return nil, fmt.Errorf("stat transcript %s: %w", path, err)
 	}
 	var parsed *session.Session
 	var err error
-	switch api.FormatOf(t.source) {
+	switch api.FormatOf(source) {
 	case api.FormatClaude:
-		parsed, err = buildClaudeTail(t.path, t.source)
+		parsed, err = buildClaudeTail(path, source)
 	case api.FormatCodex:
-		parsed, err = session.BuildCodexFile(t.path)
+		parsed, err = session.BuildCodexFile(path)
 		if errors.Is(err, session.ErrCodexEmpty) {
 			return nil, nil
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("parse %s transcript %s: %w", t.source, t.path, err)
+		return nil, fmt.Errorf("parse %s transcript %s: %w", source, path, err)
 	}
 	if parsed == nil {
 		return nil, nil
