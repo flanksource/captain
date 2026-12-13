@@ -41,6 +41,22 @@ func (db *DB) EnsureSessionOverview(ctx context.Context) (bool, error) {
 	}
 }
 
+// FlushOverview recomputes, now, the overview rows the current transaction has
+// queued (migration 91 defers them to commit), so a read later in the same
+// transaction sees its own writes. Outside a transaction every statement has
+// already committed and flushed, and SET CONSTRAINTS only warns.
+func (db *DB) FlushOverview(ctx context.Context) error {
+	if err := db.requireGorm(); err != nil {
+		return err
+	}
+	for _, mode := range []string{"IMMEDIATE", "DEFERRED"} {
+		if err := db.gorm.WithContext(ctx).Exec("SET CONSTRAINTS public.captain_overview_pending_flush " + mode).Error; err != nil {
+			return fmt.Errorf("flush Captain overview rows: %w", err)
+		}
+	}
+	return nil
+}
+
 // LiveSessionDir is where a session with a live process works: the recorded
 // session directory and the process's own working directory.
 type LiveSessionDir struct {
