@@ -29,6 +29,7 @@ import (
 const sessionCacheURLEnv = "CAPTAIN_SESSION_CACHE_URL"
 
 type sessionCacheContextKey struct{}
+type hostSessionCacheContextKey struct{}
 
 // WithSessionCache carries the serve session cache on a request's context.
 // The clicky RPC executor runs a command in the HTTP request's context, so
@@ -43,6 +44,18 @@ func WithSessionCache(ctx context.Context, cache *sessioncache.Service) context.
 func SessionCacheMiddleware(cache *sessioncache.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := context.WithValue(r.Context(), hostSessionCacheContextKey{}, cache)
+			if cache != nil {
+				ctx = sessionquery.WithTranscriptNamespace(ctx, cache.Namespace())
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func monitoredSessionCacheMiddleware(cache *sessioncache.Service) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(WithSessionCache(r.Context(), cache)))
 		})
 	}
@@ -53,6 +66,9 @@ func SessionCacheMiddleware(cache *sessioncache.Service) func(http.Handler) http
 // it caches. It is nil otherwise (a CLI process, a handler mounted without
 // SessionCacheMiddleware, another database context): read the database then.
 func SessionCacheFromContext(ctx context.Context) *sessioncache.Service {
+	if cache, _ := ctx.Value(hostSessionCacheContextKey{}).(*sessioncache.Service); cache != nil {
+		return cache
+	}
 	if activeDatabaseContextName(ctx) != defaultDatabaseContextName {
 		return nil
 	}
@@ -63,13 +79,30 @@ func SessionCacheFromContext(ctx context.Context) *sessioncache.Service {
 // NewSessionCache builds a session cache over db, the monitored database, with
 // an L2 at CAPTAIN_SESSION_CACHE_URL when it is set. It reads nothing until
 // RunSessionCache starts it or a request reads through it.
-func NewSessionCache(ctx context.Context, db *database.DB) (*sessioncache.Service, error) {
-	store, err := sessionCacheStore()
-	if err != nil {
-		return nil, err
+type SessionCacheOptions struct {
+	Namespace string
+	Store     clickycache.ChangeStore
+	Scoped    bool
+	RowFilter *database.SessionListFilter
+}
+
+func NewSessionCache(ctx context.Context, db *database.DB, options ...SessionCacheOptions) (*sessioncache.Service, error) {
+	if len(options) > 1 {
+		return nil, errors.New("session cache accepts at most one options value")
+	}
+	var opts SessionCacheOptions
+	if len(options) == 1 {
+		opts = options[0]
+	}
+	if opts.Store == nil {
+		store, err := sessionCacheStore()
+		if err != nil {
+			return nil, err
+		}
+		opts.Store = store
 	}
 	return sessioncache.New(ctx, sessioncache.Options{
-		DB: db, Store: store, ComposeView: composeSessionViewByID(db),
+		DB: db, Store: opts.Store, Namespace: opts.Namespace, Scoped: opts.Scoped, RowFilter: opts.RowFilter, ComposeView: composeSessionViewByID(db),
 		OnError: func(err error) { logger.Warnf("session cache: %v", err) },
 		OnWarm: func(rows int, took time.Duration) {
 			logger.Infof("session cache: warmed %d session rows from the last %s in %s", rows, sessioncache.DefaultWindow, took.Round(time.Millisecond))
@@ -142,19 +175,23 @@ func sessionCacheStore() (clickycache.ChangeStore, error) {
 
 // sessionView is a session's cacheable projection: through the serve cache
 // when this read may use it, else composed now.
-func sessionView(ctx context.Context, db sessionGetStore, folded sessionquery.FoldedOverview) (sessioncache.View, error) {
-	if cache := SessionCacheFromContext(ctx); cache != nil {
+func sessionView(ctx context.Context, db sessionGetStore, folded sessionquery.FoldedOverview, metadataOnly bool) (sessioncache.View, error) {
+	if cache := SessionCacheFromContext(ctx); cache != nil && metadataOnly {
 		stop := rpchttp.Track(ctx, "cache")
 		defer stop()
 		return cache.View(ctx, folded.Session.ID)
 	}
-	return composeSessionView(ctx, db, folded)
+	return composeSessionView(ctx, db, folded, metadataOnly)
 }
 
-func composeSessionView(ctx context.Context, db sessionGetStore, folded sessionquery.FoldedOverview) (sessioncache.View, error) {
-	detail, provenance, err := loadSessionDetail(ctx, db, folded.Session, folded.Transcript)
+func composeSessionView(ctx context.Context, db sessionGetStore, folded sessionquery.FoldedOverview, metadataOnly bool) (sessioncache.View, error) {
+	detail, provenance, err := composeSessionDetail(ctx, db, folded.Session, folded.Transcript, metadataOnly)
 	if err != nil {
 		return sessioncache.View{}, err
+	}
+	if metadataOnly {
+		detail.Messages = nil
+		detail.Events = nil
 	}
 	return sessioncache.View{ID: folded.Session.ID.String(), Detail: detail, Facets: provenance.Facets()}, nil
 }
@@ -172,7 +209,7 @@ func composeSessionViewByID(db *database.DB) func(context.Context, uuid.UUID) (s
 		}
 		for _, folded := range sessions {
 			if folded.Session.ID == id {
-				return composeSessionView(ctx, db, folded)
+				return composeSessionView(ctx, db, folded, true)
 			}
 		}
 		return sessioncache.View{}, sessioncache.ErrNotFound

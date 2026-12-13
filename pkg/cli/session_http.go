@@ -20,6 +20,13 @@ import (
 // comment so proxies and browsers keep the connection open.
 var sessionStreamKeepAlive = 15 * time.Second
 
+type sessionStreamAuthorizationKey struct{}
+
+// WithSessionStreamAuthorization attaches a host authorization check that runs for each SSE write.
+func WithSessionStreamAuthorization(ctx context.Context, authorize func(context.Context) error) context.Context {
+	return context.WithValue(ctx, sessionStreamAuthorizationKey{}, authorize)
+}
+
 type sessionReadResponse struct {
 	*session.Session
 	DetailAvailable bool              `json:"detailAvailable"`
@@ -34,7 +41,7 @@ type sessionReadResponse struct {
 // /api/captain/sessions via http.StripPrefix):
 //
 //   - GET /{id} returns the unified session.Session that `captain sessions get`
-//     composes, with the whole transcript unless tail, offset or limit narrow it.
+//     composes, with the most recent 100 messages by default.
 //     before=<message id> pages history: the messages ahead of that one (the
 //     last `limit` of them), without events.
 //   - GET /{id}?follow=1, or with Accept: text/event-stream, follows the session
@@ -121,6 +128,16 @@ func writeSessionRead(w http.ResponseWriter, r *http.Request, id string, open se
 		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
 		return
 	}
+	var checkpoint string
+	if r.URL.Query().Get("checkpoint") == "1" || r.Header.Get("X-Change-Checkpoint") == "1" {
+		var finish func()
+		checkpoint, finish, err = sessionquery.TranscriptCheckpoint(r.Context(), db, id)
+		if err != nil {
+			writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
+			return
+		}
+		defer finish()
+	}
 	result, err := runSessionGet(r.Context(), db, opts)
 	if err != nil {
 		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
@@ -131,6 +148,9 @@ func writeSessionRead(w http.ResponseWriter, r *http.Request, id string, open se
 		writeSessionError(w, http.StatusInternalServerError,
 			fmt.Sprintf("session %s has no composed aggregate", item.CaptainID), nil)
 		return
+	}
+	if checkpoint != "" {
+		w.Header().Set("X-Change-Cursor", checkpoint)
 	}
 	writeChatJSON(w, http.StatusOK, sessionReadResponse{
 		Session: item.Detail, DetailAvailable: item.DetailAvailable, DetailSource: item.DetailSource,
@@ -147,9 +167,10 @@ func wantsSessionStream(r *http.Request) bool {
 }
 
 func sessionWindowFromQuery(id string, r *http.Request) (SessionGetOptions, error) {
-	opts := SessionGetOptions{ID: id}
+	opts := SessionGetOptions{ID: id, readPage: true}
+	query := r.URL.Query()
 	for name, target := range map[string]*int{"tail": &opts.Tail, "offset": &opts.Offset, "limit": &opts.Limit} {
-		raw := strings.TrimSpace(r.URL.Query().Get(name))
+		raw := strings.TrimSpace(query.Get(name))
 		if raw == "" {
 			continue
 		}
@@ -157,9 +178,22 @@ func sessionWindowFromQuery(id string, r *http.Request) (SessionGetOptions, erro
 		if err != nil || value < 0 {
 			return SessionGetOptions{}, fmt.Errorf("invalid %s %q: want a non-negative integer", name, raw)
 		}
+		if name != "offset" && (value == 0 || value > sessionquery.MaxTranscriptPageSize) {
+			return SessionGetOptions{}, fmt.Errorf("invalid %s %q: want a value between 1 and %d", name, raw, sessionquery.MaxTranscriptPageSize)
+		}
 		*target = value
 	}
-	opts.Before = strings.TrimSpace(r.URL.Query().Get("before"))
+	opts.Before = strings.TrimSpace(query.Get("before"))
+	if opts.Before != "" && (opts.Tail > 0 || opts.Offset > 0) {
+		return SessionGetOptions{}, fmt.Errorf("before cannot be combined with tail or offset")
+	}
+	if strings.TrimSpace(query.Get("limit")) == "" && query.Get("tail") == "" {
+		if opts.Before != "" || query.Has("offset") {
+			opts.Limit = sessionquery.DefaultTranscriptPageSize
+		} else {
+			opts.Tail = sessionquery.DefaultTranscriptPageSize
+		}
+	}
 	return opts, nil
 }
 
@@ -168,6 +202,8 @@ func sessionErrorStatus(err error) int {
 	case errors.Is(err, database.ErrSessionNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, database.ErrSessionConflict):
+		return http.StatusConflict
+	case errors.Is(err, sessionquery.ErrTranscriptCursorExpired):
 		return http.StatusConflict
 	case errors.Is(err, database.ErrInvalidSession):
 		return http.StatusBadRequest
@@ -197,7 +233,11 @@ func streamSession(w http.ResponseWriter, r *http.Request, id string, open sessi
 	}
 	events, err := followSession(r, id, open)
 	if err != nil && !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
-		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
+		fields := map[string]any{}
+		if errors.Is(err, sessionquery.ErrTranscriptCursorExpired) {
+			fields["code"] = "session_stream_reset"
+		}
+		writeSessionError(w, sessionErrorStatus(err), err.Error(), fields)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -221,21 +261,31 @@ func followSession(r *http.Request, id string, open sessionDB) (<-chan sessionqu
 	if err != nil {
 		return nil, err
 	}
-	return sessionquery.Follow(r.Context(), db, id, sessionquery.FollowOptions{Replay: true, After: r.URL.Query().Get("after")})
+	return sessionquery.Follow(r.Context(), db, id, sessionquery.FollowOptions{
+		Replay: true, Tail: sessionquery.DefaultTranscriptPageSize, After: r.URL.Query().Get("after"),
+		Cursor: firstNonEmpty(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("cursor")),
+	})
 }
 
 func writeSessionFrames(w http.ResponseWriter, flusher http.Flusher, r *http.Request, events <-chan sessionquery.FollowEvent) {
 	keepAlive := time.NewTicker(sessionStreamKeepAlive)
 	defer keepAlive.Stop()
+	authorize, _ := r.Context().Value(sessionStreamAuthorizationKey{}).(func(context.Context) error)
 	for {
 		var err error
 		select {
 		case <-r.Context().Done():
 			return
 		case <-keepAlive.C:
+			if !authorizeSessionFrame(r.Context(), authorize, w, flusher) {
+				return
+			}
 			_, err = fmt.Fprint(w, ": ping\n\n")
 		case event, open := <-events:
 			if !open {
+				return
+			}
+			if !authorizeSessionFrame(r.Context(), authorize, w, flusher) {
 				return
 			}
 			err = writeSessionFrame(w, event)
@@ -248,11 +298,37 @@ func writeSessionFrames(w http.ResponseWriter, flusher http.Flusher, r *http.Req
 	}
 }
 
+func authorizeSessionFrame(ctx context.Context, authorize func(context.Context) error, w http.ResponseWriter, flusher http.Flusher) bool {
+	if authorize == nil {
+		return true
+	}
+	if err := authorize(ctx); err != nil {
+		if writeErr := writeSessionFrame(w, sessionquery.FollowEvent{Err: sessionAccessRevoked{cause: err}}); writeErr != nil {
+			log.Warnf("captain session stream authorization: report %v: %v", err, writeErr)
+		}
+		flusher.Flush()
+		return false
+	}
+	return true
+}
+
+type sessionAccessRevoked struct{ cause error }
+
+func (e sessionAccessRevoked) Error() string { return e.cause.Error() }
+
 func writeSessionFrame(w http.ResponseWriter, event sessionquery.FollowEvent) error {
 	name, payload := "", any(nil)
 	switch {
 	case event.Err != nil:
-		name, payload = "error", map[string]string{"error": event.Err.Error()}
+		body := map[string]string{"error": event.Err.Error()}
+		var revoked sessionAccessRevoked
+		switch {
+		case errors.Is(event.Err, sessionquery.ErrTranscriptCursorExpired):
+			body["code"] = "session_stream_reset"
+		case errors.As(event.Err, &revoked):
+			body["code"] = "session_access_revoked"
+		}
+		name, payload = "error", body
 	case event.Message != nil:
 		name, payload = "entry", event.Message
 	case event.State != nil:
@@ -264,6 +340,10 @@ func writeSessionFrame(w http.ResponseWriter, event sessionquery.FollowEvent) er
 	if err != nil {
 		return fmt.Errorf("encode %s frame: %w", name, err)
 	}
-	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
+	if event.Cursor != "" {
+		_, err = fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", event.Cursor, name, data)
+	} else {
+		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
+	}
 	return err
 }

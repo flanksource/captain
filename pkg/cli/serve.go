@@ -222,7 +222,18 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// Live session history and controls for a prompt run.
 	mux.HandleFunc("GET /api/captain/prompt/names", handleNamedPrompts)
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", PromptRunHandler()))
-	mux.Handle(captainSessionsMount+"/", http.StripPrefix(captainSessionsMount, SessionHandler()))
+	transcriptOptions, transcriptStore, err := OpenSessionTranscript()
+	if err != nil {
+		return err
+	}
+	if transcriptStore != nil {
+		defer func() {
+			if err := transcriptStore.Close(); err != nil {
+				log.Warnf("close session transcript store: %v", err)
+			}
+		}()
+	}
+	mux.Handle(captainSessionsMount+"/", http.StripPrefix(captainSessionsMount, sessionTranscriptMiddleware(SessionHandler(), transcriptOptions)))
 	chatHandler := chat.Handler()
 	mux.Handle("/api/chat", chatHandler)
 	mux.Handle("/api/chat/", chatHandler)
@@ -272,7 +283,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	httpSrv := &http.Server{
 		Addr: addr,
 		Handler: rpchttp.TimingMiddleware(
-			auth(DatabaseContextMiddleware(SessionCacheMiddleware(sessionCache)(
+			auth(DatabaseContextMiddleware(monitoredSessionCacheMiddleware(sessionCache)(
 				PromptSourcesMiddleware(root, PromptSources{Dirs: opts.PromptDirs}))))),
 		TLSConfig: tlsConfig,
 		// Bounded at the headers rather than the whole request: a synchronous
