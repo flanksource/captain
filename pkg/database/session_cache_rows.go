@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// SessionCacheRow is one root session's list row together with the facts the
+// SessionCacheRow is one session's list row together with the facts the
 // session list filters on: its search text and liveness, computed by the list
 // query's own SQL, so a filter over cached rows selects exactly the rows
 // ListSessionSummaries would.
@@ -25,24 +25,24 @@ type SessionCacheRow struct {
 const sessionCacheColumns = sessionListColumns + `,
   COALESCE(o.search_text, '') AS search_text, ` + liveSessionPredicate + ` AS live`
 
-// ListSessionCacheRows pages the root sessions with activity at or after from,
+// ListSessionCacheRows pages the sessions matching filter,
 // newest first, as ListSessionSummaries orders them.
-func (db *DB) ListSessionCacheRows(ctx context.Context, from time.Time, cursor string, limit int) ([]SessionCacheRow, string, error) {
+func (db *DB) ListSessionCacheRows(ctx context.Context, filter SessionListFilter) ([]SessionCacheRow, string, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, "", err
 	}
-	limit, err := sessionListLimit(limit)
+	limit, err := sessionListLimit(filter.Limit)
 	if err != nil {
 		return nil, "", err
 	}
-	position, err := decodeSessionListCursor(cursor)
+	position, err := decodeSessionListCursor(filter.Cursor)
 	if err != nil {
 		return nil, "", err
 	}
 	query := "SELECT " + sessionCacheColumns + "\n" + sessionListMatches + "\n  AND " + sessionListAfterCursor +
 		"\nORDER BY o.activity_at DESC, o.id DESC\nLIMIT @fetch_limit"
 	var rows []SessionCacheRow
-	args := sessionListArgs(SessionListFilter{RootsOnly: true, ActivityFrom: &from}, position, limit)
+	args := sessionListArgs(filter, position, limit)
 	if err := db.gorm.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, "", fmt.Errorf("list Captain session cache rows: %w", err)
 	}
@@ -59,14 +59,14 @@ func (db *DB) ListSessionCacheRows(ctx context.Context, from time.Time, cursor s
 	return rows, next, nil
 }
 
-// SessionCacheRowByID reads one root session's cache row; found is false when
+// SessionCacheRowByID reads one matching session's cache row; found is false when
 // the session is gone or is not a row the session list shows.
-func (db *DB) SessionCacheRowByID(ctx context.Context, id uuid.UUID) (row SessionCacheRow, found bool, err error) {
+func (db *DB) SessionCacheRowByID(ctx context.Context, id uuid.UUID, filter SessionListFilter) (row SessionCacheRow, found bool, err error) {
 	if err := db.requireGorm(); err != nil {
 		return SessionCacheRow{}, false, err
 	}
 	query := "SELECT " + sessionCacheColumns + "\n" + sessionListMatches + "\n  AND o.id = @id"
-	args := append(sessionListArgs(SessionListFilter{RootsOnly: true}, nil, 1), sql.Named("id", id))
+	args := append(sessionListArgs(filter, nil, 1), sql.Named("id", id))
 	var rows []SessionCacheRow
 	if err := db.gorm.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return SessionCacheRow{}, false, fmt.Errorf("read Captain session cache row %s: %w", id, err)

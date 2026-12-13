@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,14 +19,16 @@ import (
 	"github.com/flanksource/captain/pkg/session"
 	clickycache "github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/memory"
 	"github.com/google/uuid"
 )
 
 const (
 	// DefaultWindow is how far back a long-running host warms list rows.
 	DefaultWindow     = 7 * 24 * time.Hour
-	defaultNamespace  = "captain:sessions:v1"
+	defaultNamespace  = "captain:sessions:v2"
 	defaultViewFresh  = 30 * time.Second
+	defaultViewLimit  = 256
 	warmPageSize      = 500
 	rowsTTL           = DefaultWindow + 24*time.Hour
 	viewsTTL          = 24 * time.Hour
@@ -57,6 +58,11 @@ type Options struct {
 	Store clickycache.ChangeStore
 	// Namespace prefixes L2 keys. Default "captain:sessions:v1".
 	Namespace string
+	// Scoped serves only on-demand, authorized views without warming shared rows.
+	Scoped bool
+	// RowFilter selects the list population. The cache manages cursors and the activity window.
+	// Defaults to root sessions. Use a distinct namespace for each population.
+	RowFilter *database.SessionListFilter
 	// Window is how far back Warm loads list rows. Default DefaultWindow.
 	Window time.Duration
 	// ViewRefreshAfter re-composes a view read this long after it was last
@@ -70,16 +76,19 @@ type Options struct {
 
 // Service is the session cache. Its zero value is not usable; build it with New.
 type Service struct {
-	db      *database.DB
-	rows    *collection.Collection[database.SessionCacheRow]
-	views   *collection.Collection[View]
-	window  time.Duration
-	onError func(error)
-	onWarm  func(int, time.Duration)
+	db        *database.DB
+	namespace string
+	rowFilter database.SessionListFilter
+	rows      *collection.Collection[database.SessionCacheRow]
+	views     *collection.Collection[View]
+	window    time.Duration
+	onError   func(error)
+	onWarm    func(int, time.Duration)
+	scoped    bool
 
 	windowStart atomic.Int64
 	warmed      atomic.Bool
-	viewed      sync.Map
+	viewed      *memory.Cache[uuid.UUID]
 }
 
 // New builds the cache. It reads nothing until it is used or warmed.
@@ -99,7 +108,16 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	case opts.ViewRefreshAfter < 0:
 		opts.ViewRefreshAfter = 0
 	}
-	s := &Service{db: opts.DB, window: opts.Window, onError: opts.OnError, onWarm: opts.OnWarm}
+	viewMemory := memory.Options{MaxEntries: defaultViewLimit}
+	viewed, err := memory.NewCache[uuid.UUID](viewMemory)
+	if err != nil {
+		return nil, fmt.Errorf("session cache viewed keys: %w", err)
+	}
+	s := &Service{db: opts.DB, namespace: opts.Namespace, window: opts.Window, scoped: opts.Scoped, viewed: viewed, onError: opts.OnError, onWarm: opts.OnWarm}
+	s.rowFilter.RootsOnly = true
+	if opts.RowFilter != nil {
+		s.rowFilter = *opts.RowFilter
+	}
 	writeBack := &collection.WriteBack{FlushInterval: writeBackInterval}
 	rows, err := collection.New(ctx, collection.Options[database.SessionCacheRow]{
 		Namespace: opts.Namespace + ":rows", ID: func(r database.SessionCacheRow) string { return r.ID.String() },
@@ -113,14 +131,30 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		return nil, fmt.Errorf("session cache rows: %w", err)
 	}
 	views, err := collection.New(ctx, collection.Options[View]{
-		Namespace: opts.Namespace + ":views", ID: func(v View) string { return v.ID },
+		Namespace: opts.Namespace + ":metadata:v2", ID: func(v View) string { return v.ID },
 		Store: opts.Store, TTL: viewsTTL, OnError: opts.OnError, WriteBack: writeBack,
+		Memory: viewMemory,
 		Source: func(ctx context.Context, k collection.Key) (View, error) {
 			id, err := uuid.Parse(k.ID)
 			if err != nil {
 				return View{}, fmt.Errorf("session cache: view key %q is not a session id: %w", k.ID, err)
 			}
-			return opts.ComposeView(ctx, id)
+			view, err := opts.ComposeView(ctx, id)
+			if err != nil {
+				return View{}, err
+			}
+			if view.Detail == nil {
+				return View{}, fmt.Errorf("session cache: view %s has no metadata", id)
+			}
+			metadata := *view.Detail
+			metadata.Messages = nil
+			metadata.Events = nil
+			metadata.Turns = slices.Clone(metadata.Turns)
+			for i := range metadata.Turns {
+				metadata.Turns[i].Events = nil
+			}
+			view.Detail = &metadata
+			return view, nil
 		},
 		RefreshAfter: opts.ViewRefreshAfter,
 	})
@@ -136,7 +170,7 @@ func (s *Service) readRow(ctx context.Context, k collection.Key) (database.Sessi
 	if err != nil {
 		return database.SessionCacheRow{}, fmt.Errorf("session cache: row key %q is not a session id: %w", k.ID, err)
 	}
-	row, found, err := s.db.SessionCacheRowByID(ctx, id)
+	row, found, err := s.db.SessionCacheRowByID(ctx, id, s.rowFilter)
 	if err != nil {
 		return database.SessionCacheRow{}, err
 	}
@@ -158,7 +192,9 @@ func (s *Service) View(ctx context.Context, id uuid.UUID) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	s.viewed.Store(id, struct{}{})
+	if err := s.viewed.Set(ctx, id.String(), id, viewsTTL); err != nil {
+		return View{}, err
+	}
 	return cloneView(view)
 }
 
@@ -176,13 +212,18 @@ func cloneView(view View) (View, error) {
 	return out, nil
 }
 
-// Warm loads every root session row active within the window. Only a
+// Warm loads every selected session row active within the window. Only a
 // long-running host calls it; until it has, Rows reports the cache cold.
 func (s *Service) Warm(ctx context.Context) (int, error) {
+	if s.scoped {
+		return 0, nil
+	}
 	start := time.Now().Add(-s.window)
 	loaded, cursor := 0, ""
 	for {
-		page, next, err := s.db.ListSessionCacheRows(ctx, start, cursor, warmPageSize)
+		filter := s.rowFilter
+		filter.ActivityFrom, filter.Cursor, filter.Limit = &start, cursor, warmPageSize
+		page, next, err := s.db.ListSessionCacheRows(ctx, filter)
 		if err != nil {
 			return loaded, err
 		}
@@ -208,6 +249,9 @@ func (s *Service) Warm(ctx context.Context) (int, error) {
 
 // Warmed reports whether Warm has loaded the window.
 func (s *Service) Warmed() bool { return s.warmed.Load() }
+
+// Namespace is the cache partition this service uses for the host's sessions.
+func (s *Service) Namespace() string { return s.namespace }
 
 // WindowStart is the oldest activity the warmed rows cover.
 func (s *Service) WindowStart() time.Time { return time.Unix(0, s.windowStart.Load()) }
@@ -246,12 +290,19 @@ func (s *Service) Refresh(ctx context.Context, ids ...uuid.UUID) error {
 	var rowKeys, viewKeys []collection.Key
 	for _, id := range ids {
 		key := collection.Key{ID: id.String()}
-		rowKeys = append(rowKeys, key)
-		if _, ok := s.viewed.Load(id); ok {
+		if !s.scoped {
+			rowKeys = append(rowKeys, key)
+		}
+		if _, err := s.viewed.Get(ctx, key.ID); err == nil {
 			viewKeys = append(viewKeys, key)
+		} else if !errors.Is(err, clickycache.ErrKeyNotFound) {
+			return err
 		}
 	}
-	err := s.rows.Refresh(ctx, rowKeys...)
+	var err error
+	if len(rowKeys) > 0 {
+		err = s.rows.Refresh(ctx, rowKeys...)
+	}
 	if len(viewKeys) > 0 {
 		err = errors.Join(err, s.views.Refresh(ctx, viewKeys...))
 	}
@@ -260,6 +311,9 @@ func (s *Service) Refresh(ctx context.Context, ids ...uuid.UUID) error {
 
 // Trim moves the window forward and drops the rows that fell out of it.
 func (s *Service) Trim(ctx context.Context) error {
+	if s.scoped {
+		return nil
+	}
 	start := time.Now().Add(-s.window)
 	s.windowStart.Store(start.UnixNano())
 	page, err := s.rows.Query(ctx, collection.Query[database.SessionCacheRow]{
