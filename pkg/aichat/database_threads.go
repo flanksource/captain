@@ -48,6 +48,11 @@ func (s *DatabaseThreadStore) Create(ctx context.Context, title string) (*Thread
 	if err != nil {
 		return nil, err
 	}
+	// The read-back goes through the overview, which a caller's open
+	// transaction would otherwise not see until commit.
+	if err := s.db.FlushOverview(ctx); err != nil {
+		return nil, err
+	}
 	return s.Get(ctx, record.ID.String())
 }
 
@@ -247,6 +252,9 @@ func (s *DatabaseThreadStore) Fork(ctx context.Context, id string) (*Thread, err
 		},
 		ProviderMessageID: seed.ID, Role: seed.Role, Parts: parts,
 	}); err != nil {
+		return nil, err
+	}
+	if err := s.db.FlushOverview(ctx); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, forkID.String())
