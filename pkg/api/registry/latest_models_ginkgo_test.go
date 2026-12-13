@@ -34,7 +34,7 @@ var _ = Describe("current preferred models", func() {
 		Expect(model.Priority).To(Equal(priority))
 		Expect(model.Cost).To(Equal(&cost))
 	},
-		Entry("Astra", OpenAI, "gpt-6.2-astra", 2, ModelCost{Input: 8, Output: 40, CacheRead: 0.4, CacheWrite: 10}),
+		Entry("Astra", OpenAI, "gpt-6.3-astra", 2, ModelCost{Input: 8, Output: 40, CacheRead: 0.4, CacheWrite: 10}),
 		Entry("Sol", OpenAI, "gpt-6.2-sol", 1, ModelCost{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5}),
 		Entry("Luna", OpenAI, "gpt-6-luna", 3, ModelCost{Input: 0.1, Output: 0.5, CacheRead: 0.01, CacheWrite: 0.125}),
 		Entry("Opus", Anthropic, "claude-opus-5-5", 1, ModelCost{Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5}),
@@ -42,11 +42,13 @@ var _ = Describe("current preferred models", func() {
 		Entry("Flash", DeepSeek, "deepseek-flash", 1, ModelCost{Input: 0.15, Output: 0.6, CacheRead: 0.003}),
 		Entry("DeepSeek V4 Pro", DeepSeek, "deepseek-v4-pro", 0, ModelCost{Input: 0.66, Output: 1.98, CacheRead: 0.022}),
 		Entry("Gemini 3.8 Flash", Google, "gemini-3.8-flash", 1, ModelCost{Input: 0.75, Output: 3.75, CacheRead: 0.075}),
-		Entry("Gemini 4 Argon", Google, "gemini-4-argon", 2, ModelCost{Input: 2, Output: 10, CacheRead: 0.1}),
+		Entry("Gemini 4 Carbon", Google, "gemini-4-carbon", 2, ModelCost{Input: 4, Output: 20, CacheRead: 0.2}),
+		Entry("Gemini 4 Neon", Google, "gemini-4-neon", 3, ModelCost{Input: 3, Output: 15, CacheRead: 0.15}),
+		Entry("Gemini 4 Hydrogen", Google, "gemini-4-hydrogen", 4, ModelCost{Input: 1.5, Output: 7.5, CacheRead: 0.075}),
 	)
 
 	It("keeps older generations available without preferring them", func() {
-		for _, id := range []string{"gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-opus-4-8", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash"} {
+		for _, id := range []string{"gpt-6.2-astra", "gemini-4-argon", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-opus-4-8", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash"} {
 			provider, err := ProviderFor(id)
 			Expect(err).NotTo(HaveOccurred())
 			model, ok := provider.Lookup(id)

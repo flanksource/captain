@@ -229,7 +229,7 @@ func TestResolveModels_PreferredOpenAIVariantsRemainVisible(t *testing.T) {
 			return nil, nil
 		}
 		return []ModelDef{
-			{ID: "gpt-6.2-astra", Provider: OpenAI.Name, Mode: ModeAPI},
+			{ID: "gpt-6.3-astra", Provider: OpenAI.Name, Mode: ModeAPI},
 			{ID: "gpt-6.2-sol", Provider: OpenAI.Name, Mode: ModeAPI},
 			{ID: "gpt-6-astra", Provider: OpenAI.Name, Mode: ModeAPI},
 			{ID: "gpt-6.1-sol", Provider: OpenAI.Name, Mode: ModeAPI},
@@ -247,7 +247,7 @@ func TestResolveModels_PreferredOpenAIVariantsRemainVisible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveModels: %v", err)
 	}
-	for _, id := range []string{"openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna"} {
+	for _, id := range []string{"openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna"} {
 		row, ok := hasModelID(rows, id)
 		if !ok || !row.Live {
 			t.Errorf("preferred API model %q = %+v, present=%v", id, row, ok)
