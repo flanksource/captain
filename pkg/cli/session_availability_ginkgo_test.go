@@ -58,6 +58,6 @@ var _ = Describe("Session detail availability", func() {
 		for _, parameter := range operation.Parameters {
 			names = append(names, parameter.Name)
 		}
-		Expect(names).To(ConsistOf("id", "tail", "offset", "limit", "before", "after", "follow"))
+		Expect(names).To(ConsistOf("id", "tail", "offset", "limit", "before", "after", "cursor", "Last-Event-ID", "X-Change-Checkpoint", "follow"))
 	})
 })

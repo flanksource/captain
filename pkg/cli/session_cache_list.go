@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
-	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 )
 

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
-	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/captain/pkg/session/load"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
 	clickycache "github.com/flanksource/clicky/cache"
