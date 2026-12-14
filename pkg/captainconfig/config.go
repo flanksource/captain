@@ -188,12 +188,12 @@ type AIDefaults struct {
 	// prompt nor the request names one. Empty leaves the runtime's own default.
 	PermissionMode string `yaml:"permissionMode,omitempty"`
 	NoCache        bool   `yaml:"noCache,omitempty"`
-	NoMCP       bool    `yaml:"noMCP,omitempty"`
-	NoHooks     bool    `yaml:"noHooks,omitempty"`
-	NoSkills    bool    `yaml:"noSkills,omitempty"`
-	NoUser      bool    `yaml:"noUser,omitempty"`
-	NoProject   bool    `yaml:"noProject,omitempty"`
-	NoMemory    bool    `yaml:"noMemory,omitempty"`
+	NoMCP          bool   `yaml:"noMCP,omitempty"`
+	NoHooks        bool   `yaml:"noHooks,omitempty"`
+	NoSkills       bool   `yaml:"noSkills,omitempty"`
+	NoUser         bool   `yaml:"noUser,omitempty"`
+	NoProject      bool   `yaml:"noProject,omitempty"`
+	NoMemory       bool   `yaml:"noMemory,omitempty"`
 }
 
 type ProviderDefaults struct {
