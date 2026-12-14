@@ -24,12 +24,12 @@ jobs:
         with:
           restore: false
       - name: Lint with Gavel
-        uses: flanksource/gavel@df234f1804fc14ad0ce2aa88b0204e82c93a8351 # v0.0.88
+        uses: flanksource/gavel@d6467e6df8f0b1ce33120daa38d55ea738c6f9e2 # v0.0.95
         with:
           # A cold golangci-lint run (no Go cache restore) takes ~5m, the
           # per-linter default, so give it headroom.
           args: lint golangci-lint --timeout 15m
-          version: v0.0.88
+          version: v0.0.95
           artifact-name: gavel-lint-results
           comment-header: captain-gavel-lint
           comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
