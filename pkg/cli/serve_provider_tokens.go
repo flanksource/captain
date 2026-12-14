@@ -46,6 +46,10 @@ func handleProviderToken(testOnly bool) http.Handler {
 			http.Error(w, "provider must be one of: "+ai.ProviderList(), http.StatusBadRequest)
 			return
 		}
+		if caps, ok := provider.Caps(ai.ModeAPI); !ok || caps.Keyless {
+			http.Error(w, provider.Name+" does not use an API key", http.StatusBadRequest)
+			return
+		}
 		request, err := decodeProviderTokenRequest(w, r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

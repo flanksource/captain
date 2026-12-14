@@ -56,8 +56,7 @@ type ModeCapabilities struct {
 	// MediaTypes is the adapter's attachment ceiling. A model's own declared
 	// types are clamped against it — the adapter cannot carry what it cannot send.
 	MediaTypes []string
-	// Keyless marks modes that never consult EnvVars because they ride the local
-	// CLI's own login (cmux).
+	// Keyless modes never consult an API key. CLI transports may still need login.
 	Keyless bool
 	// RequiredBinary is the executable this cell needs on PATH, or "" when it
 	// calls a remote API. It is usually the family's CLI name, and deliberately

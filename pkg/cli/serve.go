@@ -175,8 +175,9 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		return err
 	}
 	addCaptainPromptRunPaths(openAPISpec)
-	addCaptainProviderTokenPaths(openAPISpec)
-	addCaptainProviderDefaultsPaths(openAPISpec)
+	for path, operations := range ProviderConfigurationPaths() {
+		openAPISpec.Paths[path] = operations
+	}
 	addCaptainDisabledPaths(openAPISpec)
 	addCaptainAdapterSchemaPaths(openAPISpec)
 	addCaptainSessionTokenPaths(openAPISpec)
@@ -216,8 +217,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	mux.HandleFunc("GET /api/v1/prompt/schema", handlePromptSchema())
 	registerAdapterSchemaHandlers(mux)
 	registerSandboxHandlers(mux)
-	registerProviderTokenHandlers(mux)
-	registerProviderDefaultsHandlers(mux)
+	RegisterProviderConfiguration(mux)
 	registerDisabledHandlers(mux)
 	mux.HandleFunc("GET /api/captain/secrets/resources", handleSecretResources())
 	mux.HandleFunc("GET /api/captain/secrets/preview", handleSecretPreview())

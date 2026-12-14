@@ -47,6 +47,7 @@ export type ProviderDefault = {
 export type RuntimeAdapter = Omit<WhoamiAdapter, "models"> & {
   key: string;
   label: string;
+  keylessAPI: boolean;
   models: WhoamiModel[];
 };
 
@@ -97,12 +98,12 @@ export function providerLabel(provider: string): string {
 
 export function adapterReady(
   adapter: Pick<
-    WhoamiAdapter,
-    "authenticated" | "disabled" | "type" | "binary" | "provisioner" | "dependencyMissing" | "runtimeError"
+    RuntimeAdapter,
+    "authenticated" | "disabled" | "type" | "binary" | "provisioner" | "dependencyMissing" | "runtimeError" | "keylessAPI"
   >,
 ): boolean {
-  if (!adapter.authenticated || adapter.disabled) return false;
-  if (adapter.type === "api") return true;
+  if (adapter.disabled || (!adapter.keylessAPI && !adapter.authenticated)) return false;
+  if (adapter.type === "api" && !adapter.keylessAPI) return true;
   return Boolean(adapter.binary || adapter.provisioner) && !adapter.dependencyMissing && !adapter.runtimeError;
 }
 
@@ -124,6 +125,7 @@ export function buildRuntimeFamilies(result: WhoamiResult): RuntimeFamily[] {
       return {
         ...adapter,
         key,
+        keylessAPI: entry.mode === "api" && entry.keyless === true,
         label: entry.mode.toUpperCase(),
         models: adapterModels(adapter),
       };

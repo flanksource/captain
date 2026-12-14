@@ -152,7 +152,7 @@ func modelAvailability(model Model, options catalogInfoOptions) api.Availability
 		Mode:     string(model.Mode),
 		Type:     model.Mode.Kind(),
 	}
-	if !model.IsAgent() {
+	if !model.IsAgent() && status.RequiresAuthentication() {
 		return AvailabilityForAdapter(status)
 	}
 	binary := requiredBinary(model.Provider, model.Mode)
