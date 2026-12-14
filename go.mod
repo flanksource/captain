@@ -16,7 +16,7 @@ require (
 	github.com/flanksource/clicky/aichat v1.21.117
 	github.com/flanksource/clicky/cache/swr v1.21.124-0.20261215202153-1e10c7a3b9d7
 	github.com/flanksource/clicky/valkey v1.21.117
-	github.com/flanksource/commons v1.66.0
+	github.com/flanksource/commons v1.67.0
 	github.com/flanksource/commons-db v0.1.129
 	github.com/flanksource/commons-db/recordstore v0.1.129
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
