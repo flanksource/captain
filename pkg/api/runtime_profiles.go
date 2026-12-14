@@ -236,7 +236,8 @@ func UnsupportedPermissions(spec Spec) []string {
 	}
 	// The same translation RequireToolPolicySupport checks: the runtime's own
 	// tool names, with alias-only allows already inert on an unfiltered runtime.
-	tools, ignored := spec.Permissions.Tools.ForRuntime(provider, mode)
+	remaining, _ := spec.Permissions.Tools.SplitCommandDenies(runtime)
+	tools, ignored := remaining.ForRuntime(provider, mode)
 	for _, name := range sortedKeys(tools) {
 		add(requireResolvedToolPolicy(caps, runtime, ProvenanceAgent, tools[name]))
 	}
