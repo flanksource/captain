@@ -211,16 +211,16 @@ function TopologyInspector({
             <dt className="text-muted-foreground">Availability</dt>
             <dd><Badge size="xs" tone={available ? "success" : "warning"} clickToCopy={false}>{status}</Badge></dd>
           </div>
-          <ResolvedValue label="Authentication" value={runtime.authMethod || "Not configured"} />
+          <ResolvedValue label="Authentication" value={runtime.keylessAPI ? "Not required" : runtime.authMethod || "Not configured"} />
           {runtime.authDetail && <ResolvedValue label="Identity" value={runtime.authDetail} mono />}
-          {runtime.type === "cli" && (
+          {(runtime.type === "cli" || runtime.keylessAPI) && (
             <ResolvedValue label="Binary" value={runtime.binary || `${runtime.binaryMissing || runtime.provider} not in PATH`} mono />
           )}
           <ResolvedValue label="Reported models" value={String(runtime.modelCount)} />
         </dl>
         {runtime.modelError && <p className="mt-density-3 text-xs text-amber-700 dark:text-amber-300">{runtime.modelError}</p>}
       </section>
-      {runtime.type === "api" && (
+      {runtime.type === "api" && !runtime.keylessAPI && (
         <WhoamiProviderToken key={runtime.key} runtime={runtime} onRefresh={onRefresh} />
       )}
       <GlobalPolicy axes={axes} controller={controller} />
@@ -294,7 +294,7 @@ function availabilityStatus(
   if (!policy.runtimeEnabled(runtime)) return "Excluded by runtime policy";
   if (!model) return "No model reported";
   if (!policy.modelEnabled(runtime, model)) return "Excluded by model policy";
-  if (!runtime.authenticated) return "Needs setup";
+  if (!runtime.keylessAPI && !runtime.authenticated) return "Needs setup";
   if (!adapterReady(runtime)) return "Runtime unavailable";
   return "Available to Captain";
 }

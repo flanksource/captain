@@ -122,7 +122,7 @@ var (
 		PricingPrefix: "bash",
 		DefaultMode:   ModeAPI,
 		modes: map[RuntimeMode]ModeCapabilities{
-			ModeAPI: {Streaming: true},
+			ModeAPI: {Streaming: true, Keyless: true, RequiredBinary: "bash"},
 		},
 		claimPrefixes: []string{"bash"},
 		families:      []string{"bash"},

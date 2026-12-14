@@ -650,9 +650,15 @@ func codexUseToEvent(u history.ToolUse) Event {
 	}
 }
 
+// codexMessageID keys an ID-less use on its source line: Codex stamps several
+// records with one instant (the developer briefing), and a record yields at
+// most one use per tool, so line+tool is unique and survives re-parses.
 func codexMessageID(u history.ToolUse) string {
 	if u.ToolUseID != "" {
 		return u.ToolUseID
+	}
+	if u.SourceLine > 0 {
+		return fmt.Sprintf("codex-%s-%s-L%d", u.TurnID, u.Tool, u.SourceLine)
 	}
 	if u.Timestamp != nil {
 		return fmt.Sprintf("codex-%s-%s-%d", u.TurnID, u.Tool, u.Timestamp.UnixNano())

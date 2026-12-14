@@ -64,7 +64,7 @@ const WHOAMI_RESULT = {
       family: "bash",
       provider: "bash",
       catalogPrefix: "bash",
-      modes: [{ mode: "api", kind: "api", keyless: false }],
+      modes: [{ mode: "api", kind: "api", keyless: true }],
     },
   ],
   adapters: [
@@ -133,6 +133,7 @@ const WHOAMI_RESULT = {
       provider: "bash",
       mode: "api",
       authenticated: false,
+      binary: "/bin/bash",
       modelCount: 0,
     },
   ],
@@ -168,7 +169,12 @@ describe("WhoamiPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand Jev provider" }));
     expect(runtimeTreeItem("Jev", "API")).toHaveTextContent("No token");
     fireEvent.click(screen.getByRole("button", { name: "Expand Bash provider" }));
-    expect(runtimeTreeItem("Bash", "API")).toBeInTheDocument();
+    const bash = runtimeTreeItem("Bash", "API");
+    expect(bash).toHaveTextContent("Ready");
+    expect(bash).not.toHaveTextContent(/token/i);
+    fireEvent.click(within(bash).getByRole("button", { name: /^API Ready/ }));
+    expect(screen.queryByLabelText("Bash API token")).not.toBeInTheDocument();
+    expect(screen.getByText("Not required")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/whoami?models=true&limit=0&disabled=true",
       expect.objectContaining({ method: "GET" }),

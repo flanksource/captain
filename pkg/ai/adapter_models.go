@@ -42,6 +42,9 @@ func fetchAPIModels(runtimes []Runtime, credentials CredentialSnapshot, apiURLs 
 		if p == nil {
 			continue
 		}
+		if caps, ok := p.Caps(runtime.Mode); ok && caps.Keyless {
+			continue
+		}
 		if strings.TrimSpace(credentials.APIKey(p).Token) != "" {
 			sources[p.Name] = p
 		}
@@ -156,7 +159,7 @@ func applyModels(st *AdapterStatus, runtime Runtime, cache map[string]modelFetch
 		setRegistryModels(st, p, runtime.Mode, codex.err)
 		return
 	}
-	if runtime.Mode.Kind() == "cli" {
+	if runtime.Mode.Kind() == "cli" || !st.RequiresAuthentication() {
 		setRegistryModels(st, p, runtime.Mode, nil)
 		return
 	}

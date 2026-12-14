@@ -194,6 +194,18 @@ var _ = Describe("AI SDK v6 event stream", func() {
 		}))
 	})
 
+	It("includes errorText when a tool fails without output", func() {
+		recorder, err := recordEvents(
+			api.Event{Kind: api.EventToolUse, ToolCallID: "exec-1", Tool: "Bash"},
+			api.Event{Kind: api.EventToolResult, ToolCallID: "exec-1", Success: false},
+			api.Event{Kind: api.EventResult, Success: true},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(decodedDataLines(recorder.Body.String())).To(ContainElement(Equal(map[string]any{
+			"type": "tool-output-error", "toolCallId": "exec-1", "errorText": "Bash failed without output",
+		})))
+	})
+
 	It("drops in-flight tool progress without splitting the open text block", func() {
 		recorder, err := recordEvents(
 			api.Event{Kind: api.EventToolUse, ToolCallID: "call-1", Tool: "Bash", Input: map[string]any{"command": "make test"}},

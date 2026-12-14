@@ -27,7 +27,7 @@ func AvailabilityForAdapter(status AdapterStatus) api.Availability {
 		return api.Availability{State: api.AvailabilityMissingDependency,
 			Reason:      fmt.Sprintf("%s requires %s, which is not available.", label, quoted(status.DependencyMissing)),
 			Remediation: fmt.Sprintf("Install %s or add it to PATH, then refresh.", quoted(status.DependencyMissing))}
-	case status.Type == "cli" && status.Binary == "":
+	case (status.Type == "cli" || !status.RequiresAuthentication()) && status.Binary == "":
 		binary := status.BinaryMissing
 		if binary == "" {
 			p, _ := api.ProviderByName(runtime.Provider)
@@ -40,7 +40,7 @@ func AvailabilityForAdapter(status AdapterStatus) api.Availability {
 		return api.Availability{State: api.AvailabilityNotAuthenticated,
 			Reason:      label + " is installed but not authenticated.",
 			Remediation: "Authenticate with " + loginCommand(runtime) + ", then refresh."}
-	case !status.Authenticated:
+	case !status.Authenticated && status.RequiresAuthentication():
 		return api.Availability{State: api.AvailabilityMissingCredential,
 			Reason:      "No " + label + " credentials are configured.",
 			Remediation: "Configure credentials on the Whoami page, then refresh."}

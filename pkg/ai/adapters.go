@@ -62,13 +62,26 @@ type AdapterStatus struct {
 	DisabledReason string `json:"disabledReason,omitempty"`
 }
 
-// Ready reports whether the adapter can actually run: authenticated, (for CLI
-// backends) with its binary present in PATH, and not disabled by the user.
+// RequiresAuthentication distinguishes local API implementations from CLI
+// transports such as cmux that still need a login even without an API key.
+func (a AdapterStatus) RequiresAuthentication() bool {
+	if a.Mode != string(ModeAPI) {
+		return true
+	}
+	p, ok := api.ProviderByName(a.Provider)
+	if !ok {
+		return true
+	}
+	caps, ok := p.Caps(ModeAPI)
+	return !ok || !caps.Keyless
+}
+
+// Ready reports whether the adapter can actually run.
 func (a AdapterStatus) Ready() bool {
-	if !a.Authenticated || a.Disabled {
+	if a.Disabled || (!a.Authenticated && a.RequiresAuthentication()) {
 		return false
 	}
-	if a.Type == "cli" {
+	if a.Type == "cli" || !a.RequiresAuthentication() {
 		return (a.Binary != "" || a.Provisioner != "") && a.DependencyMissing == "" && a.RuntimeError == ""
 	}
 	return true
@@ -321,13 +334,15 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 	}
 	paths := map[string]frozenPathState{}
 	executableIdentities := map[string]string{}
-	for _, adapter := range cliAdapters() {
-		if _, exists := paths[adapter.binary]; exists {
+	for _, runtime := range AllRuntimes() {
+		provider, _ := api.ProviderByName(runtime.Provider)
+		binary := requiredBinary(provider, runtime.Mode)
+		if _, exists := paths[binary]; exists || binary == "" {
 			continue
 		}
-		path, err := lookPath(adapter.binary)
+		path, err := lookPath(binary)
 		if err != nil || strings.TrimSpace(path) == "" {
-			paths[adapter.binary] = frozenPathState{}
+			paths[binary] = frozenPathState{}
 			continue
 		}
 		identity := ""
@@ -335,7 +350,7 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 			identity = probe.ExecutableIdentity(path)
 		}
 		executableIdentities[path] = identity
-		paths[adapter.binary] = frozenPathState{Path: path, Identity: identity}
+		paths[binary] = frozenPathState{Path: path, Identity: identity}
 	}
 	probe.LookPath = func(binary string) (string, error) {
 		if state, ok := paths[binary]; ok && state.Path != "" {
@@ -426,32 +441,23 @@ type loginFile struct {
 	label string // human label, e.g. "codex login"
 }
 
-// cliAdapter holds the local-transport metadata for one provider family: the
-// binary that must be on PATH and the credential files that signal a completed
-// login. It is keyed by provider, not by runtime: every local mode of a family
-// drives the same binary and shares its login. The one per-mode exception is the
-// executable itself, which ModeCapabilities.RequiredBinary carries (the Anthropic
-// agent SDK runs under tsx, not claude).
+// CLI modes of a family share login files even when they use different binaries.
 type cliAdapter struct {
-	binary string
 	logins []loginFile
 }
 
 func cliAdapters() map[string]cliAdapter {
 	return map[string]cliAdapter{
 		Anthropic.Name: {
-			binary: "claude",
 			logins: []loginFile{
 				{rel: filepath.Join(".claude", ".credentials.json"), label: "claude login"},
 				{rel: ".claude.json", label: "claude login"},
 			},
 		},
 		OpenAI.Name: {
-			binary: "codex",
 			logins: []loginFile{{rel: filepath.Join(".codex", "auth.json"), label: "codex login"}},
 		},
 		Google.Name: {
-			binary: "gemini",
 			logins: []loginFile{
 				{rel: filepath.Join(".gemini", "oauth_creds.json"), label: "gemini login"},
 				{rel: filepath.Join(".gemini", "google_accounts.json"), label: "gemini login"},
@@ -477,7 +483,9 @@ func resolveAdapterFrozen(runtime Runtime, p AuthProbe) AdapterStatus {
 		Mode:     string(runtime.Mode),
 	}
 
-	if runtime.Mode.Kind() == "api" {
+	if !st.RequiresAuthentication() {
+		st.AuthMethod = "Not required"
+	} else if runtime.Mode.Kind() == "api" {
 		if resolved := p.credentials.APIKey(provider); strings.TrimSpace(resolved.Token) != "" {
 			st.Authenticated = true
 			st.AuthDetail = MaskKey(resolved.Token)
@@ -498,11 +506,7 @@ func resolveAdapterFrozen(runtime Runtime, p AuthProbe) AdapterStatus {
 		}
 	}
 
-	if cli, ok := cliAdapters()[runtime.Provider]; ok && runtime.Mode.Kind() == "cli" {
-		binary := cli.binary
-		if caps, found := provider.Caps(runtime.Mode); found && caps.RequiredBinary != "" {
-			binary = caps.RequiredBinary
-		}
+	if binary := requiredBinary(provider, runtime.Mode); binary != "" {
 		if status, custom := p.RuntimeStatuses[runtime]; custom {
 			st.Binary = status.Binary
 			st.BinaryMissing = status.BinaryMissing
@@ -514,8 +518,8 @@ func resolveAdapterFrozen(runtime Runtime, p AuthProbe) AdapterStatus {
 		} else {
 			st.BinaryMissing = binary
 		}
-		if !st.Authenticated {
-			for _, lf := range cli.logins {
+		if !st.Authenticated && runtime.Mode.Kind() == "cli" {
+			for _, lf := range cliAdapters()[runtime.Provider].logins {
 				full := filepath.Join(p.Home, lf.rel)
 				if p.FileExists(full) {
 					st.Authenticated = true

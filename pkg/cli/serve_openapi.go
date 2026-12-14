@@ -87,14 +87,31 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	}
 }
 
+// ProviderConfigurationPaths describes the handlers mounted by RegisterProviderConfiguration.
+func ProviderConfigurationPaths() map[string]rpc.OpenAPIPath {
+	spec := &rpc.OpenAPISpec{}
+	addCaptainProviderTokenPaths(spec)
+	addCaptainProviderDefaultsPaths(spec)
+	return spec.Paths
+}
+
+func providerParameter(token bool) rpc.OpenAPIParameter {
+	var names []any
+	for _, p := range api.Providers() {
+		if caps, ok := p.Caps(api.ModeAPI); token && (!ok || caps.Keyless) {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return rpc.OpenAPIParameter{Name: "provider", In: "path", Required: true,
+		Schema: &rpc.OpenAPISchema{Type: "string", Enum: names}}
+}
+
 func addCaptainProviderTokenPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(true)
 	tokenSchema := &rpc.OpenAPISchema{Type: "string", Format: "password", Extensions: map[string]any{"writeOnly": true}}
 	request := func(required bool) *rpc.OpenAPIRequestBody {
 		schema := &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{"token": tokenSchema}}
@@ -136,21 +153,18 @@ func addCaptainProviderDefaultsPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(false)
 	stringField := func() *rpc.OpenAPISchema { return &rpc.OpenAPISchema{Type: "string"} }
 	defaultsRequest := &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
 		"application/json": {Schema: &rpc.OpenAPISchema{
-			Type: "object", Required: []string{"agent", "model", "effort"},
-			Properties: map[string]*rpc.OpenAPISchema{"agent": stringField(), "model": stringField(), "effort": stringField()},
+			Type: "object", Required: []string{"mode", "model", "effort"},
+			Properties: map[string]*rpc.OpenAPISchema{"mode": stringField(), "model": stringField(), "effort": stringField(), "makeDefault": {Type: "boolean"}},
 		}},
 	}}
 	defaultsResponse := &rpc.OpenAPISchema{
-		Type: "object", Required: []string{"provider", "agent", "model", "effort", "active"},
+		Type: "object", Required: []string{"provider", "mode", "model", "effort", "active"},
 		Properties: map[string]*rpc.OpenAPISchema{
-			"provider": stringField(), "agent": stringField(), "model": stringField(),
+			"provider": stringField(), "mode": stringField(), "model": stringField(),
 			"effort": stringField(), "active": {Type: "boolean"},
 		},
 	}
