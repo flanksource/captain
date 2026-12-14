@@ -145,6 +145,7 @@ func overviewFromSummary(summary database.SessionListSummary) database.SessionOv
 
 // recordFromOverview projects one overview row to the SessionRecord wire shape.
 func recordFromOverview(overview database.SessionOverview) SessionRecord {
+	overview = overview.UTC()
 	metadata := session.DecodeMetadata(overview.Metadata)
 	path := stringOr(overview.HistoryFile, stringOr(overview.Path, ""))
 	id := stringOr(overview.ProviderSessionID, overview.ID.String())
