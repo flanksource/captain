@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/flanksource/commons/xdg"
 )
 
 // SchemaVersion is the version stamped on every state file this package writes.
@@ -157,14 +159,7 @@ type Store struct {
 // DefaultDir is $XDG_CACHE_HOME/captain/session, else the OS user cache
 // directory's captain/session.
 func DefaultDir() (string, error) {
-	cache := os.Getenv("XDG_CACHE_HOME")
-	if cache == "" {
-		var err error
-		if cache, err = os.UserCacheDir(); err != nil {
-			return "", fmt.Errorf("resolving session state directory: %w", err)
-		}
-	}
-	return filepath.Join(cache, "captain", "session"), nil
+	return xdg.CacheDir("captain", "session")
 }
 
 // Load reads a session's state. A session with no file yet wraps os.ErrNotExist.
