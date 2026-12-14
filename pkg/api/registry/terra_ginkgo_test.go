@@ -30,7 +30,7 @@ var _ = Describe("GPT-6.1 Terra", func() {
 		Expect(entry.Preferred).To(BeTrue())
 		Expect(entry.ContextWindow).To(Equal(1_050_000))
 		Expect(entry.Reasoning).To(BeTrue())
-		Expect(entry.Temperature).To(BeFalse())
+		Expect(entry.Temperature).To(BeTrue())
 		Expect(entry.SupportedEfforts).To(Equal([]Effort{EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}))
 		Expect(entry.DefaultEffort).To(Equal(EffortMedium))
 		price, ok := CostFor("terra")

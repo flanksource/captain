@@ -265,7 +265,10 @@ func generateModels(data []byte, patches map[string]json.RawMessage) ([]generate
 			}
 			return models[i].ReleaseDate > models[j].ReleaseDate
 		}
-		return providerRank(models[i].Provider) < providerRank(models[j].Provider)
+		if ri, rj := providerRank(models[i].Provider), providerRank(models[j].Provider); ri != rj {
+			return ri < rj
+		}
+		return models[i].Provider < models[j].Provider
 	})
 	return models, nil
 }
