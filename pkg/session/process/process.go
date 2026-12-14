@@ -31,12 +31,7 @@ type Agent struct {
 }
 
 func Discover(ctx context.Context) ([]Agent, error) {
-	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
-		Environment: &clickyprocess.EnvironmentOptions{
-			Keys:     []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID"},
-			Prefixes: []string{"CMUX_", "AGENT_BROWSER_"},
-		},
-	})
+	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +40,10 @@ func Discover(ctx context.Context) ([]Agent, error) {
 	for _, agent := range agents {
 		pids = append(pids, agent.PID)
 	}
+	snapshot.PopulateEnvironments(ctx, pids, clickyprocess.EnvironmentOptions{
+		Keys:     []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CONFIG_DIR", "CODEX_THREAD_ID", "CODEX_HOME"},
+		Prefixes: []string{"CMUX_", "AGENT_BROWSER_"},
+	})
 	snapshot.PopulateWorkingDirectories(ctx, pids)
 	return FromSnapshot(snapshot), nil
 }
@@ -80,21 +79,29 @@ func agentFrom(process clickyprocess.Process, source string) Agent {
 
 func Source(command string) string {
 	lower := strings.ToLower(command)
-	switch executableName(lower) {
-	// cmux hook helpers ("cmux hooks claude spool-forwarder") inherit their
-	// agent's session environment; counting them would bind a second live
-	// process to that session.
-	case "captain", "ctop", "claude-manager", "cmux":
+	fields := strings.Fields(lower)
+	if len(fields) == 0 || strings.Contains(fields[0], "claude.app/") || strings.Contains(fields[0], "codex.app/") {
 		return ""
 	}
-	if strings.Contains(lower, "claude.app") || strings.Contains(lower, "codex.app") {
-		return ""
+	name := strings.TrimSuffix(executableName(lower), ".exe")
+	if name == "node" || name == "bun" {
+		if len(fields) < 2 {
+			return ""
+		}
+		script := strings.Trim(fields[1], `"'`)
+		switch {
+		case strings.HasSuffix(script, "/@anthropic-ai/claude-code/cli.js"), filepath.Base(script) == "claude":
+			name = "claude"
+		case strings.HasSuffix(script, "/@openai/codex/bin/codex.js"), filepath.Base(script) == "codex":
+			name = "codex"
+		default:
+			return ""
+		}
 	}
-	if commandNameMatches(lower, "claude") {
+	switch {
+	case name == "claude":
 		return "claude"
-	}
-	if strings.Contains(lower, "codex-darwin") || strings.Contains(lower, "codex-linux") ||
-		strings.Contains(lower, "codex-win") || commandNameMatches(lower, "codex") {
+	case name == "codex", strings.HasPrefix(name, "codex-darwin-"), strings.HasPrefix(name, "codex-linux-"), strings.HasPrefix(name, "codex-win"):
 		if commandNameMatches(lower, "mcp-server") || commandNameMatches(lower, "app-server") {
 			return ""
 		}
