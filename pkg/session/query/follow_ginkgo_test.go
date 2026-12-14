@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -218,9 +219,21 @@ func nextEvent(events <-chan FollowEvent) FollowEvent {
 		Expect(event.Err).NotTo(HaveOccurred())
 		return event
 	case <-time.After(followWait):
-		Fail(fmt.Sprintf("no follow event within %s", followWait))
+		Fail(fmt.Sprintf("no follow event within %s%s", followWait, currentStep()))
 		return FollowEvent{}
 	}
+}
+
+// currentStep names the spec's latest By step, so a timeout in a shared
+// helper says which step of the spec was waiting.
+func currentStep() string {
+	events := CurrentSpecReport().SpecEvents
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].SpecEventType == types.SpecEventByStart {
+			return " (step: " + events[i].Message + ")"
+		}
+	}
+	return ""
 }
 
 func expectNoMessage(events <-chan FollowEvent) {
