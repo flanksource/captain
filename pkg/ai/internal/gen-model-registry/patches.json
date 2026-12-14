@@ -54,7 +54,7 @@
   "claude-haiku-4-5": {
     "preferred": false
   },
-  "gpt-6.2-astra": {
+  "gpt-6.3-astra": {
     "preferred": true,
     "availability": ["api", "cli", "agent", "cmux"],
     "priority": 2,
@@ -77,6 +77,12 @@
     "preferred": false,
     "availability": ["api", "cli", "agent", "cmux"],
     "defaultEffort": "medium",
+    "aliases": null
+  },
+  "gpt-6.2-astra": {
+    "preferred": false,
+    "availability": ["api", "cli", "agent", "cmux"],
+    "priority": 0,
     "aliases": null
   },
   "gpt-6-sol": {
@@ -157,9 +163,17 @@
     "preferred": true,
     "priority": 1
   },
-  "gemini-4-argon": {
+  "gemini-4-carbon": {
     "preferred": true,
     "priority": 2
+  },
+  "gemini-4-neon": {
+    "preferred": true,
+    "priority": 3
+  },
+  "gemini-4-hydrogen": {
+    "preferred": true,
+    "priority": 4
   },
   "gemini-2.5-pro": {
     "preferred": false
@@ -201,9 +215,41 @@
     "priority": 1
   },
   "claude-sonnet-4-5": {
+    "provider": "anthropic",
+    "family": "sonnet",
+    "version": "4.5",
+    "label": "Claude Sonnet 4.5 (latest)",
+    "releaseDate": "2025-09-29",
+    "reasoning": true,
+    "temperature": true,
+    "contextWindow": 200000,
+    "cost": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75 },
+    "inputMediaTypes": ["image/*", "application/pdf"],
     "supersededBy": "claude-sonnet-4-6"
   },
+  "gpt-5": {
+    "provider": "openai",
+    "family": "gpt",
+    "version": "5",
+    "label": "GPT-5",
+    "releaseDate": "2025-08-07",
+    "reasoning": true,
+    "contextWindow": 400000,
+    "cost": { "input": 1.25, "output": 10, "cacheRead": 0.125 },
+    "inputMediaTypes": ["image/*"],
+    "supportedEfforts": ["low", "medium", "high"]
+  },
   "claude-sonnet-4-5-20250929": {
+    "provider": "anthropic",
+    "family": "sonnet",
+    "version": "4.5-20250929",
+    "label": "Claude Sonnet 4.5",
+    "releaseDate": "2025-09-29",
+    "reasoning": true,
+    "temperature": true,
+    "contextWindow": 200000,
+    "cost": { "input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75 },
+    "inputMediaTypes": ["image/*", "application/pdf"],
     "supersededBy": "claude-sonnet-4-6"
   }
 }

@@ -53,6 +53,24 @@ func TestApplyPatchesAddsNewEntry(t *testing.T) {
 	}
 }
 
+func TestGenerateModelsOrdersUnrankedProvidersByName(t *testing.T) {
+	catalog := []byte(`{"anthropic":{"models":{}},"openai":{"models":{}},"google":{"models":{}},"deepseek":{"models":{}}}`)
+	patches := map[string]json.RawMessage{
+		"zeta-tool":  json.RawMessage(`{"provider": "zeta", "family": "zeta", "label": "Zeta"}`),
+		"alpha-tool": json.RawMessage(`{"provider": "alpha", "family": "alpha", "label": "Alpha"}`),
+	}
+	// Map iteration order varies between runs, so repeat to catch an unstable tie.
+	for range 20 {
+		models, err := generateModels(catalog, patches)
+		if err != nil {
+			t.Fatalf("generateModels: %v", err)
+		}
+		if len(models) != 2 || models[0].ID != "alpha-tool" || models[1].ID != "zeta-tool" {
+			t.Fatalf("models = %+v, want alpha-tool then zeta-tool", models)
+		}
+	}
+}
+
 func TestApplyPatchesNullRemovesEntry(t *testing.T) {
 	out := map[string]generatedModel{
 		"deepseek-chat":     {ID: "deepseek-chat", Provider: "deepseek", Family: "deepseek"},
