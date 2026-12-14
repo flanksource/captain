@@ -76,6 +76,9 @@ func BuildCodexFile(f string) (*Session, error) {
 	}
 	s := buildCodexSession(uses, info)
 	s.HistoryFile = f
+	if err := s.RefreshCodexTitle(); err != nil {
+		return nil, err
+	}
 	if s.Root != nil {
 		s.Root.HistoryFile = f
 	}
@@ -340,6 +343,9 @@ func (a *CodexAccumulator) Project(provisional []history.ToolUse) *Session {
 	s.Plan = plan.value()
 	s.Files = a.changedFiles(extraRead, extraWritten)
 	s.Turns = a.turns.takeDirty(provisional)
+	if err := s.RefreshCodexTitle(); err != nil {
+		codexLog.Warnf("refresh Codex title for %s: %v", s.ID, err)
+	}
 	return &s
 }
 

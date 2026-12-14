@@ -223,6 +223,10 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 	if detail.ProviderSessionID == "" {
 		detail.ProviderSessionID = item.ProviderSessionID
 	}
+	if err := detail.RefreshCodexTitle(); err != nil {
+		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
+	}
+	item.Summary.Title = firstNonEmpty(detail.Title, item.Summary.Title)
 	if err := mergeHookState(detail, hookStore); err != nil {
 		return SessionGetItem{}, err
 	}
@@ -618,6 +622,7 @@ func (i SessionGetItem) Pretty() clickyapi.Text {
 		text = text.Append("  ", "").Append(strings.ToUpper(i.Summary.Source), "text-muted")
 	}
 	for _, metadata := range []struct{ label, value string }{
+		{label: "Title", value: i.Summary.Title},
 		{label: "Provider session", value: i.ProviderSessionID},
 		{label: "Project", value: i.Summary.Project},
 		{label: "CWD", value: i.Summary.CWD},
