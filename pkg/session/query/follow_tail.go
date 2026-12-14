@@ -50,7 +50,19 @@ func startTranscriptTail(path, source string) (*transcriptTail, error) {
 }
 
 // watchNearest follows directories as the provider creates its transcript tree.
+// A directory created between the stat and the watch raises no event, so it
+// re-resolves until a pass adds nothing: every directory that exists after the
+// final pass has a watched parent that reports whatever is created in it.
 func (t *transcriptTail) watchNearest() error {
+	for {
+		added, err := t.syncWatches()
+		if err != nil || !added {
+			return err
+		}
+	}
+}
+
+func (t *transcriptTail) syncWatches() (added bool, err error) {
 	dirs := []string{filepath.Dir(t.path)}
 	if t.source == "claude" {
 		dirs = append(dirs, t.agentDir())
@@ -61,16 +73,16 @@ func (t *transcriptTail) watchNearest() error {
 			info, err := os.Stat(dir)
 			if err == nil {
 				if !info.IsDir() {
-					return fmt.Errorf("transcript directory %s is not a directory", dir)
+					return false, fmt.Errorf("transcript directory %s is not a directory", dir)
 				}
 				wanted[dir] = true
 				break
 			}
 			if !os.IsNotExist(err) {
-				return fmt.Errorf("stat %s: %w", dir, err)
+				return false, fmt.Errorf("stat %s: %w", dir, err)
 			}
 			if filepath.Dir(dir) == dir {
-				return fmt.Errorf("no existing directory above %s", t.path)
+				return false, fmt.Errorf("no existing directory above %s", t.path)
 			}
 			dir = filepath.Dir(dir)
 		}
@@ -78,7 +90,7 @@ func (t *transcriptTail) watchNearest() error {
 	for dir := range t.watched {
 		if !wanted[dir] {
 			if err := t.watcher.Remove(dir); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
-				return fmt.Errorf("unwatch %s: %w", dir, err)
+				return false, fmt.Errorf("unwatch %s: %w", dir, err)
 			}
 			delete(t.watched, dir)
 		}
@@ -86,12 +98,13 @@ func (t *transcriptTail) watchNearest() error {
 	for dir := range wanted {
 		if !t.watched[dir] {
 			if err := t.watcher.Add(dir); err != nil {
-				return fmt.Errorf("watch %s: %w", dir, err)
+				return false, fmt.Errorf("watch %s: %w", dir, err)
 			}
 			t.watched[dir] = true
+			added = true
 		}
 	}
-	return nil
+	return added, nil
 }
 
 func (t *transcriptTail) agentDir() string {
