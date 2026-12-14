@@ -1074,6 +1074,60 @@
         "user"
       ]
     },
+    "PromptMCP": {
+      "properties": {
+        "set": {
+          "type": "object"
+        },
+        "tools": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCPTool"
+          },
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptMCPTool": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        {
+          "properties": {
+            "tool": {
+              "type": "string",
+              "description": "The catalog tool this entry exposes under its own name."
+            },
+            "set": {
+              "type": "object",
+              "description": "Arguments pinned on every call and hidden from the input schema."
+            },
+            "permission": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ]
+            },
+            "description": {
+              "type": "string",
+              "description": "Description the agent sees in place of the catalog's."
+            }
+          },
+          "additionalProperties": false,
+          "type": "object"
+        }
+      ],
+      "description": "A policy for the catalog tool of the same name, or an alias of a catalog tool."
+    },
     "ResourcePolicies": {
       "oneOf": [
         {
@@ -1492,6 +1546,12 @@
         "setup": {
           "$ref": "#/$defs/Setup"
         },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCP"
+          },
+          "type": "object"
+        },
         "sandbox": {
           "$ref": "#/$defs/SandboxRef"
         },
@@ -1511,6 +1571,9 @@
           "additionalProperties": {
             "type": "string"
           },
+          "type": "object"
+        },
+        "variables": {
           "type": "object"
         },
         "name": {
