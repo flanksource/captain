@@ -223,12 +223,19 @@ SELECT
   COALESCE(execution_stats.execution_run_count, 0) AS execution_run_count
 FROM public.captain_sessions s
 JOIN public.captain_session_overview_selections sel ON sel.id = s.id
+-- A session's messages live in the transcript store once its pointer row names
+-- a generation, which records the counts; until then they are legacy rows.
 LEFT JOIN LATERAL (
   SELECT
-    count(*)::bigint AS message_count,
-    COALESCE(sum(public.captain_message_tool_call_count(m.parts)), 0)::bigint AS tool_call_count
-  FROM public.captain_messages m
-  WHERE m.session_id = s.id
+    COALESCE(t.message_count, (
+      SELECT count(*) FROM public.captain_messages m WHERE m.session_id = s.id
+    ))::bigint AS message_count,
+    COALESCE(t.tool_call_count, (
+      SELECT COALESCE(sum(public.captain_message_tool_call_count(m.parts)), 0)
+      FROM public.captain_messages m WHERE m.session_id = s.id
+    ))::bigint AS tool_call_count
+  FROM (SELECT 1) AS one
+  LEFT JOIN public.captain_session_transcripts t ON t.session_id = s.id AND t.generation <> ''
 ) message_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS event_count

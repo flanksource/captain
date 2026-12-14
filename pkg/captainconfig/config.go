@@ -27,7 +27,24 @@ type Config struct {
 	Runtime     RuntimeDefaults    `yaml:"runtime,omitempty"`
 	Chat        ChatDefaults       `yaml:"chat,omitempty"`
 	Verify      VerifyDefaults     `yaml:"verify,omitempty"`
+	Sessions    SessionDefaults    `yaml:"sessions,omitempty"`
 }
+
+// SessionDefaults is the sessions block of ~/.captain.yaml.
+type SessionDefaults struct {
+	Storage SessionStorage `yaml:"storage,omitempty"`
+}
+
+// SessionStorage names where session transcripts are kept: a directory
+// (file:///path) or an S3-compatible bucket (s3://bucket/prefix?region=...).
+// Every host that writes or reads the same Captain database must name the same
+// store. Empty keeps them under the user's data directory.
+type SessionStorage struct {
+	URL string `yaml:"url,omitempty"`
+}
+
+// IsZero lets yaml omit an empty sessions block.
+func (s SessionDefaults) IsZero() bool { return s.Storage.URL == "" }
 
 // VerifyDefaults is the verify block of ~/.captain.yaml: how this host runs the
 // parts of a workflow's verification captain does not implement itself.

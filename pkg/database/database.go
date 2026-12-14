@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/migrations"
+	"github.com/flanksource/captain/pkg/objectstore"
 	commonsdb "github.com/flanksource/commons-db/db"
 	commonsmigrate "github.com/flanksource/commons-db/migrate"
 	"gorm.io/gorm"
@@ -26,6 +27,7 @@ type openOptions struct {
 	migrate      bool
 	schema       string
 	maxOpenConns int
+	transcripts  objectstore.Store
 }
 
 // WithDSN selects the PostgreSQL connection string.
@@ -66,6 +68,9 @@ type DB struct {
 	schema string
 	// root is the handle a transaction was opened on; nil outside one.
 	root *DB
+	// transcripts is the transcript store WithTranscriptStore selected; nil
+	// uses the process default (see SetDefaultTranscriptStore).
+	transcripts *transcriptStore
 }
 
 // Root is the handle this one's transaction was opened on, or db itself
@@ -124,8 +129,12 @@ func open(ctx context.Context, deps dependencies, optionFns ...Option) (*DB, err
 			return nil, err
 		}
 	}
+	var transcripts *transcriptStore
+	if options.transcripts != nil {
+		transcripts = newTranscriptStore(options.transcripts)
+	}
 	if options.gorm != nil {
-		return &DB{gorm: options.gorm, schema: options.schema}, nil
+		return &DB{gorm: options.gorm, schema: options.schema, transcripts: transcripts}, nil
 	}
 
 	scopedDSN := dsn
@@ -153,7 +162,7 @@ func open(ctx context.Context, deps dependencies, optionFns ...Option) (*DB, err
 		sqlDB.SetMaxOpenConns(options.maxOpenConns)
 		sqlDB.SetMaxIdleConns(options.maxOpenConns)
 	}
-	return &DB{gorm: gormDB, owned: true, schema: options.schema}, nil
+	return &DB{gorm: gormDB, owned: true, schema: options.schema, transcripts: transcripts}, nil
 }
 
 // Use wraps an already migrated shared GORM pool. The returned handle does not

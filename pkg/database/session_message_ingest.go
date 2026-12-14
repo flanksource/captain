@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
@@ -47,24 +48,31 @@ func (db *DB) upsertTurnCalls(ctx context.Context, calls []modelCallRecord) erro
 	return nil
 }
 
+// insertMessages writes ingested messages to the session's transcript. A
+// message is keyed by its sequence (its line in the provider's file): a known
+// sequence converges to the new content and keeps its id, and a new sequence
+// whose provider message id another sequence already holds is skipped, as the
+// unique keys of the legacy captain_messages table did.
 func (db *DB) insertMessages(ctx context.Context, sessionID uuid.UUID, turnIDs map[int]uuid.UUID, messages []IngestMessage) error {
-	records := make([]messageRecord, 0, len(messages))
+	if len(messages) == 0 {
+		return nil
+	}
+	incoming := make([]transcriptRecord, 0, len(messages))
 	for _, message := range messages {
 		parts := message.PartsJSON
 		if len(parts) == 0 {
 			parts = []byte("[]")
 		}
-		parts, err := sanitizePostgresJSON(parts)
-		if err != nil {
-			return fmt.Errorf("insert Captain message seq %d parts: %w", message.Sequence, err)
+		if !json.Valid(parts) {
+			return fmt.Errorf("insert Captain message seq %d parts: invalid JSON", message.Sequence)
 		}
-		raw, err := sanitizePostgresJSON(message.RawJSON)
-		if err != nil {
-			return fmt.Errorf("insert Captain message seq %d raw: %w", message.Sequence, err)
+		if len(message.RawJSON) > 0 && !json.Valid(message.RawJSON) {
+			return fmt.Errorf("insert Captain message seq %d raw: invalid JSON", message.Sequence)
 		}
-		record := messageRecord{
-			ID: uuid.New(), SessionID: sessionID, ProviderMessageID: nullableTrimmed(message.ProviderMessageID),
-			Sequence: message.Sequence, Role: strings.TrimSpace(message.Role), Parts: parts, Raw: raw, OccurredAt: message.OccurredAt,
+		record := transcriptRecord{
+			ProviderMessageID: nullableTrimmed(message.ProviderMessageID), Sequence: message.Sequence,
+			Role: strings.TrimSpace(message.Role), Parts: compactJSON(parts), Raw: compactJSON(message.RawJSON),
+			OccurredAt: message.OccurredAt,
 		}
 		if message.SourceLine > 0 {
 			line := message.SourceLine
@@ -75,50 +83,29 @@ func (db *DB) insertMessages(ctx context.Context, sessionID uuid.UUID, turnIDs m
 				record.TurnID = &turnID
 			}
 		}
-		records = append(records, record)
+		incoming = append(incoming, record)
 	}
-	if len(records) == 0 {
-		return nil
-	}
-	err := db.gorm.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		CreateInBatches(&records, ingestBatchSize).Error
-	if err != nil {
-		return fmt.Errorf("insert %d Captain messages: %w", len(records), err)
-	}
-	return db.convergeMessages(ctx, records)
-}
-
-func (db *DB) convergeMessages(ctx context.Context, records []messageRecord) error {
-	const columns = "role, parts, raw, turn_id, source_line, occurred_at"
-	for start := 0; start < len(records); start += ingestBatchSize {
-		batch := records[start:min(start+ingestBatchSize, len(records))]
-		rows := make([]string, 0, len(batch))
-		args := make([]any, 0, len(batch)*8)
-		for _, record := range batch {
-			rows = append(rows, "(?::uuid,?::bigint,?::text,?::jsonb,?::jsonb,?::uuid,?::bigint,?::timestamptz)")
-			args = append(args, record.SessionID, record.Sequence, record.Role,
-				jsonbArg(record.Parts), jsonbArg(record.Raw), record.TurnID, record.SourceLine, record.OccurredAt)
+	return db.updateTranscript(ctx, sessionID, func(state *transcriptState, now time.Time) ([]transcriptRecord, error) {
+		var written []transcriptRecord
+		for _, record := range incoming {
+			if existing, ok := state.bySequence[record.Sequence]; ok {
+				record.ID, record.RecordedAt, record.ProviderMessageID = existing.ID, existing.RecordedAt, existing.ProviderMessageID
+				if existing.sameContent(record) {
+					continue
+				}
+			} else {
+				if record.ProviderMessageID != nil {
+					if _, taken := state.byProviderID(*record.ProviderMessageID); taken {
+						continue
+					}
+				}
+				record.ID, record.RecordedAt = uuid.New(), now
+			}
+			state.apply(record)
+			written = append(written, record)
 		}
-		query := `UPDATE captain_messages m SET
-			role = v.role, parts = v.parts, raw = v.raw,
-			turn_id = v.turn_id, source_line = v.source_line, occurred_at = v.occurred_at
-			FROM (VALUES ` + strings.Join(rows, ",") + `)
-			AS v(session_id, sequence, ` + columns + `)
-			WHERE m.session_id = v.session_id AND m.sequence = v.sequence
-			  AND (m.` + strings.ReplaceAll(columns, ", ", ", m.") + `)
-			      IS DISTINCT FROM (v.` + strings.ReplaceAll(columns, ", ", ", v.") + `)`
-		if err := db.gorm.WithContext(ctx).Exec(query, args...).Error; err != nil {
-			return fmt.Errorf("converge %d Captain messages: %w", len(batch), err)
-		}
-	}
-	return nil
-}
-
-func jsonbArg(document []byte) any {
-	if len(document) == 0 {
-		return nil
-	}
-	return string(document)
+		return written, nil
+	})
 }
 
 func jsonbValue(value map[string]any) any {

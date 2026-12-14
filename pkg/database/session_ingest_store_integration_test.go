@@ -417,7 +417,7 @@ func TestIngestTranscriptAndReadStores(t *testing.T) {
 		assert.Equal(t, "claude", projects[0].Sources)
 	})
 
-	t.Run("JSON null characters are sanitized before jsonb persistence", func(t *testing.T) {
+	t.Run("JSON null characters survive transcript persistence", func(t *testing.T) {
 		input := testIngestBatch(modTime, 1024)
 		// Distinct prefix: the "ambiguous provider prefixes" subtest below counts
 		// exact matches for testProviderSessionID's first 8 characters.
@@ -437,13 +437,13 @@ func TestIngestTranscriptAndReadStores(t *testing.T) {
 		persisted, err := db.IngestTranscript(t.Context(), input)
 		require.NoError(t, err)
 
-		var record messageRecord
-		require.NoError(t, db.gorm.WithContext(t.Context()).First(&record, "session_id = ?", persisted.ID).Error)
+		messages, err := db.ListTranscriptMessages(t.Context(), TranscriptPage{SessionID: persisted.ID})
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
 		assert.JSONEq(t,
-			`[{"type":"text","text":"before\ufffdafter","literal":"before\\u0000after"}]`,
-			string(record.Parts),
+			`[{"type":"text","text":"before\u0000after","literal":"before\\u0000after"}]`,
+			string(messages[0].Parts),
 		)
-		assert.JSONEq(t, `{"text":"raw\ufffdvalue"}`, string(record.Raw))
 	})
 
 	t.Run("ambiguous provider prefixes list every Captain session", func(t *testing.T) {

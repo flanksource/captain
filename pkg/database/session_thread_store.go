@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -148,11 +150,46 @@ func (db *DB) ListThreadTranscriptMessages(ctx context.Context, rootID uuid.UUID
 	if rootID == uuid.Nil {
 		return nil, fmt.Errorf("%w: thread root ID is required", ErrInvalidSession)
 	}
-	var rows []TranscriptMessage
-	if err := db.gorm.WithContext(ctx).Where(threadScopePredicate, rootID, rootID, rootID).
-		Order("occurred_at NULLS LAST, session_id, sequence").Find(&rows).Error; err != nil {
+	var sessionIDs []uuid.UUID
+	if err := db.gorm.WithContext(ctx).Table("captain_sessions").Where(threadSessionScopePredicate, rootID, rootID, rootID).
+		Pluck("id", &sessionIDs).Error; err != nil {
+		return nil, fmt.Errorf("list Captain thread sessions: %w", err)
+	}
+	pointers, err := db.transcriptPointers(ctx, sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.storedTranscriptMessages(ctx, pointers)
+	if err != nil {
 		return nil, fmt.Errorf("list Captain thread transcript: %w", err)
 	}
+	var legacy []uuid.UUID
+	for _, id := range sessionIDs {
+		if _, ok := pointers[id]; !ok {
+			legacy = append(legacy, id)
+		}
+	}
+	if len(legacy) > 0 {
+		var legacyRows []TranscriptMessage
+		if err := db.gorm.WithContext(ctx).Where("session_id IN ?", legacy).Find(&legacyRows).Error; err != nil {
+			return nil, fmt.Errorf("list Captain thread transcript: %w", err)
+		}
+		rows = append(rows, legacyRows...)
+	}
+	slices.SortStableFunc(rows, func(a, b TranscriptMessage) int {
+		switch {
+		case a.OccurredAt != nil && b.OccurredAt == nil:
+			return -1
+		case a.OccurredAt == nil && b.OccurredAt != nil:
+			return 1
+		case a.OccurredAt != nil && !a.OccurredAt.Equal(*b.OccurredAt):
+			return a.OccurredAt.Compare(*b.OccurredAt)
+		}
+		if order := strings.Compare(a.SessionID.String(), b.SessionID.String()); order != 0 {
+			return order
+		}
+		return compareInt(a.Sequence, b.Sequence)
+	})
 	return rows, nil
 }
 

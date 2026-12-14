@@ -37,10 +37,9 @@ func TestSessionMetadataWriteOnceAndTurnlessMessage(t *testing.T) {
 			"type":"data-fork-seed","data":{"forkedFrom":"source"}
 		},{"type":"text","text":"seed"}]`),
 	}))
-	var turnID *uuid.UUID
-	require.NoError(t, db.Gorm().WithContext(t.Context()).Raw(`
-		SELECT turn_id FROM captain_messages
-		WHERE session_id = ? AND provider_message_id = 'fork-seed'
-	`, session.ID).Row().Scan(&turnID))
-	assert.Nil(t, turnID)
+	messages, err := db.ListTranscriptMessages(t.Context(), TranscriptPage{SessionID: session.ID})
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "fork-seed", *messages[0].ProviderMessageID)
+	assert.Nil(t, messages[0].TurnID)
 }
