@@ -14,6 +14,7 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"os"
@@ -58,8 +59,8 @@ type Server struct {
 	// ImageFiles are the files, by absolute path, every environment created starts with, as its
 	// image and the template's mounts give them.
 	ImageFiles map[string]string
-	// Placement is the actor every environment created starts as: running, unless it names a
-	// state, on the worker, pool and node it names.
+	// Placement is the actor every environment created is once it first resumes: running, unless it
+	// names a state, on the worker, pool and node it names.
 	Placement substrate.Actor
 
 	envAddr, controlAddr string
@@ -83,8 +84,16 @@ type Environment struct {
 	Dir string
 	// Created is when the environment was created, its actor's create time.
 	Created time.Time
-	// actor is its actor's state, running unless Place says otherwise, and the worker it is on.
+	// actor is its actor's state, suspended until its first resume puts it where Placement says,
+	// unless Place says otherwise, and the worker it is on.
 	actor substrate.Actor
+	// uid and version are its actor's, which UpdateActor needs as its precondition.
+	uid     string
+	version int64
+	// workerSelector are the labels of the pools its actor may resume on, as UpdateActor sets them.
+	workerSelector map[string]string
+	// resumed is whether its actor ever resumed.
+	resumed bool
 	// suspensions counts how often its actor was suspended.
 	suspensions int
 
@@ -205,6 +214,14 @@ func (s *Server) AddTemplate(atespace, name string, size substrate.Size) {
 	}
 }
 
+// SetTemplate keeps template as it is, under its metadata's atespace and name, as a template an
+// operator registered with volumes AddTemplate doesn't give.
+func (s *Server) SetTemplate(template *ateapipb.ActorTemplate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.templates[template.GetMetadata().GetAtespace()+"/"+template.GetMetadata().GetName()] = proto.Clone(template).(*ateapipb.ActorTemplate)
+}
+
 // Template returns the actor template name in atespace.
 func (s *Server) Template(atespace, name string) (*ateapipb.ActorTemplate, bool) {
 	s.mu.Lock()
@@ -261,35 +278,6 @@ type environments struct {
 	s *Server
 }
 
-func (e environments) CreateEnvironment(_ context.Context, req *ateenvv1alpha.CreateEnvironmentRequest) (*ateenvv1alpha.CreateEnvironmentResponse, error) {
-	s := e.s
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := req.GetAtespace() + "/" + req.GetId()
-	if _, ok := s.envs[key]; ok {
-		return nil, status.Errorf(codes.AlreadyExists, "environment %s already exists", key)
-	}
-	dir := filepath.Join(s.root, req.GetAtespace(), req.GetId())
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-	env := &Environment{
-		ID: req.GetId(), Atespace: req.GetAtespace(), Template: req.GetTemplate().GetName(),
-		Dir: dir, Created: time.Now(), actor: s.Placement, processes: map[string]*process{},
-	}
-	for name, content := range s.ImageFiles {
-		path := env.path(name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return nil, status.Error(codes.Internal, err.Error())
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			return nil, status.Error(codes.Internal, err.Error())
-		}
-	}
-	s.envs[key] = env
-	return &ateenvv1alpha.CreateEnvironmentResponse{}, nil
-}
-
 func (e environments) DeleteEnvironment(_ context.Context, req *ateenvv1alpha.DeleteEnvironmentRequest) (*ateenvv1alpha.DeleteEnvironmentResponse, error) {
 	s := e.s
 	s.mu.Lock()
@@ -327,6 +315,68 @@ func (e environments) GetEnvironment(_ context.Context, req *ateenvv1alpha.GetEn
 type control struct {
 	ateapipb.UnimplementedControlServer
 	s *Server
+}
+
+// CreateActor creates an environment whose actor is suspended until it is resumed, as Substrate
+// creates one, from the image files every environment starts with. An actor of a template with
+// external volumes is refused unless the call opts in to preview features.
+func (c control) CreateActor(ctx context.Context, req *ateapipb.CreateActorRequest) (*ateapipb.Actor, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	meta, template := req.GetActor().GetMetadata(), req.GetActor().GetActorTemplate()
+	key := meta.GetAtespace() + "/" + meta.GetName()
+	if _, ok := s.envs[key]; ok {
+		return nil, status.Errorf(codes.AlreadyExists, "Actor %s already exists", meta.GetName())
+	}
+	if registered, ok := s.templates[template.GetAtespace()+"/"+template.GetName()]; ok && hasExternalVolumes(registered) && !previewAllowed(ctx) {
+		return nil, status.Error(codes.InvalidArgument, "ActorTemplates with external volumes require the client to opt in to preview features")
+	}
+	dir := filepath.Join(s.root, meta.GetAtespace(), meta.GetName())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	env := &Environment{
+		ID: meta.GetName(), Atespace: meta.GetAtespace(), Template: template.GetName(),
+		Dir: dir, Created: time.Now(), actor: substrate.Actor{State: "suspended"}, uid: uuid.NewString(), version: 1,
+		processes: map[string]*process{},
+	}
+	for name, content := range s.ImageFiles {
+		path := env.path(name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	s.envs[key] = env
+	return env.actorMessage(), nil
+}
+
+// UpdateActor sets an actor's worker selector, refusing an update whose UID or version isn't the
+// stored actor's, as Substrate does.
+func (c control) UpdateActor(_ context.Context, req *ateapipb.UpdateActorRequest) (*ateapipb.Actor, error) {
+	meta := req.GetActor().GetMetadata()
+	return moveActor(c, &ateapipb.ObjectRef{Atespace: meta.GetAtespace(), Name: meta.GetName()}, func(env *Environment) error {
+		if meta.GetUid() != env.uid || meta.GetVersion() != env.version {
+			return status.Error(codes.Aborted, "concurrent update conflict, please retry")
+		}
+		env.workerSelector = maps.Clone(req.GetActor().GetWorkerSelector().GetMatchLabels())
+		env.version++
+		return nil
+	}, func(actor *ateapipb.Actor) *ateapipb.Actor { return actor })
+}
+
+// previewAllowed reports whether ctx's call opts in to Substrate's preview features.
+func previewAllowed(ctx context.Context) bool {
+	md, _ := metadata.FromIncomingContext(ctx)
+	values := md.Get("ate-preview-allowed")
+	return len(values) > 0 && values[0] == "true"
+}
+
+func hasExternalVolumes(template *ateapipb.ActorTemplate) bool {
+	return slices.ContainsFunc(template.GetVolumes(), func(volume *ateapipb.Volume) bool { return volume.GetExternal() != nil })
 }
 
 func (c control) CreateActorEgressPolicy(_ context.Context, req *ateapipb.CreateActorEgressPolicyRequest) (*ateapipb.EgressPolicy, error) {
@@ -399,15 +449,22 @@ func (c control) SuspendActor(_ context.Context, req *ateapipb.SuspendActorReque
 	})
 }
 
-// ResumeActor resumes a suspended environment's actor, running it on no worker in particular.
+// ResumeActor resumes a suspended environment's actor: the first time where Placement says, and
+// after that on no worker in particular.
 func (c control) ResumeActor(_ context.Context, req *ateapipb.ResumeActorRequest) (*ateapipb.ResumeActorResponse, error) {
 	return moveActor(c, req.GetActor(), func(env *Environment) error {
 		if env.actor.State != "suspended" {
 			return status.Errorf(codes.FailedPrecondition, "actor %s is not suspended", env.ID)
 		}
 		env.actor = substrate.Actor{State: "running"}
+		if !env.resumed {
+			env.actor = c.s.Placement
+		}
+		env.resumed = true
 		return nil
-	}, func(*ateapipb.Actor) *ateapipb.ResumeActorResponse { return &ateapipb.ResumeActorResponse{} })
+	}, func(actor *ateapipb.Actor) *ateapipb.ResumeActorResponse {
+		return &ateapipb.ResumeActorResponse{Actor: actor, Resumed: true}
+	})
 }
 
 // RevertActor returns a crashed or running environment's actor to suspended.
@@ -464,9 +521,12 @@ func (env *Environment) actorMessage() *ateapipb.Actor {
 		actorStatus.Snapshots = append(actorStatus.Snapshots, message)
 	}
 	actor := &ateapipb.Actor{
-		Metadata:      &ateapipb.ResourceMetadata{Atespace: env.Atespace, Name: env.ID, CreateTime: timestamppb.New(env.Created)},
+		Metadata:      &ateapipb.ResourceMetadata{Atespace: env.Atespace, Name: env.ID, Uid: env.uid, Version: env.version, CreateTime: timestamppb.New(env.Created)},
 		ActorTemplate: &ateapipb.ObjectRef{Atespace: env.Atespace, Name: env.Template},
 		Status:        actorStatus,
+	}
+	if len(env.workerSelector) > 0 {
+		actor.WorkerSelector = &ateapipb.Selector{MatchLabels: maps.Clone(env.workerSelector)}
 	}
 	if env.actor.SourceTag != "" {
 		actor.SourceTag = &ateapipb.ObjectRef{Atespace: env.Atespace, Name: env.actor.SourceTag}
@@ -502,8 +562,13 @@ func (c control) GetActorTemplate(_ context.Context, req *ateapipb.GetActorTempl
 }
 
 // CreateActorTemplate keeps the template with a new UID, refusing what Substrate refuses: a taken
-// name, a size without CPU or memory, and a golden egress policy without golden snapshots.
-func (c control) CreateActorTemplate(_ context.Context, req *ateapipb.CreateActorTemplateRequest) (*ateapipb.ActorTemplate, error) {
+// name, a size without CPU or memory, a golden egress policy without golden snapshots, a mount of
+// a volume the template doesn't have, and external volumes from a call that doesn't opt in to
+// preview features.
+func (c control) CreateActorTemplate(ctx context.Context, req *ateapipb.CreateActorTemplateRequest) (*ateapipb.ActorTemplate, error) {
+	if err := validVolumes(ctx, req.GetActorTemplate()); err != nil {
+		return nil, err
+	}
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -522,6 +587,24 @@ func (c control) CreateActorTemplate(_ context.Context, req *ateapipb.CreateActo
 	template.Metadata.CreateTime = timestamppb.Now()
 	s.templates[key] = template
 	return proto.Clone(template).(*ateapipb.ActorTemplate), nil
+}
+
+func validVolumes(ctx context.Context, template *ateapipb.ActorTemplate) error {
+	if hasExternalVolumes(template) && !previewAllowed(ctx) {
+		return status.Error(codes.InvalidArgument, "actor_template.volumes: external volumes require the ExternalVolumes preview gate and the client to opt in to preview features")
+	}
+	volumes := map[string]bool{}
+	for _, volume := range template.GetVolumes() {
+		volumes[volume.GetName()] = true
+	}
+	for _, container := range template.GetContainers() {
+		for _, mount := range container.GetVolumeMounts() {
+			if !volumes[mount.GetName()] {
+				return status.Errorf(codes.InvalidArgument, "container %q mounts volume %q, which the template doesn't have", container.GetName(), mount.GetName())
+			}
+		}
+	}
+	return nil
 }
 
 // ListActorTemplates lists the atespace's actor templates in name order, a page at a time.

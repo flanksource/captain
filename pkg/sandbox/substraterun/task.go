@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -23,7 +24,8 @@ import (
 type HostFor func(job remoterun.Job, src string, call remoterun.HostCall) (remoterun.Host, error)
 
 // RunTask runs the task in dir, the run's directory, with out and in as its channel to the
-// caller. It checks the task's workspace out in dir/src, runs the job there with what hostFor
+// caller. It checks the task's workspace out in dir/src, or prepares the checkout the environment
+// already holds when the task names one, runs the job there with what hostFor
 // adds, commits what the run left uncommitted, bundles what the run committed into
 // CommitsBundle, and sends the run's result last. A run that can't start sends why as its result.
 // RunTask returns the run's error, after sending it.
@@ -88,11 +90,47 @@ func prepareTask(ctx context.Context, dir string, hostFor HostFor, call remoteru
 		return task, "", remoterun.Host{}, fmt.Errorf("decode the substrate run's task: %w", err)
 	}
 	src := filepath.Join(dir, "src")
+	if task.Prepared != nil {
+		src = task.Prepared.Dir
+	}
 	host, err := hostFor(task.Job, src, call)
 	if err != nil {
 		return task, "", remoterun.Host{}, err
 	}
+	if task.Prepared != nil {
+		return task, src, host, usePreparedCheckout(ctx, *task.Prepared, task.Ref)
+	}
 	return task, src, host, checkOutWorkspace(ctx, dir, src, task.Ref)
+}
+
+// usePreparedCheckout puts the prepared checkout on a branch of its own at its commit, which ref
+// names for the run's commits to be bundled on top of, and runs its prepare command there. A
+// checkout at another commit is refused: the run would start from what its caller didn't ask for.
+func usePreparedCheckout(ctx context.Context, prepared PreparedCheckout, ref string) error {
+	head, err := gitOutput(ctx, prepared.Dir, "rev-parse", "HEAD")
+	if err != nil {
+		return fmt.Errorf("read the prepared checkout %s: %w", prepared.Dir, err)
+	}
+	if head != prepared.Commit {
+		return fmt.Errorf("the prepared checkout %s is at %s, not %s, the commit the run starts from", prepared.Dir, head, prepared.Commit)
+	}
+	if _, err := gitOutput(ctx, prepared.Dir, "update-ref", ref, head); err != nil {
+		return err
+	}
+	if _, err := gitOutput(ctx, prepared.Dir, "switch", "-q", "-C", "substrate-run", ref); err != nil {
+		return err
+	}
+	if len(prepared.Prepare) == 0 {
+		return nil
+	}
+	// The program's stdout is the run's channel to its caller, so what prepare says goes to
+	// stderr, the environment's log.
+	cmd := exec.CommandContext(ctx, prepared.Prepare[0], prepared.Prepare[1:]...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = prepared.Dir, os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("prepare the checkout %s with %s: %w", prepared.Dir, strings.Join(prepared.Prepare, " "), err)
+	}
+	return nil
 }
 
 // checkOutWorkspace checks ref out of the workspace bundle into src, on a branch of its own. It

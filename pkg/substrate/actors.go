@@ -1,11 +1,12 @@
 // Moves an environment's actor between running and its snapshots, for a caller that keeps an
 // environment alive between runs: suspending it to durable storage before its worker goes away,
-// resuming it, and reverting a crashed one to its last durable snapshot.
+// resuming it, reverting a crashed one to its last durable snapshot, and pinning where it resumes.
 package substrate
 
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	ateapipb "github.com/flanksource/captain/pkg/substrate/internal/ateapi"
 )
@@ -38,6 +39,25 @@ func (c *Client) Resume(ctx context.Context, id string) error {
 func (c *Client) Revert(ctx context.Context, id string) error {
 	if _, err := c.control.RevertActor(ctx, &ateapipb.RevertActorRequest{Actor: c.actorRef(id)}); err != nil {
 		return fmt.Errorf("revert substrate environment %s/%s to its durable snapshot: %w", c.options.Atespace, id, err)
+	}
+	return nil
+}
+
+// PinToNode narrows the worker pools the actor of environment id resumes on to those whose labels
+// match labels, from its next resume on. An actor whose external volumes live on one node is pinned
+// to that node's pool, such as {"gavel.dev/node": actor.AssignedNode} after its first resume.
+func (c *Client) PinToNode(ctx context.Context, id string, labels map[string]string) error {
+	if len(labels) == 0 {
+		return fmt.Errorf("pin substrate environment %s/%s: name the labels of the worker pools it may resume on", c.options.Atespace, id)
+	}
+	// UpdateActor needs the stored actor's UID and version as its precondition.
+	actor, err := c.control.GetActor(ctx, &ateapipb.GetActorRequest{Actor: c.actorRef(id)})
+	if err != nil {
+		return fmt.Errorf("pin substrate environment %s/%s: %w", c.options.Atespace, id, err)
+	}
+	actor.WorkerSelector = &ateapipb.Selector{MatchLabels: maps.Clone(labels)}
+	if _, err := c.control.UpdateActor(ctx, &ateapipb.UpdateActorRequest{Actor: actor}); err != nil {
+		return fmt.Errorf("pin substrate environment %s/%s to worker pools labelled %v: %w", c.options.Atespace, id, labels, err)
 	}
 	return nil
 }

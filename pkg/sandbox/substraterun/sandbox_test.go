@@ -59,6 +59,9 @@ func environment() error {
 	if err := json.Unmarshal(data, &task); err != nil {
 		return err
 	}
+	if task.Prepared != nil {
+		return reportPrepared(task)
+	}
 	fmt.Fprintln(os.Stderr, "checking out", task.Ref)
 	dir, err := os.Getwd()
 	if err != nil {
@@ -144,6 +147,17 @@ func environment() error {
 		}}
 	}
 	return serve.Send(remoterun.ResultMessage(promptrun.Result{Response: response, Passed: true}, nil))
+}
+
+// reportPrepared answers a run in a prepared workspace with the checkout its task names and whether
+// a workspace bundle came along anyway.
+func reportPrepared(task Task) error {
+	_, err := os.Stat(WorkspaceBundle)
+	report, err := json.Marshal(map[string]any{"prepared": task.Prepared, "bundle": err == nil})
+	if err != nil {
+		return err
+	}
+	return remoterun.Stdio(os.Stdout, os.Stdin).Send(remoterun.ResultMessage(promptrun.Result{Response: &api.Response{Text: string(report)}, Passed: true}, nil))
 }
 
 func git(dir string, args ...string) error {
@@ -434,6 +448,22 @@ func TestARunFromACommitStartsThereInARepositoryWithoutACheckout(t *testing.T) {
 	show, err := exec.Command("git", "-C", bare, "show", "--name-only", "--format=", worktree.Branch).CombinedOutput()
 	require.NoError(t, err, string(show))
 	assert.Equal(t, "fixed.txt\n", string(show), "the run's commit is on the branch, in the bare repository")
+}
+
+// An environment whose template mounts a prepared workspace already holds the run's checkout, so
+// only the task goes in.
+func TestARunInAPreparedWorkspaceSendsTheTaskWithoutABundle(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build without the caller's work")
+	options := in.Config.SandboxSelection.Options
+	options["ref"] = f.head
+	options["preparedWorkspace"] = "/workspace/src"
+	options["prepare"] = []any{"gavel", "runner", "prepare", "--dir", "/workspace/src"}
+
+	result, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	assert.JSONEq(t, fmt.Sprintf(`{"bundle": false, "prepared": {"dir": "/workspace/src", "commit": %q, "prepare": ["gavel", "runner", "prepare", "--dir", "/workspace/src"]}}`, f.head),
+		result.Response.Text)
 }
 
 func TestARunsOutputGoesWhereItsCallerSays(t *testing.T) {

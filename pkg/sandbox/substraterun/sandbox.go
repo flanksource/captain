@@ -46,10 +46,21 @@ const (
 )
 
 // Task is what the environment's program is handed: the run, and the ref the workspace bundle
-// carries the caller's checkout as.
+// carries the caller's checkout as, or that the prepared checkout's commit gets.
 type Task struct {
 	Job remoterun.Job `json:"job"`
 	Ref string        `json:"ref"`
+	// Prepared, when set, is the checkout the environment already holds, in place of a workspace
+	// bundle.
+	Prepared *PreparedCheckout `json:"prepared,omitempty"`
+}
+
+// PreparedCheckout is a checkout of Commit at Dir in the environment, on a volume its template
+// mounts, and the command that prepares it before the run.
+type PreparedCheckout struct {
+	Dir     string   `json:"dir"`
+	Commit  string   `json:"commit"`
+	Prepare []string `json:"prepare,omitempty"`
 }
 
 // Substrate constructs the substrate sandbox from a backend's options. It reaches no cluster:
@@ -112,16 +123,23 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	workspace, err := bundleWorkspace(ctx, repo, run, start, setupNames(spec))
-	if err != nil {
-		return promptrun.Result{}, err
+	var workspace string
+	var prepared *PreparedCheckout
+	if s.options.prepared == "" {
+		if workspace, err = bundleWorkspace(ctx, repo, run, start, setupNames(spec)); err != nil {
+			return promptrun.Result{}, err
+		}
+		defer func() { _ = os.Remove(workspace) }()
+	} else if names := setupNames(spec); len(names) > 0 {
+		return promptrun.Result{}, fmt.Errorf("substrate run %s works in the workspace prepared at %s, which holds none of what its setup names (%s)", run, s.options.prepared, strings.Join(names, ", "))
+	} else {
+		prepared = &PreparedCheckout{Dir: s.options.prepared, Commit: start.setup, Prepare: s.options.prepare}
 	}
-	defer func() { _ = os.Remove(workspace) }()
 	job := remoterun.JobFor(in, in.HostData)
 	job.Root = repo
 	// The environment is the run's boundary, so the run in it is unsandboxed.
 	job.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
-	task, err := json.Marshal(Task{Job: job, Ref: workspaceRef(run)})
+	task, err := json.Marshal(Task{Job: job, Ref: workspaceRef(run), Prepared: prepared})
 	if err != nil {
 		return promptrun.Result{}, fmt.Errorf("encode the task of substrate run %s: %w", run, err)
 	}
@@ -171,17 +189,13 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err := writeFile(ctx, env, TaskFile, bytes.NewReader(task)); err != nil {
 		return promptrun.Result{}, err
 	}
-	if err := writeBundle(ctx, env, workspace); err != nil {
-		return promptrun.Result{}, err
-	}
 	written := map[string]any{"repository": repo, "base": start.base, "commit": start.setup, "runDirectory": "created"}
 	if s.options.keep {
 		written["runDirectory"] = "reused"
 	}
-	if info, err := os.Stat(workspace); err == nil {
-		written["bundleBytes"] = info.Size()
+	if err := s.writeWorkspace(ctx, env, workspace, written, report); err != nil {
+		return promptrun.Result{}, err
 	}
-	report("workspace", "wrote the workspace at "+start.setup+" into environment "+env.ID(), written)
 	process := substrate.Process{Command: s.options.command, Cwd: RunDir, Env: s.options.env, Stdin: true, Timeout: lifetime}
 	proc, err := env.Start(ctx, process)
 	if err != nil {
@@ -458,6 +472,24 @@ func setupRefs(ctx context.Context, repo, run string, names []string) (refs, tem
 
 func writeFile(ctx context.Context, env *substrate.Env, name string, r io.Reader) error {
 	return env.WriteFile(ctx, path.Join(RunDir, name), 0o644, r)
+}
+
+// writeWorkspace writes the workspace bundle into env, unless env holds a prepared checkout, and
+// reports what the run starts from with written.
+func (s *substrateSandbox) writeWorkspace(ctx context.Context, env *substrate.Env, bundle string, written map[string]any, report func(kind, message string, data map[string]any)) error {
+	if s.options.prepared != "" {
+		written["preparedWorkspace"] = s.options.prepared
+		report("workspace", fmt.Sprintf("uses the workspace prepared at %s in environment %s, at %s", s.options.prepared, env.ID(), written["commit"]), written)
+		return nil
+	}
+	if err := writeBundle(ctx, env, bundle); err != nil {
+		return err
+	}
+	if info, err := os.Stat(bundle); err == nil {
+		written["bundleBytes"] = info.Size()
+	}
+	report("workspace", fmt.Sprintf("wrote the workspace at %s into environment %s", written["commit"], env.ID()), written)
+	return nil
 }
 
 func writeBundle(ctx context.Context, env *substrate.Env, bundle string) error {
