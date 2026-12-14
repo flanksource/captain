@@ -94,6 +94,22 @@ type SessionOverview struct {
 	ClaudeCLICostObservedAt *time.Time `gorm:"column:claude_cli_cost_observed_at" json:"claudeCliCostObservedAt,omitempty"`
 }
 
+// UTC returns the overview with every timestamp in UTC, so a row read from
+// PostgreSQL (process-local zone) equals the same row decoded from a cache.
+func (o SessionOverview) UTC() SessionOverview {
+	for _, at := range []**time.Time{
+		&o.StartedAt, &o.EndedAt, &o.LastActivityAt, &o.ProcessStartedAt, &o.ProcessSampledAt,
+		&o.LastHeartbeatAt, &o.LeaseExpiresAt, &o.ClaudeCLICostObservedAt,
+	} {
+		if *at != nil {
+			utc := (**at).UTC()
+			*at = &utc
+		}
+	}
+	o.CreatedAt, o.UpdatedAt = o.CreatedAt.UTC(), o.UpdatedAt.UTC()
+	return o
+}
+
 func (SessionOverview) TableName() string { return "captain_session_overview" }
 
 // SessionIdentityMatch is a lightweight captain_sessions row used for fast

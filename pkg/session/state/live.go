@@ -12,7 +12,7 @@ func CurrentProcess(pid int) (Process, error) {
 	if err != nil {
 		return Process{}, err
 	}
-	return Process{PID: pid, StartedAt: started}, nil
+	return Process{PID: pid, StartedAt: started.UTC()}, nil
 }
 
 // Armed reports whether the waiter is still running and inside its deadline,

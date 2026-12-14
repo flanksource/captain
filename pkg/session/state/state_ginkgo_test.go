@@ -231,6 +231,19 @@ var _ = Describe("Reap", func() {
 	})
 })
 
+var _ = Describe("CurrentProcess", func() {
+	It("records the start time in UTC so it survives a state-file round trip in any time zone", func() {
+		self, err := CurrentProcess(os.Getpid())
+		Expect(err).NotTo(HaveOccurred())
+		data, err := json.Marshal(self)
+		Expect(err).NotTo(HaveOccurred())
+		var decoded Process
+		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
+		Expect(self.StartedAt.Location()).To(Equal(time.UTC))
+		Expect(decoded).To(Equal(self))
+	})
+})
+
 var _ = Describe("SurfaceFromEnvironment", func() {
 	It("reads the cmux pane from the captured environment", func() {
 		Expect(SurfaceFromEnvironment(map[string]string{
