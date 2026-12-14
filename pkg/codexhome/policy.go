@@ -16,14 +16,19 @@ import (
 	"github.com/flanksource/captain/pkg/captainconfig"
 )
 
+func policyRuleDirs(home, cwd string) []string {
+	dirs := []string{filepath.Join(home, "rules"), filepath.FromSlash("/etc/codex/rules")}
+	for _, dir := range projectLayers(cwd) {
+		dirs = append(dirs, filepath.Join(dir, ".codex", "rules"))
+	}
+	return dirs
+}
+
 // CheckPolicy makes a malformed rule fatal before starting the thread. Codex
 // can otherwise discard the entire local policy after a single parse warning.
 func CheckPolicy(ctx context.Context, home, cwd string) error {
 	args := []string{"execpolicy", "check"}
-	dirs := []string{filepath.Join(home, "rules")}
-	for _, dir := range projectLayers(cwd) {
-		dirs = append(dirs, filepath.Join(dir, ".codex", "rules"))
-	}
+	dirs := policyRuleDirs(home, cwd)
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) && dir != dirs[0] {

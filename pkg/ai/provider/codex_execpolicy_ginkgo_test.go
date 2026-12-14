@@ -34,6 +34,14 @@ var _ = Describe("Codex command prefix denies", func() {
 		}
 	})
 
+	It("reports a missing CLI when checking a prefix deny", func(ctx SpecContext) {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		server, err := NewCodexAppServer(ai.Config{})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = server.ExecuteStream(ctx, req)
+		Expect(err).To(MatchError(ai.ErrCLINotFound))
+	})
+
 	It("accepts the rebase policy and starts a workspace-write turn with native forbidden rules", func() {
 		warnings, err := api.ValidateRuntimeSpec(req)
 		Expect(err).NotTo(HaveOccurred())

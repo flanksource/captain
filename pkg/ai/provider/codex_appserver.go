@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	osexec "os/exec"
 	"strings"
@@ -163,6 +164,9 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 			return nil, err
 		}
 		if err := codexhome.CheckPolicy(ctx, codexHome, cwd); err != nil {
+			if errors.Is(err, osexec.ErrNotFound) {
+				return nil, fmt.Errorf("%w: %w", ai.ErrCLINotFound, err)
+			}
 			return nil, fmt.Errorf("codex app-server: %w", err)
 		}
 	}
