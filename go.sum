@@ -315,8 +315,8 @@ github.com/flanksource/clicky/aichat v1.21.117 h1:LT8ywdVD6puKErNiOQs2ZiKh/s+m6d
 github.com/flanksource/clicky/aichat v1.21.117/go.mod h1:6v+XCwG0dKs6YxHLt4sCwHyI7oXTiIJ/4R9+CNHS3HI=
 github.com/flanksource/clicky/valkey v1.21.117 h1:O17uai1H4c/CE+6R1aRC/QtI02JOkl1+6ID91lAIbMs=
 github.com/flanksource/clicky/valkey v1.21.117/go.mod h1:5QnKzh1WKatNWO1nhWeKcWR2d0flt4bkOt73se2v9fI=
-github.com/flanksource/commons v1.65.0 h1:dQ58sPeE09fJEFb+suQzcR5L3C059PshbZvYt7nmgWc=
-github.com/flanksource/commons v1.65.0/go.mod h1:4VgDi5b1qw6nTvpF9OQciwudvEpnQCa7HzHt6yasGgs=
+github.com/flanksource/commons v1.67.0 h1:cdOsM3mZYMMMTs0Lw0OGXfXlhvSF+X7C4OLdaiZH86Y=
+github.com/flanksource/commons v1.67.0/go.mod h1:4VgDi5b1qw6nTvpF9OQciwudvEpnQCa7HzHt6yasGgs=
 github.com/flanksource/commons-db v0.1.127 h1:EbAWSNa69NvOnorLOrUC3aXYSaO6aGljpm6tMFzpG6o=
 github.com/flanksource/commons-db v0.1.127/go.mod h1:6IPa8DmHnDcKf0MKFSMvgCDwbxPGP4kAzcRUM26ci+8=
 github.com/flanksource/commons-db/cmd/query v0.1.127 h1:eqB+5Aug3jO5UmYZMJm4XOyKwyL0RcPvilzbjzoCBC4=
