@@ -3,12 +3,16 @@
 package substraterun
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,4 +177,75 @@ func TestARunInASetupWorktreeBringsBackItsBranch(t *testing.T) {
 	git(fetched, "fetch", "-q", filepath.Join(dir, WorkspaceBundle), ref+":"+ref)
 	git(fetched, "fetch", "-q", bundle, "HEAD:refs/heads/back")
 	assert.Equal(t, "Paris\n", git(fetched, "show", "back:answer.txt"), "the worktree's work came back")
+}
+
+// preparedTask is a run's directory whose task names checkout, a repository with one commit,
+// as the prepared workspace, at commit, or at that commit when commit is empty.
+func preparedTask(t *testing.T, commit string, prepare []string) (dir, checkout, head string) {
+	t.Setenv("HOME", t.TempDir())
+	checkout = t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "first"}} {
+		out, err := exec.Command("git", append([]string{"-C", checkout, "-c", "user.name=gavel", "-c", "user.email=gavel@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	out, err := exec.Command("git", "-C", checkout, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	head = strings.TrimSpace(string(out))
+	spec := api.Spec{Model: api.Model{Name: "claude-sonnet-5", Provider: api.Anthropic, Mode: api.ModeAgent}, Prompt: api.Prompt{User: "fix the build"}}
+	spec.SetCwd(checkout)
+	job := remoterun.JobFor(promptrun.Input{Resolved: api.ResolvedSpec{Spec: spec}, Timeout: time.Minute}, nil)
+	task, err := json.Marshal(Task{Job: job, Ref: "refs/captain/substrate/0123456789ab", Prepared: &PreparedCheckout{Dir: checkout, Commit: cmp.Or(commit, head), Prepare: prepare}})
+	require.NoError(t, err)
+	dir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, TaskFile), task, 0o644))
+	return dir, checkout, head
+}
+
+// relayTask runs dir's task with hostFor, relaying it as its caller would.
+func relayTask(t *testing.T, dir string, hostFor HostFor) (promptrun.Result, error) {
+	stdoutR, stdoutW := io.Pipe()
+	stdinR, stdinW := io.Pipe()
+	ran := make(chan error, 1)
+	go func() {
+		ran <- RunTask(t.Context(), dir, stdoutW, stdinR, hostFor)
+		_ = stdoutW.Close()
+	}()
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	_ = stdinW.Close()
+	return result, errors.Join(err, <-ran)
+}
+
+func TestARunInAPreparedCheckoutPreparesItAndRunsThere(t *testing.T) {
+	dir, checkout, head := preparedTask(t, "", []string{"sh", "-c", "echo generated > generated.txt"})
+	var src string
+	hostFor := func(_ remoterun.Job, at string, _ remoterun.HostCall) (remoterun.Host, error) {
+		src = at
+		return remoterun.Host{Provider: answering{text: "fixed"}, Hooks: []any{writesFile{path: filepath.Join(at, "hosted.txt")}}}, nil
+	}
+
+	result, err := relayTask(t, dir, hostFor)
+	require.NoError(t, err)
+
+	assert.Equal(t, "fixed", result.Response.Text)
+	assert.Equal(t, checkout, src, "the run works in the prepared checkout, not one of its own")
+	assert.NoDirExists(t, filepath.Join(dir, "src"))
+	files, err := exec.Command("git", "-C", checkout, "show", "--name-only", "--format=", "HEAD").Output()
+	require.NoError(t, err)
+	assert.Equal(t, "generated.txt\nhosted.txt\n", string(files), "what prepare and the run left comes back in the run's commit")
+	parent, err := exec.Command("git", "-C", checkout, "rev-parse", "HEAD^").Output()
+	require.NoError(t, err)
+	assert.Equal(t, head, strings.TrimSpace(string(parent)))
+	assert.FileExists(t, filepath.Join(dir, CommitsBundle))
+}
+
+func TestAPreparedCheckoutAtAnotherCommitIsRefused(t *testing.T) {
+	const want = "0123456789abcdef0123456789abcdef01234567"
+	dir, checkout, head := preparedTask(t, want, nil)
+	hostFor := func(remoterun.Job, string, remoterun.HostCall) (remoterun.Host, error) {
+		return remoterun.Host{Provider: answering{text: "fixed"}}, nil
+	}
+
+	_, err := relayTask(t, dir, hostFor)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf("the prepared checkout %s is at %s, not %s", checkout, head, want))
 }

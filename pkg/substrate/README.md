@@ -8,9 +8,15 @@ policies are set through). From another cluster, both sit behind an ingress that
 certificate (`ClientCertFile`/`ClientKeyFile`). The certificate is read on every handshake and
 `ControlTokenFile` on every call, so renewed ones are used without reconnecting.
 
-`Client.Create(Environment)` creates an environment from `Options.Template`, which sets the image it
-runs, and sets its actor's egress policy. An environment whose policy can't be set
-is deleted. Everything the policy doesn't name is denied:
+`Client.Create(Environment)` creates an environment's actor through the control plane, from
+`Environment.Template` or `Options.Template`, which sets the image it runs. The actor starts
+suspended; Create sets its egress policy, calls `Environment.BeforeResume` with the actor's UID
+when it is set, and then resumes it. Substrate creates a template's external volumes on that first
+resume, named after the UID, so a caller registers what they serve in `BeforeResume`. An
+environment any of that fails for is deleted. ate-env-api only proxies the control plane
+(`CreateEnvironment` is `CreateActor`, `DeleteEnvironment` is suspend and `DeleteActor`), so the
+environment it serves files and processes for is the same actor. Everything the policy doesn't
+name is denied:
 
 - `Egress.Passthrough`: hosts reached over TLS, passed through undecrypted;
 - `Egress.HTTP`: hosts reached in cleartext;
@@ -34,13 +40,22 @@ nothing). It waits for its exit code (`Wait`) and kills its process group (`Kill
 empty, with their state and create time. `Client.ListWorkers()` lists the workers they run on, with
 each one's pool, node, state, and capacity and allocation (CPU, memory and actor slots). `Sweep`
 deletes the environments a dead caller left behind, from the atespace's actor list. Each listed
-actor names the template it was created from.
+actor names the template it was created from, its UID, the node Substrate assigned it to
+(`AssignedNode`) and the pool labels it is pinned to (`WorkerSelector`). `PinToNode(id, labels)`
+sets those labels, which take effect on the actor's next resume: an actor whose external volumes
+live on one node is pinned to that node's pool, e.g. `{"gavel.dev/node": actor.AssignedNode}`.
 
 `Client.Template(name)` and `ListTemplates()` read the actor templates of the client's atespace,
 with each one's UID (new each time a name is created) and size (CPU and memory, which Substrate
-books against a worker and holds the actor to). `CopyTemplate(from, to, size)` creates a copy that
-runs what `from` runs at another size, without a golden snapshot: its actors boot from the image,
-at once, even right after the copy is made. A taken name is refused with `ErrTemplateExists`.
+books against a worker and holds the actor to). `CopyTemplate(from, to, CopyOptions)` creates a
+copy that runs what `from` runs at another size, and optionally another image, without a golden
+snapshot: its actors boot from the image, at once, even right after the copy is made. A taken name
+is refused with `ErrTemplateExists`. `CopyOptions.ExternalVolumes` adds CSI volumes, provisioned
+per actor from a StorageClass and mounted by every container; mount paths are checked against
+Substrate's rules first, and the call opts in to Substrate's preview features, which the cluster's
+`ExternalVolumes` gate must allow. With external volumes the copy snapshots at `FidelityVolumes`
+unless `CopyOptions.Fidelity` says otherwise, and at that fidelity the source's `durable_dir`
+volumes are dropped, so a suspend uploads nothing; one a container mounts is refused, naming it.
 `DeleteTemplate(name)` deletes one; delete only a template no actor runs, since env can't delete
 an environment whose template is gone (it suspends it first, which Substrate then refuses).
 

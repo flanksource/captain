@@ -144,6 +144,23 @@ type Environment struct {
 	// Template is the actor template it is created from, in the client's atespace; empty is the
 	// client's Options.Template.
 	Template string
+	// BeforeResume, when set, is called with the actor's UID once the actor is created, suspended
+	// and given its egress policy, and before it first resumes, which is when Substrate creates its
+	// template's external volumes: a caller registers what those volumes serve under the UID. An
+	// error deletes the actor.
+	BeforeResume func(ctx context.Context, actorUID string) error
+}
+
+// defaultTemplate is the template an environment is created from when neither it nor the
+// client's options name one, as ate-env-api defaults it.
+const defaultTemplate = "default-template"
+
+// previewHeader opts a control plane call in to Substrate's preview features, which a template
+// with external volumes, and an actor created from one, need.
+const previewHeader = "ate-preview-allowed"
+
+func withPreview(ctx context.Context) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, previewHeader, "true")
 }
 
 // TrustedCABundle is where, in an environment the gateway puts credentials into requests from,
@@ -172,38 +189,55 @@ type Env struct {
 	caBundle string
 }
 
-// Create creates environment and sets its actor's egress policy. An environment whose policy
-// can't be set is deleted, since without it the environment reaches nothing it needs.
+// Create creates environment's actor, suspended, sets its egress policy, calls its BeforeResume,
+// and resumes it. An environment any of that fails for is deleted: without its policy it reaches
+// nothing it needs, and without what BeforeResume registers its volumes can't be served.
 func (c *Client) Create(ctx context.Context, environment Environment) (*Env, error) {
 	policy, err := egressPolicy(c.options.Atespace, environment.Egress)
 	if err != nil {
 		return nil, err
 	}
-	create := &ateenvv1alpha.CreateEnvironmentRequest{Id: environment.ID, Atespace: c.options.Atespace}
-	if template := cmp.Or(environment.Template, c.options.Template); template != "" {
-		create.Template = &ateenvv1alpha.Template{Name: template, Atespace: c.options.Atespace}
-	}
 	env := &Env{client: c, id: environment.ID, credentials: environment.Egress.Credentials}
-	if _, err := c.envs.CreateEnvironment(ctx, create); err != nil {
-		return nil, fmt.Errorf("create substrate environment %s: %w", env.name(), err)
+	template := cmp.Or(environment.Template, c.options.Template, defaultTemplate)
+	actor, err := c.control.CreateActor(withPreview(ctx), &ateapipb.CreateActorRequest{Actor: &ateapipb.Actor{
+		Metadata:      &ateapipb.ResourceMetadata{Atespace: c.options.Atespace, Name: environment.ID},
+		ActorTemplate: &ateapipb.ObjectRef{Atespace: c.options.Atespace, Name: template},
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("create substrate environment %s from actor template %s: %w", env.name(), template, err)
 	}
-	if _, err := c.control.CreateActorEgressPolicy(ctx, &ateapipb.CreateActorEgressPolicyRequest{
-		Actor: &ateapipb.ObjectRef{Atespace: c.options.Atespace, Name: environment.ID}, EgressPolicy: policy,
-	}); err != nil {
-		return nil, errors.Join(
-			fmt.Errorf("set the egress policy of substrate environment %s: %w", env.name(), err),
-			env.Delete(context.WithoutCancel(ctx)),
-		)
-	}
-	if c.options.TrustBundle != "" && len(env.credentials) > 0 {
-		if err := env.trustGateway(ctx); err != nil {
-			return nil, errors.Join(
-				fmt.Errorf("trust the egress gateway in substrate environment %s: %w", env.name(), err),
-				env.Delete(context.WithoutCancel(ctx)),
-			)
-		}
+	if err := env.start(ctx, policy, actor.GetMetadata().GetUid(), environment.BeforeResume); err != nil {
+		return nil, errors.Join(err, env.Delete(context.WithoutCancel(ctx)))
 	}
 	return env, nil
+}
+
+// start takes a created environment's suspended actor, actorUID, to running: its egress policy,
+// then beforeResume, then the resume, then the egress gateway's CA when its processes need it.
+func (e *Env) start(ctx context.Context, policy *ateapipb.EgressPolicy, actorUID string, beforeResume func(context.Context, string) error) error {
+	c := e.client
+	if _, err := c.control.CreateActorEgressPolicy(ctx, &ateapipb.CreateActorEgressPolicyRequest{
+		Actor: c.actorRef(e.id), EgressPolicy: policy,
+	}); err != nil {
+		return fmt.Errorf("set the egress policy of substrate environment %s: %w", e.name(), err)
+	}
+	if beforeResume != nil {
+		if actorUID == "" {
+			return fmt.Errorf("substrate created environment %s without an actor UID for its BeforeResume", e.name())
+		}
+		if err := beforeResume(ctx, actorUID); err != nil {
+			return fmt.Errorf("prepare substrate environment %s (actor %s) before it resumes: %w", e.name(), actorUID, err)
+		}
+	}
+	if err := c.Resume(ctx, e.id); err != nil {
+		return err
+	}
+	if c.options.TrustBundle != "" && len(e.credentials) > 0 {
+		if err := e.trustGateway(ctx); err != nil {
+			return fmt.Errorf("trust the egress gateway in substrate environment %s: %w", e.name(), err)
+		}
+	}
+	return nil
 }
 
 // Open is environment, which already exists, as Create would have returned it: a caller that keeps

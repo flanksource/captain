@@ -1,12 +1,13 @@
 // Reads, lists, copies and deletes the actor templates of the client's atespace: the size each
-// template's actors boot at, and copies of one at another size and runner image that build no
-// golden snapshot.
+// template's actors boot at, and copies of one at another size and runner image, with external
+// volumes and a snapshot fidelity, that build no golden snapshot.
 package substrate
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	ateapipb "github.com/flanksource/captain/pkg/substrate/internal/ateapi"
 	"google.golang.org/grpc/codes"
@@ -58,45 +59,129 @@ func (c *Client) ListTemplates(ctx context.Context) ([]Template, error) {
 	})
 }
 
-// CopyTemplate creates template to as a copy of template from, running what it runs, at size.
-// The copy builds no golden snapshot, so its actors boot from its image; an actor asked for at
-// once boots straight away. A name another template has is refused with ErrTemplateExists.
-//
-// image, when set, is what the copy's containers run in place of from's: an ate-env template has
-// one, the guest's root filesystem, so a copy runs another release's runner on the same cluster
-// settings. Empty keeps from's image.
-func (c *Client) CopyTemplate(ctx context.Context, from, to string, size Size, image string) (Template, error) {
+// CopyOptions are what a copied template changes from the template it copies.
+type CopyOptions struct {
+	// Size is what the copy's actors boot with; both its CPU and memory are required.
+	Size Size
+	// Image, when set, is what the copy's containers run in place of the source's: an ate-env
+	// template has one, the guest's root filesystem, so a copy runs another release's runner on
+	// the same cluster settings. Empty keeps the source's image.
+	Image string
+	// ExternalVolumes are CSI volumes Substrate provisions for each of the copy's actors, on its
+	// first resume, and deletes with it; every container mounts each of them. They need the
+	// cluster's ExternalVolumes preview gate.
+	ExternalVolumes []ExternalVolume
+	// Fidelity is the most the copy's snapshots hold; zero keeps the source's, or is
+	// FidelityVolumes when ExternalVolumes are set. At FidelityVolumes the source's durable_dir
+	// volumes are dropped, so with no durable_dir a suspend uploads nothing to object storage.
+	Fidelity Fidelity
+}
+
+// ExternalVolume is a CSI volume provisioned per actor from StorageClass, a cluster-scoped
+// Kubernetes StorageClass whose driver Substrate calls, and mounted at MountPath.
+type ExternalVolume struct {
+	Name, MountPath, StorageClass string
+	CapacityBytes                 int64
+}
+
+// Fidelity is the most an actor's snapshots hold, as Substrate's preferred_fidelity sets it.
+type Fidelity int32
+
+const (
+	// FidelityVolumes snapshots only the template's durable_dir volumes.
+	FidelityVolumes = Fidelity(ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES)
+	// FidelityRootFS snapshots the root filesystem too.
+	FidelityRootFS = Fidelity(ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS)
+	// FidelityMemory snapshots memory too, so processes resume where they were.
+	FidelityMemory = Fidelity(ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY)
+)
+
+// CopyTemplate creates template to as a copy of template from, running what it runs, changed as
+// options say. The copy builds no golden snapshot, so its actors boot from its image; an actor
+// asked for at once boots straight away. A name another template has is refused with
+// ErrTemplateExists.
+func (c *Client) CopyTemplate(ctx context.Context, from, to string, options CopyOptions) (Template, error) {
+	failed := func(err error) (Template, error) {
+		return Template{}, fmt.Errorf("copy actor template %s/%s to %s: %w", c.options.Atespace, from, to, err)
+	}
+	size := options.Size
 	if size.CPUMillicores <= 0 || size.MemoryBytes <= 0 {
-		return Template{}, fmt.Errorf("copy actor template %s/%s to %s at %d millicores and %d bytes: an actor template's size needs both CPU and memory",
-			c.options.Atespace, from, to, size.CPUMillicores, size.MemoryBytes)
+		return failed(fmt.Errorf("at %d millicores and %d bytes: an actor template's size needs both CPU and memory", size.CPUMillicores, size.MemoryBytes))
 	}
 	source, err := c.getTemplate(ctx, from)
 	if err != nil {
-		return Template{}, fmt.Errorf("copy actor template %s/%s to %s: %w", c.options.Atespace, from, to, err)
+		return failed(err)
 	}
 	copied := proto.Clone(source).(*ateapipb.ActorTemplate)
 	copied.Metadata = &ateapipb.ResourceMetadata{Atespace: c.options.Atespace, Name: to}
 	copied.Status = nil
 	copied.Resources = &ateapipb.ResourceRequirements{Limits: &ateapipb.Resources{CpuMillicores: size.CPUMillicores, MemoryBytes: size.MemoryBytes}}
-	if image != "" {
+	if options.Image != "" {
 		for _, container := range copied.Containers {
-			container.Image = image
+			container.Image = options.Image
 		}
 	}
-	if copied.SnapshotConfig == nil {
-		copied.SnapshotConfig = &ateapipb.SnapshotConfig{}
+	if err := configureSnapshots(copied, options); err != nil {
+		return failed(err)
 	}
-	copied.SnapshotConfig.GoldenSnapshotConfig = &ateapipb.GoldenSnapshotConfig{Mode: ateapipb.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED}
-	// Only a golden actor runs under a golden egress policy, and Substrate refuses one without it.
-	copied.GoldenEgressPolicy = nil
+	if err := addExternalVolumes(copied, options.ExternalVolumes); err != nil {
+		return failed(err)
+	}
+	if len(options.ExternalVolumes) > 0 {
+		ctx = withPreview(ctx)
+	}
 	created, err := c.control.CreateActorTemplate(ctx, &ateapipb.CreateActorTemplateRequest{ActorTemplate: copied})
 	if status.Code(err) == codes.AlreadyExists {
-		return Template{}, fmt.Errorf("copy actor template %s/%s to %s: %w: %v", c.options.Atespace, from, to, ErrTemplateExists, err)
+		return failed(fmt.Errorf("%w: %v", ErrTemplateExists, err))
 	}
 	if err != nil {
-		return Template{}, fmt.Errorf("copy actor template %s/%s to %s: %w", c.options.Atespace, from, to, err)
+		return failed(err)
 	}
 	return templateOf(created), nil
+}
+
+// configureSnapshots disables template's golden snapshot and sets the fidelity options ask for,
+// dropping its durable_dir volumes at FidelityVolumes.
+func configureSnapshots(template *ateapipb.ActorTemplate, options CopyOptions) error {
+	if template.SnapshotConfig == nil {
+		template.SnapshotConfig = &ateapipb.SnapshotConfig{}
+	}
+	template.SnapshotConfig.GoldenSnapshotConfig = &ateapipb.GoldenSnapshotConfig{Mode: ateapipb.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED}
+	// Only a golden actor runs under a golden egress policy, and Substrate refuses one without it.
+	template.GoldenEgressPolicy = nil
+	fidelity := options.Fidelity
+	if fidelity == 0 && len(options.ExternalVolumes) > 0 {
+		fidelity = FidelityVolumes
+	}
+	if fidelity == 0 {
+		return nil
+	}
+	template.SnapshotConfig.PreferredFidelity = ateapipb.SnapshotFidelity(fidelity)
+	if fidelity == FidelityVolumes {
+		return dropDurableDirs(template)
+	}
+	return nil
+}
+
+// dropDurableDirs removes template's durable_dir volumes, which a VOLUMES snapshot would upload.
+// One a container mounts is refused: the container would lose what it keeps there.
+func dropDurableDirs(template *ateapipb.ActorTemplate) error {
+	durable := map[string]bool{}
+	for _, volume := range template.GetVolumes() {
+		if volume.GetDurableDir() != nil {
+			durable[volume.GetName()] = true
+		}
+	}
+	for _, container := range template.GetContainers() {
+		for _, mount := range container.GetVolumeMounts() {
+			if durable[mount.GetName()] {
+				return fmt.Errorf("container %q mounts durable_dir volume %q at %s, which VOLUMES fidelity would upload to object storage on every suspend; unmount it or use another fidelity",
+					container.GetName(), mount.GetName(), mount.GetMountPath())
+			}
+		}
+	}
+	template.Volumes = slices.DeleteFunc(template.Volumes, func(volume *ateapipb.Volume) bool { return durable[volume.GetName()] })
+	return nil
 }
 
 // DeleteTemplate deletes the client's atespace's template name. An environment created from it

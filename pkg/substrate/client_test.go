@@ -80,6 +80,49 @@ func TestCreateDeletesTheEnvironmentWhenItsPolicyIsRefused(t *testing.T) {
 	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted(), "an environment without its policy is never left behind")
 }
 
+// A caller whose template mounts external volumes registers what they serve under the actor's UID
+// before the first resume, which is when Substrate creates them.
+func TestCreateCallsBeforeResumeWithTheSuspendedActorsUID(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server)
+	var seen substrate.Actor
+	var hasPolicy bool
+
+	_, err := client.Create(ctx, substrate.Environment{
+		ID: "run-1",
+		BeforeResume: func(ctx context.Context, actorUID string) error {
+			actor, err := client.GetActor(ctx, "run-1")
+			seen = actor
+			_, hasPolicy = server.Policy("ate-env", "run-1")
+			assert.Equal(t, actor.UID, actorUID)
+			return err
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "suspended", seen.State, "the hook runs before the actor first resumes")
+	assert.NotEmpty(t, seen.UID)
+	assert.True(t, hasPolicy, "the actor has its egress policy before it ever runs")
+	after, err := client.GetActor(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, "running", after.State, "Create resumes the actor once the hook returns")
+	assert.Equal(t, seen.UID, after.UID)
+}
+
+func TestCreateDeletesTheActorWhenBeforeResumeFails(t *testing.T) {
+	server := substratetest.Start(t)
+
+	_, err := dial(t, server).Create(testContext(t), substrate.Environment{
+		ID:           "run-1",
+		BeforeResume: func(context.Context, string) error { return errors.New("the workspace controller is down") },
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the workspace controller is down")
+	assert.Contains(t, err.Error(), "ate-env/run-1")
+	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted(), "an actor whose hook failed is never resumed or left behind")
+}
+
 func TestFilesGoInAndOutAndTheProcessRunsOnThem(t *testing.T) {
 	server := substratetest.Start(t)
 	ctx := testContext(t)

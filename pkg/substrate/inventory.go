@@ -15,6 +15,9 @@ import (
 type Actor struct {
 	Atespace string `json:"atespace"`
 	Name     string `json:"name"`
+	// UID is new each time an actor of this name is created; Substrate names the actor's external
+	// volumes after it.
+	UID string `json:"uid,omitempty"`
 	// Template is the name of the actor template the actor was created from, in its atespace;
 	// empty when Substrate doesn't say.
 	Template string `json:"template,omitempty"`
@@ -33,6 +36,9 @@ type Actor struct {
 	// AssignedNode is the node Substrate assigned the actor to, which it keeps while suspended so
 	// it resumes where its snapshot is.
 	AssignedNode string `json:"assignedNode,omitempty"`
+	// WorkerSelector are the labels of the worker pools the actor may resume on, as PinToNode
+	// sets them; empty when it may resume on any of its template's.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
 	// WorkerPod and WorkerNamespace are the Kubernetes pod of the worker the actor runs on, and its
 	// namespace; SandboxRuntime is the sandbox class it runs in, such as gvisor or microvm.
 	WorkerPod       string `json:"workerPod,omitempty"`
@@ -114,9 +120,10 @@ func actorOf(actor *ateapipb.Actor) Actor {
 	metadata, status := actor.GetMetadata(), actor.GetStatus()
 	assignment := status.GetWorkerAssignment()
 	read := Actor{
-		Atespace: metadata.GetAtespace(), Name: metadata.GetName(), Template: actor.GetActorTemplate().GetName(),
-		State:  stateName(status.GetState().String(), "ACTOR_STATE_"),
-		Worker: assignment.GetWorker().GetName(), Pool: assignment.GetWorkerPool(), Node: assignment.GetNodeName(),
+		Atespace: metadata.GetAtespace(), Name: metadata.GetName(), UID: metadata.GetUid(), Template: actor.GetActorTemplate().GetName(),
+		WorkerSelector: actor.GetWorkerSelector().GetMatchLabels(),
+		State:          stateName(status.GetState().String(), "ACTOR_STATE_"),
+		Worker:         assignment.GetWorker().GetName(), Pool: assignment.GetWorkerPool(), Node: assignment.GetNodeName(),
 		Crash:        status.GetCrash().GetMessage(),
 		AssignedNode: status.GetAssignedNode(), WorkerPod: assignment.GetWorkerPod(), WorkerNamespace: assignment.GetWorkerNamespace(),
 		SandboxRuntime: assignment.GetSandboxRuntime().GetSandboxClass(), Generation: int(status.GetLastAssignedGeneration()),

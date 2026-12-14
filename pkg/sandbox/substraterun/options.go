@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -50,6 +51,12 @@ type backendOptions struct {
 	// Env is a run's own variables for the environment's program, such as a host's run token. It
 	// is set on the process alone, never written into the environment's files.
 	Env map[string]string `json:"env"`
+	// PreparedWorkspace is where, in the environment, a checkout of Ref already is, on a volume
+	// its template mounts, so no workspace bundle goes in: the run works in that checkout.
+	PreparedWorkspace string `json:"preparedWorkspace"`
+	// Prepare is a command the environment's program runs in the prepared workspace before the
+	// run, such as one that installs what the checkout's tests need.
+	Prepare []string `json:"prepare"`
 }
 
 // credentialOptions names a model key the egress gateway injects, and the URI the cluster's
@@ -100,6 +107,11 @@ type options struct {
 	env map[string]string
 	// branch is the branch the run's commits come back on; empty names it after the run.
 	branch string
+	// prepared is where the environment's checkout of ref already is; empty bundles the
+	// workspace into the environment.
+	prepared string
+	// prepare runs in the prepared checkout before the run.
+	prepare []string
 }
 
 // defaultMaxLifetime is a backend's maxLifetime when it sets none.
@@ -159,6 +171,12 @@ func decode(raw map[string]any) (options, error) {
 		return options{}, fmt.Errorf("environment %q must be lowercase letters, digits and '-', starting with a letter", in.Environment)
 	case in.KeepEnvironment && in.Environment == "":
 		return options{}, errors.New("keepEnvironment names no environment: set environment to the one the caller keeps")
+	case in.PreparedWorkspace != "" && in.Ref == "":
+		return options{}, errors.New("preparedWorkspace needs ref: the prepared checkout is of a commit, so the caller's uncommitted work can't reach it")
+	case in.PreparedWorkspace != "" && !path.IsAbs(in.PreparedWorkspace):
+		return options{}, fmt.Errorf("preparedWorkspace %q must be an absolute path in the environment", in.PreparedWorkspace)
+	case len(in.Prepare) > 0 && in.PreparedWorkspace == "":
+		return options{}, errors.New("prepare runs in the prepared workspace, which preparedWorkspace names")
 	}
 	maxLifetime := defaultMaxLifetime
 	if in.MaxLifetime != "" {
@@ -183,6 +201,8 @@ func decode(raw map[string]any) (options, error) {
 		maxLifetime: maxLifetime,
 		env:         in.Env,
 		branch:      in.Branch,
+		prepared:    in.PreparedWorkspace,
+		prepare:     in.Prepare,
 	}
 	if out.client.Atespace == "" {
 		out.client.Atespace = "ate-env"

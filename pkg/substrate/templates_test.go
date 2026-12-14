@@ -4,6 +4,7 @@ package substrate_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/flanksource/captain/pkg/substrate"
@@ -43,7 +44,7 @@ func TestCopyTemplateKeepsTheSpecAtItsSizeWithoutAGoldenSnapshot(t *testing.T) {
 	ctx := testContext(t)
 	size := substrate.Size{CPUMillicores: 1000, MemoryBytes: 2 << 30}
 
-	copied, err := client.CopyTemplate(ctx, "gavel-runner", "gavel-org-1", size, "")
+	copied, err := client.CopyTemplate(ctx, "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: size})
 	require.NoError(t, err)
 	assert.Equal(t, "gavel-org-1", copied.Name)
 	assert.Equal(t, size, copied.Size)
@@ -71,7 +72,7 @@ func TestCopyTemplateRunsTheImageItIsGiven(t *testing.T) {
 	server.AddTemplate("ate-env", "gavel-runner", runnerSize)
 	const image = "ghcr.io/flanksource/gavel-runner@sha256:8c91"
 
-	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", runnerSize, image)
+	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: runnerSize, Image: image})
 	require.NoError(t, err)
 
 	base, _ := server.Template("ate-env", "gavel-runner")
@@ -88,12 +89,91 @@ func TestCopyTemplateRunsTheImageItIsGiven(t *testing.T) {
 	assert.Equal(t, base.GetContainers()[0].GetImage(), unchanged.GetContainers()[0].GetImage(), "the template copied from keeps its image")
 }
 
+var workspaceVolumes = []substrate.ExternalVolume{
+	{Name: "workspace", MountPath: "/workspace", StorageClass: "gavel-workspace", CapacityBytes: 20 << 30},
+	{Name: "cache", MountPath: "/home/runner/.cache", StorageClass: "gavel-cache", CapacityBytes: 50 << 30},
+}
+
+// withDurableDir adds a durable_dir volume to atespace's template name, mounted by its guest at
+// mountPath, or by no container when mountPath is empty.
+func withDurableDir(t *testing.T, server *substratetest.Server, name, volume, mountPath string) {
+	t.Helper()
+	template, ok := server.Template("ate-env", name)
+	require.True(t, ok)
+	template.Volumes = append(template.Volumes, &ateapipb.Volume{Name: volume, DurableDir: &ateapipb.DurableDirVolumeSource{}})
+	if mountPath != "" {
+		guest := template.Containers[0]
+		guest.VolumeMounts = append(guest.VolumeMounts, &ateapipb.VolumeMount{Name: volume, MountPath: mountPath})
+	}
+	server.SetTemplate(template)
+}
+
+// Substrate actors get their workspace from external volumes gavel serves, and at VOLUMES fidelity
+// with no durable_dir their suspend uploads nothing to object storage.
+func TestCopyTemplateMountsExternalVolumesAtVolumesFidelity(t *testing.T) {
+	server := substratetest.Start(t)
+	server.AddTemplate("ate-env", "gavel-runner", runnerSize)
+	withDurableDir(t, server, "gavel-runner", "scratch", "")
+	base, _ := server.Template("ate-env", "gavel-runner")
+
+	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1",
+		substrate.CopyOptions{Size: runnerSize, ExternalVolumes: workspaceVolumes})
+	require.NoError(t, err)
+
+	got, ok := server.Template("ate-env", "gavel-org-1")
+	require.True(t, ok)
+	want := []*ateapipb.Volume{base.GetVolumes()[0], base.GetVolumes()[1],
+		{Name: "workspace", External: &ateapipb.ExternalVolumeSource{Template: &ateapipb.ExternalVolumeTemplate{CapacityBytes: 20 << 30, StorageClassName: "gavel-workspace"}}},
+		{Name: "cache", External: &ateapipb.ExternalVolumeSource{Template: &ateapipb.ExternalVolumeTemplate{CapacityBytes: 50 << 30, StorageClassName: "gavel-cache"}}},
+	}
+	assert.True(t, proto.Equal(&ateapipb.ActorTemplate{Volumes: want}, &ateapipb.ActorTemplate{Volumes: got.GetVolumes()}),
+		"the unmounted durable_dir is dropped and the external volumes are added: %v", got.GetVolumes())
+	mounts := append(slices.Clone(base.GetContainers()[0].GetVolumeMounts()),
+		&ateapipb.VolumeMount{Name: "workspace", MountPath: "/workspace"}, &ateapipb.VolumeMount{Name: "cache", MountPath: "/home/runner/.cache"})
+	assert.True(t, proto.Equal(&ateapipb.Container{VolumeMounts: mounts}, &ateapipb.Container{VolumeMounts: got.GetContainers()[0].GetVolumeMounts()}))
+	assert.Equal(t, ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, got.GetSnapshotConfig().GetPreferredFidelity())
+	assert.Equal(t, ateapipb.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED, got.GetSnapshotConfig().GetGoldenSnapshotConfig().GetMode())
+}
+
+func TestCopyTemplateRefusesToDropAMountedDurableDir(t *testing.T) {
+	server := substratetest.Start(t)
+	server.AddTemplate("ate-env", "gavel-runner", runnerSize)
+	withDurableDir(t, server, "gavel-runner", "home", "/home/agent")
+
+	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1",
+		substrate.CopyOptions{Size: runnerSize, ExternalVolumes: workspaceVolumes})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `container "guest" mounts durable_dir volume "home" at /home/agent`)
+	_, ok := server.Template("ate-env", "gavel-org-1")
+	assert.False(t, ok)
+}
+
+func TestCopyTemplateRefusesAMountPathSubstrateRefuses(t *testing.T) {
+	server := substratetest.Start(t)
+	server.AddTemplate("ate-env", "gavel-runner", runnerSize)
+	client := dial(t, server)
+
+	for mountPath, why := range map[string]string{
+		"workspace":       "clean absolute",
+		"/workspace/":     "clean absolute",
+		"/work/../space":  "clean absolute",
+		"/proc/workspace": "/dev/pts, /proc, /sys",
+		"/ate/workspace":  "nest under or over",
+	} {
+		volumes := []substrate.ExternalVolume{{Name: "workspace", MountPath: mountPath, StorageClass: "gavel-workspace", CapacityBytes: 1 << 30}}
+		_, err := client.CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: runnerSize, ExternalVolumes: volumes})
+		require.Error(t, err, mountPath)
+		assert.Contains(t, err.Error(), mountPath)
+		assert.Contains(t, err.Error(), why, mountPath)
+	}
+}
+
 func TestCopyTemplateRefusesANameAlreadyTaken(t *testing.T) {
 	server := substratetest.Start(t)
 	server.AddTemplate("ate-env", "gavel-runner", runnerSize)
 	server.AddTemplate("ate-env", "gavel-org-1", runnerSize)
 
-	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", runnerSize, "")
+	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: runnerSize})
 	require.ErrorIs(t, err, substrate.ErrTemplateExists)
 	assert.Contains(t, err.Error(), "copy actor template ate-env/gavel-runner to gavel-org-1")
 }
@@ -101,7 +181,7 @@ func TestCopyTemplateRefusesANameAlreadyTaken(t *testing.T) {
 func TestCopyTemplateSaysWhichTemplateIsMissing(t *testing.T) {
 	server := substratetest.Start(t)
 
-	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", runnerSize, "")
+	_, err := dial(t, server).CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: runnerSize})
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, substrate.ErrTemplateExists))
 	assert.Contains(t, err.Error(), "actor template ate-env/gavel-runner")
@@ -114,7 +194,7 @@ func TestCopyTemplateRefusesASizeWithoutCPUOrMemory(t *testing.T) {
 	client := dial(t, server)
 
 	for _, size := range []substrate.Size{{MemoryBytes: 2 << 30}, {CPUMillicores: 1000}} {
-		_, err := client.CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", size, "")
+		_, err := client.CopyTemplate(testContext(t), "gavel-runner", "gavel-org-1", substrate.CopyOptions{Size: size})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "an actor template's size needs both CPU and memory")
 	}
