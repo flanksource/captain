@@ -163,9 +163,8 @@ func (t Tools) toolsWithPolicy(want ToolPolicy) []string {
 //
 // A deny-list exists solely to forbid a tool, so dropping it silently inverts
 // the caller's intent: the agent runs with strictly more authority than the spec
-// granted, and nothing in the output says so. Only the claude transports reach a
-// --disallowedTools equivalent today, so the rest fail loud here rather than
-// proceeding as if the policy had been applied.
+// granted, and nothing in the output says so. Codex app-server enforces literal
+// command prefix denies separately from the general tool-policy capability.
 //
 // The check runs on the tools as the runtime names them (Tools.ForRuntime), so
 // a portable `Bash: deny` on codex is refused as `shell (from Bash)`, while a
@@ -198,7 +197,8 @@ func RequireToolPolicySupport(p *ModelProvider, mode RuntimeMode, permissions Pe
 	caps := PermissionCapabilitiesFor(runtime)
 	readOnly := permissions.EffectiveAccess().ReadOnly()
 	vocabulary := AgentToolsFor(p, mode)
-	resolved, _ := permissions.Tools.resolveForRuntime(p, mode)
+	remaining, _ := permissions.Tools.SplitCommandDenies(runtime)
+	resolved, _ := remaining.resolveForRuntime(p, mode)
 	var enforced []string
 	for _, rule := range sortedKeys(resolved) {
 		tool := resolved[rule]

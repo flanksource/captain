@@ -104,7 +104,9 @@ A `permissions.tools` key is authored once and translated per runtime by `api.To
 
 A key is first checked for a `<provider>:<rule>` prefix such as `claude:Bash` or `gemini:read_file`, where the provider is any name `registry.ProviderByName` accepts. The key applies only on that provider and is dropped everywhere else. On that provider the rule after the prefix resolves exactly like an unprefixed key, so `openai:shell` is still the `shell` alias. Text before a colon that is not a provider (`Bash(npm run test:*)`) is part of the rule. Patterns are matched on the name before `(`.
 
-On an agent runtime (cli, agent, cmux) the rule then resolves through the first step that matches:
+On the OpenAI agent, Captain handles literal command prefix denies before expanding tool aliases. For example, `Bash(git rebase --abort:*): deny` becomes a Codex `forbidden` rule for the argument prefix `["git","rebase","--abort"]`. This leaves `git rebase --continue` subject to the usual sandbox and approvals. Captain isolates the rules in a policy-specific `CODEX_HOME`, includes existing user rules, and checks the rule files before starting the turn. These rules match command prefixes only. They do not prohibit equivalent operations through other commands or scripts. Bare shell denies, globs, and exact command patterns still require a runtime with a general tool filter.
+
+On an agent runtime (cli, agent, cmux) the remaining rules resolve through the first step that matches:
 
 1. An `mcp__…` name (any case) passes through as written, because MCP serves it.
 2. The runtime's own tool name, matched case-sensitively, is kept as written, patterns included. When that name is also an alias (codex `shell` and `web_search`, gemini `web_fetch`), the other tools carrying the alias are added as bare names.

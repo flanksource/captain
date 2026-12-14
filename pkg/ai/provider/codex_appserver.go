@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/commons/logger"
 )
@@ -56,7 +57,7 @@ type CodexAppServer struct {
 	// for the same reason posture is: the spawn path cannot reach the request.
 	runLabels map[string]string
 	// codexHome is the CODEX_HOME the running server was started with: empty
-	// for the user's, the isolated home for a read-only run. A process cannot
+	// for the user's, isolated for read-only or command restrictions. A process cannot
 	// change it, so a later turn that needs the other is refused.
 	codexHome string
 
@@ -155,6 +156,15 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 	codexHome, err := codexRunHome(req)
 	if err != nil {
 		return nil, fmt.Errorf("codex app-server: %w", err)
+	}
+	if codexHome != "" && !req.Permissions.EffectiveAccess().ReadOnly() {
+		cwd, err := codexRunCwd(req)
+		if err != nil {
+			return nil, err
+		}
+		if err := codexhome.CheckPolicy(ctx, codexHome, cwd); err != nil {
+			return nil, fmt.Errorf("codex app-server: %w", err)
+		}
 	}
 	req = c.beginTurn(req)
 	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions("request_user_input", c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan)}, "\n\n")
@@ -291,7 +301,7 @@ func (c *CodexAppServer) clearActive(ts *turnState) {
 func (c *CodexAppServer) ensureStarted(ctx context.Context, codexHome string) error {
 	if c.client() != nil {
 		if c.codexHome != codexHome {
-			return fmt.Errorf("codex app-server: this session's server runs with CODEX_HOME %q but the turn needs %q; permissions.access cannot change within a session", c.codexHome, codexHome)
+			return fmt.Errorf("codex app-server: this session's server runs with CODEX_HOME %q but the turn needs %q; access and command restrictions cannot change within a session", c.codexHome, codexHome)
 		}
 		return nil
 	}
