@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
-	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/clicky/route"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/commons-db/dbtest"
