@@ -51,7 +51,7 @@ func adapterPrettyLine(a AdapterStatus, showModels bool, limit int) api.Text {
 		Append(fmt.Sprintf("%-13s", a.Provider+" "+a.Mode), "font-medium")
 
 	t = adapterAppendAuth(a, t)
-	if a.Type == "cli" {
+	if a.Type == "cli" || !a.RequiresAuthentication() {
 		t = adapterAppendBinary(a, t)
 	}
 	if a.Disabled {
@@ -80,7 +80,7 @@ func adapterStatusIcon(a AdapterStatus) api.Textable {
 }
 
 func adapterAppendAuth(a AdapterStatus, t api.Text) api.Text {
-	if !a.Authenticated {
+	if !a.Authenticated && a.RequiresAuthentication() {
 		msg := "not configured"
 		if p, ok := ai.ProviderByName(a.Provider); ok {
 			if vars := strings.Join(ai.AuthEnvVars(p, ai.RuntimeMode(a.Mode)), " or "); vars != "" {

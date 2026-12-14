@@ -10,6 +10,25 @@ import (
 )
 
 var _ = Describe("runtime availability", func() {
+	DescribeTable("probes the local Bash API without credentials", func(path string, state api.AvailabilityState) {
+		statuses, err := ProbeAdapters(WhoamiOptions{Provider: "bash", Models: true},
+			fakeProbe(nil, map[string]string{"bash": path}, nil, GinkgoT().TempDir()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statuses).To(HaveLen(1))
+		status := statuses[0]
+		Expect(AvailabilityForAdapter(status).State).To(Equal(state))
+		Expect(status.Ready()).To(Equal(path != ""))
+		Expect(status.Authenticated).To(BeFalse())
+		Expect(status.ModelError).To(BeEmpty())
+		Expect(status.Models).To(ContainElement("bash"))
+		status.Disabled = true
+		Expect(status.Ready()).To(BeFalse())
+		Expect(AvailabilityForAdapter(status).State).To(Equal(api.AvailabilityDisabled))
+	},
+		Entry("installed", "/bin/bash", api.AvailabilityAvailable),
+		Entry("missing", "", api.AvailabilityMissingExecutable),
+	)
+
 	DescribeTable("classifies adapter readiness",
 		func(input AdapterStatus, state api.AvailabilityState, text string) {
 			got := AvailabilityForAdapter(input)

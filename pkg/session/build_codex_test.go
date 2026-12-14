@@ -186,6 +186,26 @@ func TestBuildCodexSession_DerivesIdentityAfterSystemInstructions(t *testing.T) 
 	}
 }
 
+// Codex writes its developer briefing as several records stamped with the same
+// instant, so the timestamp is not an identity: the ordered transcript reader
+// rejects a page carrying a repeated message ID.
+func TestBuildCodexSession_MessageIDsAreUniqueForSameInstantRecords(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"timestamp":"2026-12-13T13:35:24.268Z","type":"session_meta","payload":{"id":"sess-ids","cwd":"/repo"}}`,
+		`{"timestamp":"2026-12-13T13:35:24.268Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}`,
+		`{"timestamp":"2026-12-13T13:35:24.268Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex."}]}}`,
+		`{"timestamp":"2026-12-13T13:35:24.268Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"## Memory"}]}}`,
+	}, "\n")
+	uses, err := history.ExtractCodexToolUsesFromReader(strings.NewReader(stream))
+	require.NoError(t, err)
+
+	s := buildCodexSession(uses, &history.CodexSessionInfo{ID: "sess-ids", CWD: "/repo"})
+
+	require.Len(t, s.Messages, 2)
+	assert.Equal(t, []string{"codex-turn-1-System-L3", "codex-turn-1-System-L4"},
+		[]string{s.Messages[0].ID, s.Messages[1].ID})
+}
+
 func TestBuildCodexSession_RichCodexMetadata(t *testing.T) {
 	stream := strings.Join([]string{
 		`{"timestamp":"2026-07-09T06:13:17.184Z","type":"session_meta","payload":{"id":"rich-codex","cwd":"/repo","cli_version":"0.143.0","model_provider":"openai"}}`,
