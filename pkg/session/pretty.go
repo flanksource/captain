@@ -78,6 +78,7 @@ func sessionSummaryRows(s *Session) []prettyKVRow {
 	}
 
 	add("ID", s.ID)
+	add("Title", s.Title)
 	add("Source", s.Source)
 	add("Project", s.Project)
 	add("CWD", s.CWD)
