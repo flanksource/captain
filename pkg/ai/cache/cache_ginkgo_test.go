@@ -55,6 +55,14 @@ func entry(prompt, response string) *cache.Entry {
 }
 
 var _ = Describe("AI response cache", func() {
+	It("stores its SQLite database under XDG_DATA_HOME", func() {
+		data := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_HOME", data)
+		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
+		openCache(cache.Config{TTL: time.Hour})
+		Expect(filepath.Join(data, "captain", "llm.db")).To(BeAnExistingFile())
+	})
+
 	It("round-trips an entry through the pure-Go sqlite driver", func() {
 		c := newCache(time.Hour)
 		Expect(c.Set(entry("what is 2+2?", "4"))).To(Succeed())
