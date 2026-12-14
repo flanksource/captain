@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -254,7 +255,8 @@ func (s *eventStream) toolResult(event api.Event) error {
 	if err := s.closeBlock(); err != nil {
 		return err
 	}
-	if _, err := s.correlatedTool("result", event); err != nil {
+	state, err := s.correlatedTool("result", event)
+	if err != nil {
 		return err
 	}
 	part := Part{ToolCallID: event.ToolCallID}
@@ -268,6 +270,9 @@ func (s *eventStream) toolResult(event api.Event) error {
 	} else {
 		part.Type = "tool-output-error"
 		part.ErrorText = event.Text
+		if strings.TrimSpace(part.ErrorText) == "" {
+			part.ErrorText = state.name + " failed without output"
+		}
 	}
 	if err := s.writer.WritePart(part); err != nil {
 		return err

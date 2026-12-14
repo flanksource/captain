@@ -177,7 +177,7 @@ func validateProviderDefaults(ctx context.Context, provider *api.ModelProvider, 
 }
 
 func modelsForRuntime(ctx context.Context, provider *api.ModelProvider, mode api.RuntimeMode) ([]ai.ModelDef, error) {
-	if mode.Kind() == "api" {
+	if caps, ok := provider.Caps(mode); ok && mode.Kind() == "api" && !caps.Keyless {
 		return ai.ListModels(ctx, provider)
 	}
 	return ai.RegistryModelDefs(provider, mode), nil

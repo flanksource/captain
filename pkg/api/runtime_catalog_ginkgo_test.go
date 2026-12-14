@@ -110,10 +110,10 @@ var _ = Describe("RuntimeCatalog", func() {
 		Expect(modeNamed(jev, "api").CatalogProvider).To(Equal("jev"))
 	})
 
-	It("marks only cmux modes keyless", func() {
+	It("marks cmux and the local Bash API keyless", func() {
 		for _, f := range api.RuntimeCatalog() {
 			for _, m := range f.Modes {
-				Expect(m.Keyless).To(Equal(m.Mode == "cmux"), "mode %s", m.Mode)
+				Expect(m.Keyless).To(Equal(m.Mode == "cmux" || f.Provider == "bash" && m.Mode == "api"), "%s %s", f.Provider, m.Mode)
 			}
 		}
 	})
