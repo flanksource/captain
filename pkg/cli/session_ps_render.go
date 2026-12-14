@@ -188,13 +188,12 @@ func psStatusIcon(r PSRow) api.Textable {
 	}
 }
 
-// psTitle prefers the authoritative cmux surface title, falling back to the
-// transcript slug when the process has no known cmux surface.
 func psTitle(r PSRow) string {
-	if r.Live != nil && r.Live.Surface != nil && r.Live.Surface.Title != "" {
-		return r.Live.Surface.Title
+	var pane string
+	if r.Live != nil && r.Live.Surface != nil {
+		pane = r.Live.Surface.Title
 	}
-	return r.Slug
+	return firstNonEmpty(r.Name, r.Title, pane, r.Slug)
 }
 
 func psSourceText(source string) api.Text {

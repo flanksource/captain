@@ -21,6 +21,8 @@ type agentProcess struct {
 	Command       string
 	Environment   map[string]string
 	SessionID     string
+	Title         string
+	Name          string
 	AgentIDs      []string
 	LastActivity  *time.Time
 	SessionFile   string
