@@ -7,9 +7,9 @@ import (
 
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
-	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/captain/pkg/session/load"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/commons/logger"
 )
 
