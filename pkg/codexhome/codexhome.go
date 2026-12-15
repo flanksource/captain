@@ -48,8 +48,7 @@ func ReadOnlyHome() (string, error) {
 	return filepath.Join(home, "codex-read-only"), nil
 }
 
-// SessionRoots are the directories codex writes rollouts to: the user's home
-// and the read-only home.
+// SessionRoots includes private rollouts once and skips links to shared history.
 func SessionRoots() ([]string, error) {
 	user, err := UserHome()
 	if err != nil {
@@ -59,7 +58,11 @@ func SessionRoots() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{filepath.Join(user, "sessions"), filepath.Join(readOnly, "sessions")}, nil
+	managed, err := managedSessions()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{filepath.Join(user, "sessions"), filepath.Join(readOnly, "sessions")}, managed...), nil
 }
 
 // PrepareReadOnly creates the read-only home and links the user's login,
@@ -165,11 +168,15 @@ func linkInto(source, target string) error {
 		}
 		return nil
 	}
-	if current, err := os.Readlink(target); err == nil && current == source {
-		return nil
-	}
-	if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("replace %s: %w", target, err)
+	if current, err := os.Readlink(target); err == nil {
+		if current == source {
+			return nil
+		}
+		if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("replace %s: %w", target, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("inspect link %s: %w", target, err)
 	}
 	if err := os.Symlink(source, target); err != nil {
 		// A concurrent run may have linked it first.

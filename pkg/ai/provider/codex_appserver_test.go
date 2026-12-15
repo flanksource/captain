@@ -8,6 +8,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func TestNewCodexAppServer_Defaults(t *testing.T) {
 func TestCodexAppServerProcessHonoursAPIURL(t *testing.T) {
 	process := newCodexAppServerProcess(ai.Config{
 		APIURL: "http://127.0.0.1:4020/v1", APIKey: "captain-mock",
-	}, "")
+	}, codexhome.Home{})
 	assert.Equal(t, "codex", process.Cmd)
 	assert.Equal(t, []string{
 		"app-server",
