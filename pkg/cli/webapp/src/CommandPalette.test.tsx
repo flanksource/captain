@@ -9,16 +9,19 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "./CommandPalette";
+import { invalidateSessionLists } from "./hooks/useSessionCacheChanges";
 import { directSessionId } from "./commandPaletteHelpers";
 import type { SessionRecord } from "./sessionData";
 import type { PromptSummary } from "./promptData";
 
 const fetchSessionSearch = vi.hoisted(() => vi.fn());
+const fetchResidentSessions = vi.hoisted(() => vi.fn());
 const fetchPromptList = vi.hoisted(() => vi.fn());
 
 vi.mock("./sessionData", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./sessionData")>()),
   fetchSessionSearch,
+  fetchResidentSessions,
 }));
 
 vi.mock("./promptData", async (importOriginal) => ({
@@ -79,7 +82,7 @@ function renderPalette(
       <CommandPalette open onOpenChange={onClose} onNavigate={onNavigate} />
     </QueryClientProvider>,
   );
-  return { onNavigate, onClose };
+  return { client, onNavigate, onClose };
 }
 
 async function type(value: string) {
@@ -92,6 +95,7 @@ async function type(value: string) {
 
 beforeEach(() => {
   fetchSessionSearch.mockReset();
+  fetchResidentSessions.mockReset().mockResolvedValue([]);
   fetchPromptList.mockReset();
   fetchSessionSearch.mockResolvedValue({ sessions: [], total: 0 });
   fetchPromptList.mockResolvedValue([]);
@@ -276,5 +280,73 @@ describe("CommandPalette", () => {
     expect(
       await screen.findByText(/No sessions or prompts match/),
     ).toBeInTheDocument();
+  });
+
+  it("keeps recent and previous results under a search bar until the new search settles", async () => {
+    let finish!: (page: { sessions: SessionRecord[]; total: number }) => void;
+    const pending = new Promise<{ sessions: SessionRecord[]; total: number }>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    fetchSessionSearch
+      .mockResolvedValueOnce({
+        sessions: [session({ title: "Review changes" })],
+        total: 1,
+      })
+      .mockReturnValueOnce(pending);
+    renderPalette(vi.fn(), vi.fn(), [session()]);
+    await type("review");
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
+    await screen.findByText("Review changes");
+    await type("other");
+    await waitFor(() => expect(fetchSessionSearch).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Review changes")).toBeInTheDocument();
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
+    finish({ sessions: [], total: 0 });
+    await screen.findByText("No sessions or prompts match");
+    expect(screen.queryByText("Searching…")).toBeNull();
+    expect(screen.queryByText("Review changes")).toBeNull();
+  });
+
+  it("filters resident sessions and prompt metadata without querying per term", async () => {
+    fetchResidentSessions.mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) =>
+        session({ key: String(i), title: "Billing export " + i }),
+      ),
+    );
+    fetchPromptList.mockResolvedValue([
+      prompt({ description: "Billing export" }),
+    ]);
+    renderPalette();
+    await screen.findByText("Billing export 0");
+    await type("billing");
+    expect(screen.getByText("review-diff")).toBeInTheDocument();
+    expect(screen.queryByText("Searching…")).toBeNull();
+    await type("export");
+    expect(screen.getByText("Billing export 7")).toBeInTheDocument();
+    expect(screen.queryByText("Searching…")).toBeNull();
+    await type("archived");
+    await waitFor(() => expect(fetchSessionSearch).toHaveBeenCalledTimes(1));
+    expect(fetchSessionSearch).toHaveBeenCalledWith({
+      query: "archived",
+      limit: 20,
+    });
+    expect(fetchResidentSessions).toHaveBeenCalledTimes(1);
+    expect(fetchPromptList).toHaveBeenCalledTimes(1);
+    expect(fetchPromptList).toHaveBeenCalledWith(expect.anything(), {
+      query: "",
+      source: "all",
+    });
+  });
+
+  it("ignores session changes and edits that leave the search term unchanged", async () => {
+    const { client } = renderPalette();
+    await type("billing");
+    await screen.findByText("No sessions or prompts match");
+    invalidateSessionLists(client);
+    await type("billing ");
+    expect(fetchSessionSearch).toHaveBeenCalledTimes(1);
+    expect(fetchPromptList).toHaveBeenCalledTimes(1);
   });
 });

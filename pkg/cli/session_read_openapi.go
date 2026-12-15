@@ -30,6 +30,13 @@ func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
 	list := &rpc.OpenAPISchema{OneOf: []*rpc.OpenAPISchema{rpc.SchemaForStruct(SessionListResult{}), {Type: "array", Items: rpc.SchemaForStruct(aichat.Thread{})}}}
 	spec.Paths["/api/v1/sessions"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "listSessions", Summary: "List sessions using summary, picker or chat projections", Parameters: parameters, Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(list)}}}
 	spec.Paths["/api/v1/sessions/changes"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "sessionChanges", Summary: "Follow session invalidations", Responses: map[string]rpc.OpenAPIResponse{"200": {Description: "Session changes", Content: map[string]rpc.OpenAPIMediaType{"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}}}}}}}
+	spec.Paths["/api/captain/cache/session-picker"] = rpc.OpenAPIPath{"get": {
+		Tags: []string{"Sessions"}, OperationID: "residentSessionPicker",
+		Summary: "List compact session rows currently resident in L0, without loading history",
+		Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{
+			Type: "array", Items: rpc.SchemaForStruct(SessionRecord{}),
+		})},
+	}}
 	schema := rpc.SchemaForStruct(sessionReadResponse{})
 	resume := rpc.SchemaForStruct(sessionResumeResponse{})
 	resume.Properties["view"].Enum = []any{"resume"}
