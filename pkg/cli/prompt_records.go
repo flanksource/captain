@@ -138,19 +138,25 @@ func resolvePromptRecordByName(sources []promptSource, name string) (promptRecor
 				matches = append(matches, record)
 			}
 		}
-		if len(matches) == 0 {
-			continue
+		if len(matches) != 0 {
+			return selectPromptRecord(name, matches)
 		}
-		if len(matches) == 1 {
-			return matches[0], nil
-		}
-		paths := make([]string, len(matches))
-		for i, match := range matches {
-			paths[i] = match.Source.Label + ":" + match.Rel
-		}
-		return promptRecord{}, fmt.Errorf("prompt name %q is ambiguous (%s); use a prompt id or path", name, strings.Join(paths, ", "))
 	}
-	return promptRecord{}, fmt.Errorf("prompt %q not found", name)
+	return selectPromptRecord(name, nil)
+}
+
+func selectPromptRecord(name string, matches []promptRecord) (promptRecord, error) {
+	switch len(matches) {
+	case 0:
+		return promptRecord{}, fmt.Errorf("prompt %q not found", name)
+	case 1:
+		return matches[0], nil
+	}
+	paths := make([]string, len(matches))
+	for i, match := range matches {
+		paths[i] = match.Source.Label + ":" + match.Rel
+	}
+	return promptRecord{}, fmt.Errorf("prompt name %q is ambiguous (%s); use a prompt id or path", name, strings.Join(paths, ", "))
 }
 
 func isBarePromptFilename(id string) bool {
