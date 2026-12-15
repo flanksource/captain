@@ -35,6 +35,7 @@ export type SessionRecord = {
   title?: string;
   /** User-assigned session name (Claude's /rename); never derived. */
   name?: string;
+  promptPreview?: string;
   initialPrompt?: string;
   startedAt?: string;
   endedAt?: string;
@@ -207,9 +208,11 @@ export async function fetchLiveSessions(params: {
   cursor?: string;
 }): Promise<SessionListResult & { timing?: TimingMetric[] }> {
   const response = await apiClient.executeCommand(
-    "/api/captain/sessions/live",
+    "/api/v1/sessions",
     "GET",
     {
+      live: "true",
+      view: "summary",
       source: params.source,
       ...projectScopeQuery(params.project),
       q: params.query ?? "",
@@ -247,6 +250,7 @@ export async function fetchSessionSearch(params: {
     {
       source: "all",
       all: "true",
+      view: "picker",
       q: params.query,
       limit: String(params.limit ?? 20),
     },
@@ -319,7 +323,7 @@ export async function fetchSessionThroughput(params: {
   limit?: number;
 }): Promise<SessionThroughputResult & { timing?: TimingMetric[] }> {
   const response = await apiClient.executeCommand(
-    "/api/captain/sessions/throughput",
+    "/api/v1/sessions/throughput",
     "GET",
     {
       source: params.source,
@@ -356,7 +360,7 @@ export async function fetchSession(
   id: string,
   page?: { offset?: number; limit?: number; tail?: number },
 ): Promise<SessionGetResult & { timing?: TimingMetric[] }> {
-  const params: Record<string, string> = { id };
+  const params: Record<string, string> = { id, view: "thread" };
   if (page?.tail) params.tail = String(page.tail);
   if (page?.offset) params.offset = String(page.offset);
   if (page?.limit) params.limit = String(page.limit);

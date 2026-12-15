@@ -22,15 +22,15 @@ captain sessions get SESSION_ID --json --limit 0
 
 ## Transcript availability
 
-`GET /api/captain/sessions/{id}` returns the unified session with `detailAvailable` and a `detailSource` map naming the sources for messages, prompt, turns, usage and approvals. An existing session without transcript or prompt content returns HTTP 200 with its metadata and `detailAvailable: false`; an unknown session returns HTTP 404. The inspector displays **Transcript unavailable** while keeping metadata and other facets accessible.
+`GET /api/v1/sessions/{id}` returns the unified session with `detailAvailable` and a `detailSource` map naming the sources for messages, prompt, turns, usage and approvals. An existing session without transcript or prompt content returns HTTP 200 with its metadata and `detailAvailable: false`; an unknown session returns HTTP 404. The inspector displays **Transcript unavailable** while keeping metadata and other facets accessible.
 
 Gavel hides inactive empty records from the Sessions list before pagination. Active processes and sessions awaiting input or approval remain visible, as do sessions with a transcript path, stored messages, an initial prompt or an associated prompt run. Existing direct links still load independently of the recent list.
 
 ## Page and follow transcripts
 
-`GET /api/captain/sessions/{id}` defaults to the newest 100 messages in conversation order. Use `before=MESSAGE_ID&limit=100` to load an older page, or `tail=N` to choose a different recent window. Page sizes range from 1 to 256. A partial response includes `window` with the complete message, event and tool-call counts. Use `captain sessions get SESSION_ID --json --limit 0` to export the full transcript.
+`GET /api/v1/sessions/{id}` defaults to the newest 100 messages in conversation order. Use `before=MESSAGE_ID&limit=100` to load an older page, or `tail=N` to choose a different recent window. Page sizes range from 1 to 256. A partial response includes `window` with the complete message, event and tool-call counts. Use `captain sessions get SESSION_ID --json --limit 0` to export the full transcript.
 
-Send `X-Change-Checkpoint: 1` with the initial GET. The response's `X-Change-Cursor` records where to start following changes. Open `GET /api/captain/sessions/{id}?follow=1&cursor=CURSOR` for a stream of `entry`, `state` and terminal `error` events. Each `entry` updates the message with that ID, including revisions to earlier messages. On reconnect, `Last-Event-ID` takes precedence over `cursor`. If the cursor has expired, the stream emits an error with code `session_stream_reset`. Fetch a new snapshot and reconnect with its cursor. A stream with revoked access emits `session_access_revoked`. Clients that resume by message position can still use `after=MESSAGE_ID`.
+Send `X-Change-Checkpoint: 1` with the initial GET. The response's `X-Change-Cursor` records where to start following changes. Open `GET /api/v1/sessions/{id}?follow=1&cursor=CURSOR` for a stream of `entry`, `state` and terminal `error` events. Each `entry` updates the message with that ID, including revisions to earlier messages. On reconnect, `Last-Event-ID` takes precedence over `cursor`. If the cursor has expired, the stream emits an error with code `session_stream_reset`. Fetch a new snapshot and reconnect with its cursor. A stream with revoked access emits `session_access_revoked`. Clients that resume by message position can still use `after=MESSAGE_ID`.
 
 Captain normally reads provider transcript files and PostgreSQL. Set `CAPTAIN_TRANSCRIPT_SOURCE` to `sqlite` or `ndjson` and `CAPTAIN_TRANSCRIPT_PATH` to the configured SQLite path or NDJSON root directory to use an existing recordstore for server pages and `captain sessions get --limit 0` exports. The stream name must be the canonical Captain session UUID, and the record kind must be `session_transcript`. Use a replacement key on `id` for SQLite or append message revisions under the same ID for NDJSON. Each row carries the canonical message fields `id`, `role`, `parts`, `turnId`, `provenance`, `sourceLine` and `placeholder`. `CAPTAIN_TRANSCRIPT_LOOKBACK` defaults to 100 records and accepts values from 1 through 256.
 
@@ -75,7 +75,7 @@ captain sessions tokens SESSION_ID --row-id MESSAGE_ID-0 --method provider --jso
 
 The Go entry point is `ai.SizeTokens(ctx, ai.TokenSizeOptions{Request: spec, Config: cfg, Method: "estimate"})`. Use `Direction: "output"` or `"reasoning"` when pricing isolated output; a complete preflight request uses the default input direction. Optional `api.TokenCountingProvider` implementations expose counting through provider wrappers.
 
-The session HTTP endpoint is `POST /api/captain/sessions/{id}/tokens` with `{"method":"estimate","rowIds":["MESSAGE_ID-0"],"revision":3}`. Omit `rowIds` for the complete canonical transcript; an optional `revision` rejects stale requests. Results contain `sessionId`, `revision` and `rows`, each with either a `size` footprint or an explicit `error`. The server reads the canonical row content; clients cannot submit replacement text. The generated command HTTP endpoint also exposes `ai tokens` under `/api/v1`.
+The session HTTP endpoint is `POST /api/v1/sessions/{id}/tokens` with `{"method":"estimate","rowIds":["MESSAGE_ID-0"],"revision":3}`. Omit `rowIds` for the complete canonical transcript; an optional `revision` rejects stale requests. Results contain `sessionId`, `revision` and `rows`, each with either a `size` footprint or an explicit `error`. The server reads the canonical row content; clients cannot submit replacement text. The generated command HTTP endpoint also exposes `ai tokens` under `/api/v1`.
 
 ## Browser sessions
 
@@ -96,8 +96,8 @@ Browser rows sum CPU/memory over the agent-browser daemon's process tree; age co
 
 - UserPromptSubmit and SessionStart hand queued messages to the model as `additionalContext`.
 - An `asyncRewake` waiter armed on Stop, StopFailure and SessionStart wakes an idle session when a message arrives.
-- `captain sessions deliver` and `POST /api/captain/sessions/{id}/deliver` queue the message, then push it over the recorded messaging socket, leave it for an armed waiter, use the codex queue or the cmux pane, or leave it for the next prompt. The result lists each channel passed over and why.
-- `GET /api/captain/sessions/{id}/messages` reports each message as queued, delivered or read. Read is recorded when a hook hands the message to the model, or when transcript ingest finds its `<captain-message id="…">` frame.
-- `PUT /api/captain/sessions/{id}/metadata/{owner}` lets a host such as gavel keep its links on the session.
+- `captain sessions deliver` and `POST /api/v1/sessions/{id}/deliver` queue the message, then push it over the recorded messaging socket, leave it for an armed waiter, use the codex queue or the cmux pane, or leave it for the next prompt. The result lists each channel passed over and why.
+- `GET /api/v1/sessions/{id}/messages` reports each message as queued, delivered or read. Read is recorded when a hook hands the message to the model, or when transcript ingest finds its `<captain-message id="…">` frame.
+- `PUT /api/v1/sessions/{id}/metadata/{owner}` lets a host such as gavel keep its links on the session.
 
 Daily maintenance removes the state of sessions whose process has been gone for a week. `captain hook matrix` prints what each agent gets. `--capture-cost` also composes with Claude's custom status line to capture its client-side session estimate. That value is recorded separately from provider-reported billing and token-based list-price estimates. Installation refuses a project status line that would override the user-level integration; without the flag, the status line remains unchanged.

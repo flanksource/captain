@@ -328,3 +328,12 @@ func cacheColdError(ok bool) error {
 	}
 	return errors.New("session cache is not warm yet")
 }
+func handleSessionChanges(w http.ResponseWriter, r *http.Request) {
+	registry.StreamChanges(w, r, func(ctx context.Context) (clickycache.ChangeFeed, error) {
+		service, err := requireSessionCache(ctx)
+		if err != nil {
+			return clickycache.ChangeFeed{}, err
+		}
+		return service.Changes(), nil
+	})
+}

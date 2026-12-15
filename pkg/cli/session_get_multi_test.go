@@ -26,14 +26,14 @@ func TestSessionGetMulti(t *testing.T) {
 
 var _ = Describe("session get multi-result output", func() {
 	It("threads an opaque cursor through the live-session HTTP collection", func() {
-		var received SessionLiveOptions
-		handler := handleSessionsLiveWithRunner(func(_ context.Context, opts SessionLiveOptions) (SessionLiveResult, error) {
+		var received SessionListOptions
+		handler := sessionListHandler(func(_ context.Context, opts SessionListOptions) (SessionListResult, error) {
 			received = opts
-			return SessionLiveResult{Total: 3, NextCursor: "cursor-next"}, nil
+			return SessionListResult{Total: 3, NextCursor: "cursor-next"}, nil
 		})
 		request := httptest.NewRequest(
 			http.MethodGet,
-			"/api/captain/sessions/live?source=codex&all=true&limit=2&cursor=cursor-current&from=2026-07-26T21%3A00%3A00Z&before=2026-07-28T21%3A00%3A00Z",
+			"/api/v1/sessions?live=true&source=codex&all=true&limit=2&cursor=cursor-current&from=2026-07-26T21%3A00%3A00Z&before=2026-07-28T21%3A00%3A00Z",
 			nil,
 		)
 		response := httptest.NewRecorder()
@@ -42,11 +42,11 @@ var _ = Describe("session get multi-result output", func() {
 
 		Expect(response.Code).To(Equal(http.StatusOK))
 		Expect(received).To(MatchFields(IgnoreExtras, Fields{
-			"Source": Equal("codex"), "All": BeTrue(), "Limit": Equal(2), "Cursor": Equal("cursor-current"),
+			"Live": BeTrue(), "Source": Equal("codex"), "All": BeTrue(), "Limit": Equal(2), "Cursor": Equal("cursor-current"),
 			"From":   Equal(time.Date(2026, time.July, 26, 21, 0, 0, 0, time.UTC)),
 			"Before": Equal(time.Date(2026, time.July, 28, 21, 0, 0, 0, time.UTC)),
 		}))
-		var result SessionLiveResult
+		var result SessionListResult
 		Expect(json.Unmarshal(response.Body.Bytes(), &result)).To(Succeed())
 		Expect(result.Total).To(Equal(3))
 		Expect(result.NextCursor).To(Equal("cursor-next"))
@@ -54,11 +54,11 @@ var _ = Describe("session get multi-result output", func() {
 
 	DescribeTable("rejects an invalid live-session activity timestamp before running the query", func(value string) {
 		called := false
-		handler := handleSessionsLiveWithRunner(func(_ context.Context, _ SessionLiveOptions) (SessionLiveResult, error) {
+		handler := sessionListHandler(func(_ context.Context, _ SessionListOptions) (SessionListResult, error) {
 			called = true
-			return SessionLiveResult{}, nil
+			return SessionListResult{}, nil
 		})
-		request := httptest.NewRequest(http.MethodGet, "/api/captain/sessions/live?from="+value, nil)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/sessions?live=true&from="+value, nil)
 		response := httptest.NewRecorder()
 
 		handler.ServeHTTP(response, request)
@@ -72,14 +72,14 @@ var _ = Describe("session get multi-result output", func() {
 	)
 
 	It("resolves live-session datemath bounds from one reference time", func() {
-		var received SessionLiveOptions
-		handler := handleSessionsLiveWithRunner(func(_ context.Context, opts SessionLiveOptions) (SessionLiveResult, error) {
+		var received SessionListOptions
+		handler := sessionListHandler(func(_ context.Context, opts SessionListOptions) (SessionListResult, error) {
 			received = opts
-			return SessionLiveResult{}, nil
+			return SessionListResult{}, nil
 		})
 		request := httptest.NewRequest(
 			http.MethodGet,
-			"/api/captain/sessions/live?from=now-7d&before=now",
+			"/api/v1/sessions?live=true&from=now-7d&before=now",
 			nil,
 		)
 		response := httptest.NewRecorder()

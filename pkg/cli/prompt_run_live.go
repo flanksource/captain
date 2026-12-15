@@ -122,7 +122,7 @@ func announceAdmittedSession(t *task.Task, stream *runStream, rec *promptrun.Rec
 
 // captainSessionsMount is where captain serve mounts SessionHandler, so a
 // session reference's href reads the session it names.
-const captainSessionsMount = "/api/captain/sessions"
+const captainSessionsMount = "/api/v1/sessions"
 
 // setTaskSession names the captain session on the run's task and, when the
 // task sits in the run's own group, on that group so run listings carry it; a

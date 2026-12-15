@@ -3,11 +3,21 @@ package cli
 import (
 	"testing/fstest"
 
+	"github.com/flanksource/captain/internal/snapshots"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("prompt catalog L0", func() {
+var _ = Describe("prompt catalog snapshots", func() {
+	It("shares parsed documents between the list and the host catalog", func(ctx SpecContext) {
+		host := fstest.MapFS{"unique-shared.prompt": {Data: []byte("unique shared content")}}
+		scoped := ContextWithPromptSources(ctx, PromptSources{FS: []PromptFS{{Label: "example", FS: host}}})
+		before := snapshots.Pool.Bytes("prompts")
+		_, err := listPrompts(scoped, PromptListOptions{Source: "example"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshots.Pool.Bytes("prompts")).To(BeNumerically(">", before))
+	})
 	It("keeps snapshots stable while replacing, adding and removing host prompts", func(ctx SpecContext) {
 		host := fstest.MapFS{"sample.prompt": {Data: []byte("first")}}
 		dir := GinkgoT().TempDir()

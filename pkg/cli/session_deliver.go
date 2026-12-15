@@ -24,7 +24,7 @@ type SessionDeliverOptions struct {
 	Text string `flag:"text" help:"Message to deliver into the session"`
 }
 
-// SessionDeliverRequest is the body of POST /api/captain/sessions/{id}/deliver.
+// SessionDeliverRequest is the body of POST /api/v1/sessions/{id}/deliver.
 type SessionDeliverRequest struct {
 	Text string `json:"text"`
 }
@@ -141,7 +141,7 @@ func liveDeliveryTarget(ctx context.Context, item SessionGetItem) (deliver.Targe
 			return processDeliveryTarget(ctx, item, *process)
 		}
 	}
-	live, err := RunSessionLive(ctx, SessionLiveOptions{Source: "all", All: true, Full: true})
+	live, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Full: true})
 	if err != nil {
 		return deliver.Target{}, err
 	}
@@ -261,7 +261,7 @@ func stillRunning(snapshot *clickyprocess.Snapshot, pid int, startedAt *time.Tim
 	return startedAt == nil || current.StartedAt == nil || current.StartedAt.Equal(*startedAt)
 }
 
-// SessionMessagesResponse is GET /api/captain/sessions/{id}/messages.
+// SessionMessagesResponse is GET /api/v1/sessions/{id}/messages.
 type SessionMessagesResponse struct {
 	Messages []sessionstate.Message `json:"messages"`
 }

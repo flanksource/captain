@@ -165,7 +165,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		socket = filepath.Join(dir, "cc.sock")
 
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
@@ -199,7 +199,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 
 	deliverTo := func(ctx context.Context, id, body string) (int, string) {
 		GinkgoHelper()
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+id+"/deliver", body)
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+id+"/deliver", body)
 		defer response.Body.Close()
 		text, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
@@ -252,7 +252,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 
 	It("continues the live session over its socket through the message route", func(ctx SpecContext) {
 		received := listenOnSocket()
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message",
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+live.ProviderSessionID+"/message",
 			`{"text":"Continue on the current process","messageId":"follow-up"}`)
 		defer response.Body.Close()
 
@@ -274,7 +274,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			Fail("an invalid request must not reach the live session")
 			return nil, os.ErrNotExist
 		}}
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message",
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+live.ProviderSessionID+"/message",
 			`{"text":"Continue on the current process","worktree":"rebase"}`)
 		defer response.Body.Close()
 
@@ -291,7 +291,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			Fail("a refused permission mode must not reach the live session")
 			return nil, os.ErrNotExist
 		}}
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message",
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+live.ProviderSessionID+"/message",
 			`{"text":"Continue in plan mode","permissionMode":"plan"}`)
 		defer response.Body.Close()
 
@@ -303,7 +303,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 
 	It("queues for the next prompt when the hooked session has no socket, rather than resuming it", func(ctx SpecContext) {
 		hooked(func(s *sessionstate.State) { s.Messaging = nil })
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/message", `{"text":"Pick this up next"}`)
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+live.ProviderSessionID+"/message", `{"text":"Pick this up next"}`)
 		defer response.Body.Close()
 
 		body, err := io.ReadAll(response.Body)
@@ -335,7 +335,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			return "", nil
 		}
 		sessionDeliverer = deliver.Deliverer{Store: store, Cmux: client}
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+live.ID.String()+"/message", `{"text":"Continue in the terminal"}`)
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+live.ID.String()+"/message", `{"text":"Continue in the terminal"}`)
 		defer response.Body.Close()
 
 		body, err := io.ReadAll(response.Body)
@@ -346,7 +346,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	})
 
 	It("checks resume prerequisites after finding no live process", func(ctx SpecContext) {
-		response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+ended.ProviderSessionID+"/message", `{"text":"Resume later"}`)
+		response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+ended.ProviderSessionID+"/message", `{"text":"Resume later"}`)
 		defer response.Body.Close()
 
 		body, err := io.ReadAll(response.Body)
@@ -384,7 +384,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 				return queueErr
 			}}
 			const message = "Continue this Codex thread"
-			response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+thread.ProviderSessionID+"/message",
+			response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+thread.ProviderSessionID+"/message",
 				`{"text":"`+message+`","messageId":"codex-follow-up"}`)
 			defer response.Body.Close()
 			body, err := io.ReadAll(response.Body)
@@ -449,7 +449,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		var delivered deliver.Result
 		Expect(json.Unmarshal([]byte(body), &delivered)).To(Succeed())
 
-		response, err := http.Get(server.URL + "/api/captain/sessions/" + live.ProviderSessionID + "/messages")
+		response, err := http.Get(server.URL + "/api/v1/sessions/" + live.ProviderSessionID + "/messages")
 		Expect(err).NotTo(HaveOccurred())
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -464,7 +464,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 	It("stores a host's metadata under its own owner beside the other owners'", func(ctx SpecContext) {
 		put := func(owner, body string) int {
 			request, err := http.NewRequestWithContext(ctx, http.MethodPut,
-				server.URL+"/api/captain/sessions/"+live.ProviderSessionID+"/metadata/"+owner, strings.NewReader(body))
+				server.URL+"/api/v1/sessions/"+live.ProviderSessionID+"/metadata/"+owner, strings.NewReader(body))
 			Expect(err).NotTo(HaveOccurred())
 			response, err := http.DefaultClient.Do(request)
 			Expect(err).NotTo(HaveOccurred())

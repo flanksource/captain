@@ -16,7 +16,7 @@ type SessionRequestsOptions struct {
 	ID string `args:"true" help:"Captain session ID or provider session ID of a session captain runs"`
 }
 
-// SessionRequestsResponse is GET /api/captain/sessions/{id}/requests.
+// SessionRequestsResponse is GET /api/v1/sessions/{id}/requests.
 type SessionRequestsResponse struct {
 	Requests []control.Pending `json:"requests"`
 }
@@ -49,7 +49,7 @@ type SessionAnswerOptions struct {
 	Input     string   `flag:"input" help:"Approve with this JSON object as the tool's updated input (an elicitation form's content)"`
 }
 
-// SessionAnswerResponse is POST /api/captain/sessions/{id}/requests/{request}/answer.
+// SessionAnswerResponse is POST /api/v1/sessions/{id}/requests/{request}/answer.
 type SessionAnswerResponse struct {
 	Request  string `json:"request"`
 	Answered bool   `json:"answered"`

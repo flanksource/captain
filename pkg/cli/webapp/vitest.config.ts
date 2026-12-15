@@ -29,8 +29,10 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
-    ...(useClickySource
-      ? { server: { deps: { inline: [foreignModules] } } }
-      : {}),
+    server: {
+      deps: {
+        inline: useClickySource ? [foreignModules] : [/@testing-library\/jest-dom/],
+      },
+    },
   },
 });

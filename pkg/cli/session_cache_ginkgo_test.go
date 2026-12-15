@@ -96,6 +96,16 @@ var _ = Describe("Session cache", Ordered, func() {
 	})
 
 	Describe("list parity", func() {
+		It("preserves dashboard activity timestamps and isolates cached readers", func(ctx SpecContext) {
+			filter := database.SessionListFilter{RootsOnly: true, Limit: 2}
+			first, err := cache.ListSessionSummaries(ctx, filter)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.Rows).To(HaveLen(2))
+			first.Rows[0].ActivityAt = time.Time{}
+			again, err := cache.ListSessionSummaries(ctx, filter)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again.Rows[0].ActivityAt).To(BeTemporally("==", now.Add(-time.Hour)))
+		})
 		windowFrom := func() *time.Time { at := now.Add(-6 * 24 * time.Hour); return &at }
 		olderFrom := func() *time.Time { at := now.Add(-20 * 24 * time.Hour); return &at }
 
@@ -159,14 +169,14 @@ var _ = Describe("Session cache", Ordered, func() {
 		var cached, uncached *httptest.Server
 		BeforeAll(func() {
 			mux := http.NewServeMux()
-			mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+			mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 			cached = httptest.NewServer(rpchttp.TimingMiddleware(SessionCacheMiddleware(cache)(mux)))
 			uncached = httptest.NewServer(rpchttp.TimingMiddleware(mux))
 			DeferCleanup(cached.Close)
 			DeferCleanup(uncached.Close)
 		})
 		fetch := func(ctx context.Context, server *httptest.Server, id uuid.UUID) (string, string) {
-			response := getSession(ctx, server.URL+"/api/captain/sessions/"+id.String(), "application/json")
+			response := getSession(ctx, server.URL+"/api/v1/sessions/"+id.String(), "application/json")
 			defer response.Body.Close()
 			Expect(response.StatusCode).To(Equal(http.StatusOK))
 			body, err := io.ReadAll(response.Body)

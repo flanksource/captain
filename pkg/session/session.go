@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -181,7 +182,20 @@ type Turn struct {
 	Cost            api.Cost          `json:"cost,omitempty"`
 	Context         *api.ContextUsage `json:"context,omitempty"`
 	Budget          *Budget           `json:"budget,omitempty"`
+	EventCount      int               `json:"eventCount,omitempty"`
 	Events          []Event           `json:"events,omitempty"`
+}
+
+// TurnSummaries preserves counts without retaining the transcript's event payloads.
+func TurnSummaries(turns []Turn) []Turn {
+	result := slices.Clone(turns)
+	for i := range result {
+		if result[i].Events != nil {
+			result[i].EventCount = len(result[i].Events)
+			result[i].Events = nil
+		}
+	}
+	return result
 }
 
 // ChangedFiles is the read/write file set aggregated across a session,

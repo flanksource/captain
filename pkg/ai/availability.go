@@ -51,7 +51,7 @@ func AvailabilityForAdapter(status AdapterStatus) api.Availability {
 
 // LiveRuntimeCatalog annotates the registry runtime catalog with host readiness.
 func LiveRuntimeCatalog() ([]api.RuntimeFamily, error) {
-	adapters, err := CachedAdapters(time.Now())
+	adapters, err := ProviderCatalog(WhoamiOptions{Models: true}, time.Now())
 	if err != nil && !errors.Is(err, ErrAdapterProbeUnsettled) {
 		return nil, err
 	}

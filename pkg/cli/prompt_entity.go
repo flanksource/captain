@@ -28,7 +28,7 @@ var registerPromptEntityOnce sync.Once
 
 type PromptListOptions struct {
 	Query  string `flag:"query" help:"Search prompt name, description, model, or path"`
-	Source string `flag:"source" help:"Filter by source: all|embedded|local|<source-id>"`
+	Source string `flag:"source" help:"Filter by source: all|embedded|local|executed|<source-id>"`
 }
 
 type PromptVariable struct {
@@ -39,6 +39,10 @@ type PromptVariable struct {
 }
 
 type PromptSummary struct {
+	Origin      string   `json:"origin,omitempty"`
+	RunID       string   `json:"runId,omitempty"`
+	SessionID   string   `json:"sessionId,omitempty"`
+	QueuedAt    string   `json:"queuedAt,omitempty"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
@@ -302,6 +306,9 @@ func PromptSourcesMiddleware(next http.Handler, sources PromptSources) http.Hand
 }
 
 func listPrompts(ctx context.Context, opts PromptListOptions) ([]PromptSummary, error) {
+	if opts.Source == "executed" {
+		return executedPrompts(ctx, opts.Query)
+	}
 	records, err := listPromptRecords(ctx)
 	if err != nil {
 		return nil, err
@@ -310,7 +317,8 @@ func listPrompts(ctx context.Context, opts PromptListOptions) ([]PromptSummary, 
 	sourceFilter := strings.ToLower(strings.TrimSpace(opts.Source))
 	var out []PromptSummary
 	for _, record := range records {
-		summary, err := promptSummary(record)
+		doc, err := loadPromptDocument(ctx, record)
+		summary := doc.Summary
 		if err != nil {
 			return nil, err
 		}
@@ -333,7 +341,7 @@ func getPrompt(ctx context.Context, id string) (PromptDetail, error) {
 	if err != nil {
 		return PromptDetail{}, err
 	}
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func createPrompt(ctx context.Context, body map[string]any) (PromptDetail, error) {
@@ -387,7 +395,7 @@ func writeNewLocalPrompt(ctx context.Context, req PromptWriteRequest) (PromptDet
 	if err := writePromptFileAtomic(file, req.Content); err != nil {
 		return PromptDetail{}, err
 	}
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func updatePrompt(ctx context.Context, id string, body map[string]any) (PromptDetail, error) {
@@ -424,7 +432,7 @@ func updatePrompt(ctx context.Context, id string, body map[string]any) (PromptDe
 		return PromptDetail{}, err
 	}
 	record.UpdatedAt = ""
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func deletePrompt(ctx context.Context, id string) error {

@@ -51,14 +51,6 @@ type FollowEvent struct {
 	Cursor  string
 }
 
-var terminalLifecycles = map[string]bool{
-	string(database.SessionLifecycleSucceeded): true,
-	"partial":                                    true,
-	string(database.SessionLifecycleFailed):      true,
-	string(database.SessionLifecycleCancelled):   true,
-	string(database.SessionLifecycleInterrupted): true,
-}
-
 // Follow streams a session's unified messages and state as they change,
 // driven by the captain_session_change notifications migration 83 emits.
 //
@@ -200,7 +192,7 @@ func (f *follower) cycle(ctx context.Context, sub *sessionSubscription) ([]Follo
 	} else if page.Reset {
 		pending = append(pending, FollowEvent{State: &state, Cursor: f.eventCursor()})
 	}
-	return pending, terminalLifecycles[state.LifecycleStatus], nil
+	return pending, database.SessionLifecycleStatus(state.LifecycleStatus).Terminal(), nil
 }
 
 func messageEvents(rows []ordered.Record[session.Message]) []FollowEvent {

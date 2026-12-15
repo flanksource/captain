@@ -23,18 +23,18 @@ type SessionDatabaseStatusWire struct {
 	EarliestLeaseExpiry *time.Time `json:"earliestLeaseExpiry,omitempty"`
 }
 
-func RunSessionLive(ctx context.Context, opts SessionLiveOptions) (SessionLiveResult, error) {
+func listLive(ctx context.Context, opts SessionListOptions) (SessionListResult, error) {
 	source, err := normalizeSessionSource(opts.Source)
 	if err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 	activityFrom, activityBefore, err := sessionActivityRange(opts.From, opts.Before)
 	if err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 
 	scope, projectRoot, _ := resolveSessionScope(cwd, opts.All, opts.Project)
@@ -44,7 +44,7 @@ func RunSessionLive(ctx context.Context, opts SessionLiveOptions) (SessionLiveRe
 	}
 	db, err := captainDB(ctx)
 	if err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 	query := sessionRecordQuery{
 		Source: source, ProjectRoot: projectRoot, Query: opts.Query, LiveOnly: true,
@@ -57,10 +57,10 @@ func RunSessionLive(ctx context.Context, opts SessionLiveOptions) (SessionLiveRe
 		page, err = dbSessionRecords(ctx, db, query)
 	}
 	if err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 	if err := enrichLiveSessionSurfaces(page.Records); err != nil {
-		return SessionLiveResult{}, err
+		return SessionListResult{}, err
 	}
 	coverage := "page"
 	if opts.Full {
@@ -83,17 +83,18 @@ type sessionLiveResultOptions struct {
 	DatabaseContext  string
 }
 
-func buildSessionLiveResult(options sessionLiveResultOptions) SessionLiveResult {
+func buildSessionLiveResult(options sessionLiveResultOptions) SessionListResult {
 	coverage := options.DatabaseCoverage
 	if coverage == "" {
 		coverage = "page"
 	}
 	databaseStatus := sessionDatabaseStatus(options.DatabaseContext, options.Page.Records, options.ReadAt)
 	databaseStatus.Coverage = coverage
-	return SessionLiveResult{
+	summary := summarizeSessionDashboard(options.Page.Records)
+	return SessionListResult{
 		Sessions: options.Page.Records, Total: options.Page.Total, Source: options.Source,
 		Scope: options.Scope, Project: options.Project,
-		Summary: summarizeSessionDashboard(options.Page.Records), Database: databaseStatus,
+		Summary: &summary, Database: &databaseStatus,
 		NextCursor: options.Page.NextCursor,
 	}
 }

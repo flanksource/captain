@@ -12,20 +12,9 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	spec.Paths["/api/captain/prompt/names"] = rpc.OpenAPIPath{"get": {
-		Tags: []string{"Prompt runs"}, Summary: "List distinct executed prompt names", OperationID: "listNamedPrompts",
-		Responses: map[string]rpc.OpenAPIResponse{
-			"200": jsonResponse(&rpc.OpenAPISchema{Type: "array", Items: &rpc.OpenAPISchema{
-				Type: "object", Required: []string{"name", "origin", "runId", "sessionId", "queuedAt"},
-				Properties: map[string]*rpc.OpenAPISchema{
-					"name": {Type: "string"}, "origin": {Type: "string"},
-					"runId": {Type: "string", Format: "uuid"}, "sessionId": {Type: "string", Format: "uuid"},
-					"queuedAt": {Type: "string", Format: "date-time"},
-				},
-			}}),
-			"500": {Description: "Database read failed"},
-			"503": {Description: "Selected database context is unavailable"},
-		},
+	spec.Paths["/api/v1/prompt/schema"] = rpc.OpenAPIPath{"get": {
+		Tags: []string{"Prompts"}, Summary: "Prompt authoring schemas and runtime options", OperationID: "getPromptSchema",
+		Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{Type: "object"})},
 	}}
 	pathParameter := rpc.OpenAPIParameter{
 		Name: "runId", In: "path", Required: true,
@@ -60,7 +49,7 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 }
 
 // addCaptainSessionChatPaths documents SessionHandler's chat routes as a host
-// mounts them at /api/captain/sessions.
+// mounts them at /api/v1/sessions.
 func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	session := rpc.OpenAPIParameter{
 		Name: "id", In: "path", Required: true, Description: "Captain session id or provider session id",
@@ -69,8 +58,8 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	message := promptRunOperation("messageSession", "Continue a saved or active session", session, chatMessageRequestBody(), jsonResponse(sessionMessageResponseSchema()))
 	message.Responses["409"] = worktreeUnavailableResponse()
 	message.Responses["502"] = rpc.OpenAPIResponse{Description: "Live session delivery failed"}
-	spec.Paths["/api/captain/sessions/{id}/message"] = rpc.OpenAPIPath{"post": message}
-	spec.Paths["/api/captain/sessions/{id}/messages"] = rpc.OpenAPIPath{
+	spec.Paths["/api/v1/sessions/{id}/message"] = rpc.OpenAPIPath{"post": message}
+	spec.Paths["/api/v1/sessions/{id}/messages"] = rpc.OpenAPIPath{
 		"get": promptRunOperation("listSessionMessages", "List the session's captain inbox with each message's delivery state", session, nil, jsonResponse(sessionMessagesSchema())),
 	}
 	metadata := promptRunOperation("putSessionMetadata", "Store a host's JSON metadata on the session under its owner name", session, &rpc.OpenAPIRequestBody{
@@ -83,14 +72,14 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 		Name: "owner", In: "path", Required: true, Description: "Metadata namespace: lowercase letters, digits and dashes, e.g. gavel",
 		Schema: &rpc.OpenAPISchema{Type: "string"},
 	})
-	spec.Paths["/api/captain/sessions/{id}/metadata/{owner}"] = rpc.OpenAPIPath{"put": metadata}
-	spec.Paths["/api/captain/sessions/{id}/chat"] = rpc.OpenAPIPath{
+	spec.Paths["/api/v1/sessions/{id}/metadata/{owner}"] = rpc.OpenAPIPath{"put": metadata}
+	spec.Paths["/api/v1/sessions/{id}/chat"] = rpc.OpenAPIPath{
 		"get": promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema())),
 	}
-	spec.Paths["/api/captain/sessions/{id}/interrupt"] = rpc.OpenAPIPath{
+	spec.Paths["/api/v1/sessions/{id}/interrupt"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("interruptSessionChat", "Pause the session's live chat turn", session, nil, jsonResponse(statusSchema())),
 	}
-	spec.Paths["/api/captain/sessions/{id}/permission-mode"] = rpc.OpenAPIPath{
+	spec.Paths["/api/v1/sessions/{id}/permission-mode"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("setSessionChatPermissionMode", "Switch the session's live chat permission mode", session,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
 	}

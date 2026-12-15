@@ -55,6 +55,19 @@ func reasoningTranscriptFixture(kept, reasoning int) *session.Session {
 }
 
 var _ = Describe("session get transcript paging", func() {
+	It("keeps event counts without duplicating history in turns on paged reads", func() {
+		detail := transcriptFixture(4, 3)
+		source := []session.Turn{{ID: "turn", Events: detail.Events}}
+		detail.Turns = source
+		Expect(pageSessionTranscript(detail, SessionGetOptions{Tail: 1})).To(Succeed())
+		Expect(detail.Turns[0].Events).To(BeEmpty())
+		Expect(detail.Turns[0]).To(HaveField("EventCount", 3))
+		Expect(source[0].Events).To(HaveLen(3))
+		full := &session.Session{Turns: source}
+		Expect(pageSessionTranscript(full, SessionGetOptions{})).To(Succeed())
+		Expect(full.Turns).To(Equal(source))
+	})
+
 	It("bounds events alongside messages under --tail", func() {
 		detail := transcriptFixture(50, 40)
 

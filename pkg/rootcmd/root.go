@@ -1,6 +1,7 @@
 package rootcmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -138,7 +139,11 @@ func New(info BuildInfo) *cobra.Command {
 	sessionsCmd := &cobra.Command{Use: "sessions", Short: "Browse Claude and Codex sessions"}
 	rootCmd.AddCommand(sessionsCmd)
 	clicky.AddNamedCommandWithContext("list", sessionsCmd, cli.SessionListOptions{}, cli.RunSessionList).Short = "List discovered sessions"
-	clicky.AddNamedCommandWithContext("live", sessionsCmd, cli.SessionLiveOptions{}, cli.RunSessionLive).Short = "List sessions with live process health"
+	clicky.AddNamedCommandWithContext("live", sessionsCmd, cli.SessionListOptions{}, func(ctx context.Context, opts cli.SessionListOptions) (cli.SessionLiveResult, error) {
+		opts.Live = true
+		result, err := cli.RunSessionList(ctx, opts)
+		return cli.SessionLiveResult(result), err
+	}).Short = "List sessions with live process health"
 	clicky.AddNamedCommandWithContext("get", sessionsCmd, cli.SessionGetOptions{}, cli.RunSessionGet).Short = "Show a session transcript"
 	clicky.AddNamedCommandWithContext("tokens", sessionsCmd, cli.SessionTokensOptions{}, cli.RunSessionTokens).Short = "Size canonical transcript rows without changing recorded usage"
 	deliverCmd := clicky.AddNamedCommandWithContext("deliver", sessionsCmd, cli.SessionDeliverOptions{}, cli.RunSessionDeliver)

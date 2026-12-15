@@ -105,6 +105,7 @@ func fillTranscriptPage(ctx context.Context, db *database.DB, folded sessionquer
 	} else {
 		detail.Events = pageTranscriptRows(detail.Events, opts)
 	}
+	summarizePagedTurns(detail, opts)
 	detail.Messages = messages
 	if sessionquery.UsesConfiguredTranscript(ctx) && total > 0 {
 		detail.Window = nil

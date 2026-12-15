@@ -48,14 +48,14 @@ var _ = Describe("DatabaseContextMiddleware", Serial, func() {
 	}
 
 	It("binds the default context when the request selects none", func() {
-		recorder := serve(httptest.NewRequest(http.MethodGet, "/api/captain/sessions/live", nil))
+		recorder := serve(httptest.NewRequest(http.MethodGet, "/api/v1/sessions?live=true", nil))
 
 		Expect(recorder.Code).To(Equal(http.StatusOK))
 		Expect(observed).To(Equal(defaultDatabaseContextName))
 	})
 
 	It("binds the context named by the cookie", func() {
-		request := httptest.NewRequest(http.MethodGet, "/api/captain/sessions/live", nil)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/sessions?live=true", nil)
 		request.AddCookie(&http.Cookie{Name: databaseContextCookie, Value: secondary})
 
 		recorder := serve(request)
@@ -65,7 +65,7 @@ var _ = Describe("DatabaseContextMiddleware", Serial, func() {
 	})
 
 	It("prefers the header over the cookie", func() {
-		request := httptest.NewRequest(http.MethodGet, "/api/captain/sessions/live", nil)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/sessions?live=true", nil)
 		request.AddCookie(&http.Cookie{Name: databaseContextCookie, Value: defaultDatabaseContextName})
 		request.Header.Set(databaseContextHeader, secondary)
 
@@ -76,7 +76,7 @@ var _ = Describe("DatabaseContextMiddleware", Serial, func() {
 	})
 
 	It("rejects an unknown context with the configured names", func() {
-		request := httptest.NewRequest(http.MethodGet, "/api/captain/sessions/live", nil)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/sessions?live=true", nil)
 		request.Header.Set(databaseContextHeader, "missing")
 
 		recorder := serve(request)

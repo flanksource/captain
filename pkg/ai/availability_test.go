@@ -2,7 +2,6 @@ package ai
 
 import (
 	"strings"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -58,12 +57,12 @@ var _ = Describe("runtime availability", func() {
 
 	It("uses each adapter's live readiness in the runtime catalog", func() {
 		previousProbe, previousAuthProbe := adapterProbe, adapterAuthProbe
-		previousCache, previousAt, previousFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+		previousCache := adapterCache
 		DeferCleanup(func() {
 			adapterProbe, adapterAuthProbe = previousProbe, previousAuthProbe
-			adapterCache, adapterCacheAt, adapterCacheFingerprint = previousCache, previousAt, previousFingerprint
+			adapterCache = previousCache
 		})
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+		adapterCache = testAdapterPool()
 		home := GinkgoT().TempDir()
 		adapterAuthProbe = func() AuthProbe { return fakeProbe(nil, nil, nil, home) }
 		adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {

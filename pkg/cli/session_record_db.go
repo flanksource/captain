@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/flanksource/captain/internal/snapshots"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	"github.com/flanksource/clicky/cache/swr"
 )
 
 type sessionOverviewStore = sessionquery.OverviewStore
@@ -60,7 +62,26 @@ func dbSessionRecords(ctx context.Context, db sessionListStore, q sessionRecordQ
 	if q.Source != "" && q.Source != "all" {
 		filter.Source = q.Source
 	}
-	page, err := db.ListSessionSummaries(ctx, filter)
+	cache := SessionCacheFromContext(ctx)
+	_, monitored := db.(*database.DB)
+	var page database.SessionListPage
+	var err error
+	if cache != nil && monitored {
+		page, err = cache.ListSessionSummaries(ctx, filter)
+	} else {
+		policy := snapshots.Pages
+		if q.LiveOnly {
+			policy = snapshots.Live
+		}
+		policy.Force = true
+		key, keyErr := json.Marshal(filter)
+		if keyErr != nil {
+			return sessionRecordPage{}, keyErr
+		}
+		page, err = swr.LoadLocal(ctx, snapshots.Pool, policy, fmt.Sprintf("direct/%p/%s", db, key), func(ctx context.Context) (database.SessionListPage, error) {
+			return db.ListSessionSummaries(ctx, filter)
+		})
+	}
 	if err != nil {
 		return sessionRecordPage{}, err
 	}

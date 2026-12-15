@@ -12,6 +12,9 @@ import (
 )
 
 type SessionListOptions struct {
+	Full    bool      `flag:"full" help:"Load all live sessions, ignoring the page limit"`
+	View    string    `flag:"view" help:"Session projection: summary or picker"`
+	Live    bool      `flag:"live" help:"Only live sessions, including health and process details"`
 	Source  string    `flag:"source" help:"Filter source: all, claude, codex, amp" default:"all"`
 	All     bool      `flag:"all" help:"Include sessions from all projects" short:"a"`
 	Project string    `flag:"project" help:"Restrict sessions to an explicit project path"`
@@ -34,45 +37,29 @@ type SessionGetOptions struct {
 	// Primary returns only the session the id names — the only match, or the
 	// root of the thread a root id expands to — hydrating nothing else and
 	// skipping browser discovery. Readers that serialize one session set it.
-	Primary  bool
-	readPage bool
+	Primary    bool
+	readPage   bool
+	resumeOnly bool
 }
 
 func (SessionGetOptions) GetName() string { return "get <id>" }
 
 type SessionListResult struct {
-	Sessions   []SessionRecord `json:"sessions"`
-	Total      int             `json:"total"`
-	Source     string          `json:"source"`
-	Scope      string          `json:"scope"`
-	Project    string          `json:"project,omitempty"`
-	NextCursor string          `json:"nextCursor,omitempty"`
+	Summary    *SessionDashboardWire      `json:"summary,omitempty"`
+	Database   *SessionDatabaseStatusWire `json:"database,omitempty"`
+	Sessions   []SessionRecord            `json:"sessions"`
+	Total      int                        `json:"total"`
+	Source     string                     `json:"source"`
+	Scope      string                     `json:"scope"`
+	Project    string                     `json:"project,omitempty"`
+	NextCursor string                     `json:"nextCursor,omitempty"`
 }
 
-type SessionLiveOptions struct {
-	Source  string    `flag:"source" help:"Filter source: all, claude, codex, amp" default:"all"`
-	All     bool      `flag:"all" help:"Include sessions from all projects" short:"a"`
-	Project string    `flag:"project" help:"Restrict sessions to an explicit project path"`
-	Query   string    `flag:"q" help:"Search session id, model, cwd, branch, provider, pid, or health"`
-	From    time.Time `flag:"from" help:"Only include sessions updated at or after this timestamp"`
-	Before  time.Time `flag:"before" help:"Only include sessions updated before this timestamp"`
-	Limit   int       `flag:"limit" help:"Maximum sessions to return" default:"25" short:"l"`
-	Full    bool      `flag:"full" help:"Parse all matching history exactly; ignores --limit"`
-	Cursor  string    `flag:"cursor" help:"Continue after an opaque session-list cursor"`
-}
-
-type SessionLiveResult struct {
-	Sessions   []SessionRecord           `json:"sessions"`
-	Total      int                       `json:"total"`
-	Source     string                    `json:"source"`
-	Scope      string                    `json:"scope"`
-	Project    string                    `json:"project,omitempty"`
-	Summary    SessionDashboardWire      `json:"summary"`
-	Database   SessionDatabaseStatusWire `json:"database"`
-	NextCursor string                    `json:"nextCursor,omitempty"`
-}
+// SessionLiveResult selects the CLI's diagnostics renderer.
+type SessionLiveResult SessionListResult
 
 type SessionRecord struct {
+	PromptPreview   string              `json:"promptPreview,omitempty"`
 	Key             string              `json:"key"`
 	ID              string              `json:"id"`
 	Source          string              `json:"source"`
@@ -250,7 +237,39 @@ func compactSessionInt(value int) string {
 	}
 }
 
+func projectSession(row SessionRecord, view string) SessionRecord {
+	if view == "picker" {
+		return SessionRecord{Key: row.Key, ID: row.ID, Source: row.Source, Project: row.Project, Slug: row.Slug, Title: row.Title, Model: row.Model, GitBranch: row.GitBranch, DetailAvailable: row.DetailAvailable}
+	}
+	if view == "summary" {
+		preview := []rune(strings.Join(strings.Fields(row.InitialPrompt), " "))
+		row.PromptPreview = string(preview[:min(160, len(preview))])
+		row.InitialPrompt = ""
+	}
+	return row
+}
+
 func RunSessionList(ctx context.Context, opts SessionListOptions) (SessionListResult, error) {
+	if opts.View != "" && opts.View != "summary" && opts.View != "picker" {
+		return SessionListResult{}, fmt.Errorf("unknown session view %q", opts.View)
+	}
+	list := listHistory
+	if opts.Live {
+		list = listLive
+	} else if opts.Full {
+		return SessionListResult{}, fmt.Errorf("--full requires live sessions")
+	}
+	result, err := list(ctx, opts)
+	if err != nil {
+		return SessionListResult{}, err
+	}
+	for i, row := range result.Sessions {
+		result.Sessions[i] = projectSession(row, opts.View)
+	}
+	return result, nil
+}
+
+func listHistory(ctx context.Context, opts SessionListOptions) (SessionListResult, error) {
 	source, err := normalizeSessionSource(opts.Source)
 	if err != nil {
 		return SessionListResult{}, err

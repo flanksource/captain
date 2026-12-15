@@ -77,10 +77,7 @@ func needsProviderHistory(overview database.SessionOverview, turns []database.Se
 	if stringValue(overview.ProviderSessionID) == "" {
 		return false
 	}
-	switch database.SessionLifecycleStatus(overview.LifecycleStatus) {
-	case database.SessionLifecycleSucceeded, database.SessionLifecycleFailed,
-		database.SessionLifecycleCancelled, database.SessionLifecycleInterrupted:
-	default:
+	if !database.SessionLifecycleStatus(overview.LifecycleStatus).Terminal() {
 		return false
 	}
 	if len(turns) == 0 {

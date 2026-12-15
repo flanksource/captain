@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/captain/internal/snapshots"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
@@ -17,6 +18,7 @@ import (
 	sessiontranscript "github.com/flanksource/captain/pkg/session/transcript"
 	"github.com/flanksource/clicky"
 	clickyapi "github.com/flanksource/clicky/api"
+	"github.com/flanksource/clicky/cache/swr"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/commons/logger"
 	"github.com/google/uuid"
@@ -129,6 +131,18 @@ func runSessionGet(ctx context.Context, db sessionGetStore, opts SessionGetOptio
 	if err != nil {
 		return SessionGetResult{}, err
 	}
+	if cache := SessionCacheFromContext(ctx); cache != nil && !opts.resumeOnly {
+		primary, resolveErr := primaryFoldedSession(id, sessions)
+		if resolveErr == nil {
+			root := primary.Session.ID
+			if primary.Session.RootSessionID != nil {
+				root = *primary.Session.RootSessionID
+			}
+			if err := cache.Touch(ctx, root); err != nil {
+				return SessionGetResult{}, err
+			}
+		}
+	}
 	if opts.Primary {
 		primary, err := primaryFoldedSession(id, sessions)
 		if err != nil {
@@ -153,9 +167,11 @@ func runSessionGet(ctx context.Context, db sessionGetStore, opts SessionGetOptio
 		}
 		items = append(items, item)
 	}
-	stopBrowsers := rpchttp.Track(ctx, "browsers")
-	attachBrowserSessions(ctx, items)
-	stopBrowsers()
+	if !opts.readPage {
+		stopBrowsers := rpchttp.Track(ctx, "browsers")
+		attachBrowserSessions(ctx, items)
+		stopBrowsers()
+	}
 
 	rootID := ""
 	if len(items) > 1 && items[0].ParentSessionID == "" {
@@ -214,6 +230,13 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 		return SessionGetItem{}, err
 	}
 	detail := view.Detail
+	if err := applyLaunchPermissionMode(detail); err != nil {
+		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
+	}
+	if opts.resumeOnly {
+		item.Detail = detail
+		return item, nil
+	}
 	item.DetailSource = view.Facets
 	enrichSessionDetail(detail, item.Summary)
 	hookStore, err := sessionDeliverer.StateStore()
@@ -229,9 +252,6 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 	item.Summary.Title = firstNonEmpty(detail.Title, item.Summary.Title)
 	if err := mergeHookState(detail, hookStore); err != nil {
 		return SessionGetItem{}, err
-	}
-	if err := applyLaunchPermissionMode(detail); err != nil {
-		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
 	}
 	foldDetailUsage(&item.Summary, detail)
 	item.DetailAvailable = facetSupplied(view.Facets, load.FacetMessages) || facetSupplied(view.Facets, load.FacetPrompt)
@@ -306,9 +326,7 @@ func composeSessionDetail(ctx context.Context, db sessionGetStore, overview data
 	if metadataOnly && transcript != nil {
 		transcript.Messages = nil
 		transcript.Events = nil
-		for i := range transcript.Turns {
-			transcript.Turns[i].Events = nil
-		}
+		transcript.Turns = session.TurnSummaries(transcript.Turns)
 	}
 	result, _, err := sessionquery.ComposeSession(ctx, db, overview, sessionquery.ComposeOptions{
 		Stored: stored, Transcript: transcript,
@@ -340,9 +358,20 @@ func parsedTranscript(
 	if !ok {
 		return nil, nil
 	}
-	stopParse := rpchttp.Track(ctx, "parse")
-	parsed, err := sessiontranscript.Parse(candidate)
-	stopParse()
+	info, err := os.Stat(candidate.Path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect transcript %s: %w", overview.ID, err)
+	}
+	policy := snapshots.Transcript
+	if database.SessionLifecycleStatus(overview.LifecycleStatus).Terminal() {
+		policy = snapshots.Terminal
+	}
+	key := fmt.Sprintf("%p/%s/%d/%s/%q/%d/%d", db, overview.ID, overview.StateVersion, overview.LifecycleStatus, candidate, info.Size(), info.ModTime().UnixNano())
+	parsed, err := swr.LoadLocal(ctx, snapshots.Pool, policy, key, func(ctx context.Context) (*session.Session, error) {
+		stopParse := rpchttp.Track(ctx, "parse")
+		defer stopParse()
+		return sessiontranscript.Parse(candidate)
+	})
 	if err != nil {
 		logger.Debugf("captain session %s: no usable transcript: %v", overview.ID, err)
 		return nil, nil
@@ -686,6 +715,7 @@ func pageSessionTranscript(s *session.Session, opts SessionGetOptions) error {
 		s.Messages = pageTranscriptRows(s.Messages, opts)
 		s.Events = pageTranscriptRows(s.Events, opts)
 	}
+	summarizePagedTurns(s, opts)
 	// Recorded only when rows were actually dropped, so summaries of a complete
 	// transcript stay free of window annotations.
 	if len(s.Messages) != full.Messages || len(s.Events) != full.Events {
@@ -694,6 +724,12 @@ func pageSessionTranscript(s *session.Session, opts SessionGetOptions) error {
 		}
 	}
 	return nil
+}
+
+func summarizePagedTurns(detail *session.Session, opts SessionGetOptions) {
+	if opts.Tail > 0 || opts.Limit > 0 || opts.Offset > 0 || opts.Before != "" {
+		detail.Turns = session.TurnSummaries(detail.Turns)
+	}
 }
 
 func pageTranscriptRows[T any](rows []T, opts SessionGetOptions) []T {

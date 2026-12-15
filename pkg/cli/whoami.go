@@ -4,6 +4,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
+	"time"
 )
 
 // WhoamiOptions and AdapterStatus live in pkg/ai: the adapter probe moved there
@@ -87,7 +88,7 @@ func filterWhoamiModels(adapters []AdapterStatus, includeDisabled bool) []Adapte
 }
 
 func RunWhoami(opts WhoamiOptions) (any, error) {
-	adapters, err := ai.ProbeAdapters(opts, ai.OSAuthProbe())
+	adapters, err := ai.ProviderCatalog(opts, time.Now())
 	if err != nil {
 		return nil, err
 	}

@@ -281,7 +281,7 @@ export function useSessionChat(options: UseSessionChatOptions) {
             )
               throw error;
             response = await postChatMessage(
-              `/api/captain/sessions/${encodeURIComponent(sessionID)}/message`,
+              `/api/v1/sessions/${encodeURIComponent(sessionID)}/message`,
               text,
               messageID,
               sessionPermissionMode,
@@ -290,7 +290,7 @@ export function useSessionChat(options: UseSessionChatOptions) {
         } else {
           if (!sessionID) throw new Error("session is not resumable yet");
           response = await postChatMessage(
-            `/api/captain/sessions/${encodeURIComponent(sessionID)}/message`,
+            `/api/v1/sessions/${encodeURIComponent(sessionID)}/message`,
             text,
             messageID,
             sessionPermissionMode,

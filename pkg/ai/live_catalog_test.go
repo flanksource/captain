@@ -2,7 +2,6 @@ package ai
 
 import (
 	"testing"
-	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -69,12 +68,12 @@ func TestMergeLiveCatalogUpsertsLiveAndPreservesStatic(t *testing.T) {
 
 func TestLiveCatalogInfoAppliesPerProviderConfigured(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 	home := t.TempDir()
 	adapterAuthProbe = func() AuthProbe { return fakeProbe(nil, nil, nil, home) }
 	adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {

@@ -390,7 +390,7 @@ describe("useSessionChat send()", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(requestUrl(fetchMock, 0)).toBe(
-      "/api/captain/sessions/session-1/message",
+      "/api/v1/sessions/session-1/message",
     );
     expect(requestBody(fetchMock, 0)).toMatchObject({
       text: "hello",
@@ -487,7 +487,7 @@ describe("useSessionChat send()", () => {
       "/api/captain/prompt/runs/run-1/message",
     );
     expect(requestUrl(fetchMock, 1)).toBe(
-      "/api/captain/sessions/session-1/message",
+      "/api/v1/sessions/session-1/message",
     );
     expect(requestBody(fetchMock, 1)).toMatchObject({
       text: "hello",

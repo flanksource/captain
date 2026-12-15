@@ -58,7 +58,7 @@ Review the screenshot.
 		record, err := filePromptRecord(path)
 		Expect(err).NotTo(HaveOccurred())
 
-		detail, err := promptDetail(record)
+		detail, err := promptDetail(context.Background(), record)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(detail.Run).To(Equal(PromptRenderRequest{
