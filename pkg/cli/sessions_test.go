@@ -298,6 +298,7 @@ func TestRunSessionLiveEnrichesSummaryWithProcessHealth(t *testing.T) {
 			StartedAt:     &started,
 			CWD:           project,
 			Command:       "codex",
+			Environment:   map[string]string{"CODEX_THREAD_ID": "sess-live"},
 		}}, nil
 	}
 	refreshTestSessionDB(t)
@@ -395,10 +396,11 @@ func TestRunSessionLiveScopesUnmatchedProcessesToCurrentProject(t *testing.T) {
 	t.Chdir(project)
 	markProjectRoot(t, project)
 
+	started := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	monitorDiscoverProcesses = func() ([]monitor.Process, error) {
 		return []monitor.Process{
-			{Source: "codex", PID: 100, Status: "sleeping", CWD: project, Command: "codex"},
-			{Source: "claude", PID: 200, Status: "sleeping", CWD: otherProject, Command: "claude"},
+			{Source: "codex", PID: 100, StartedAt: &started, Status: "sleeping", CWD: project, Command: "codex"},
+			{Source: "claude", PID: 200, StartedAt: &started, Status: "sleeping", CWD: otherProject, Command: "claude"},
 		}, nil
 	}
 	refreshTestSessionDB(t)
@@ -465,10 +467,11 @@ func TestRunSessionLiveRestrictsExplicitProject(t *testing.T) {
 			},
 		},
 	)
+	started := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	monitorDiscoverProcesses = func() ([]monitor.Process, error) {
 		return []monitor.Process{
-			{Source: "claude", PID: 301, Status: "sleeping", CWD: project, Command: "claude --resume sess-current"},
-			{Source: "claude", PID: 302, Status: "sleeping", CWD: otherProject, Command: "claude --resume sess-other"},
+			{Source: "claude", PID: 301, StartedAt: &started, Status: "sleeping", CWD: project, Command: "claude --resume sess-current"},
+			{Source: "claude", PID: 302, StartedAt: &started, Status: "sleeping", CWD: otherProject, Command: "claude --resume sess-other"},
 		}, nil
 	}
 	refreshTestSessionDB(t)

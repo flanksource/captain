@@ -1,7 +1,9 @@
 package monitor
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -81,11 +83,68 @@ var _ = Describe("monitor steady-state writes", Ordered, func() {
 		return m
 	}
 
+	It("repairs a stale Codex binding when a delayed startup rollout appears", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("CODEX_HOME", home)
+		const cwd = "/work/same-project"
+		start := started.Local()
+		processes := []Process{{Source: "codex", PID: 82957, StartedAt: &start, CWD: cwd, Command: "codex", Status: "sleeping"}}
+		other, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{Source: "codex", HostID: hostID, CWD: cwd, ProviderSessionID: "older-thread"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.UpsertSessionProcess(ctx, database.SessionProcessInput{SessionID: other.ID, HostID: hostID, BootID: bootID(), PID: 82957, ProcessStartedAt: start, Source: "codex"})).To(Succeed())
+		m := newMonitor(&processes)
+		read := func() string {
+			GinkgoHelper()
+			Expect(m.pollProcesses(ctx, nil)).To(Succeed())
+			id, err := db.FindProcessSessionID(ctx, hostID, bootID(), 82957, start)
+			Expect(err).NotTo(HaveOccurred())
+			row, err := db.GetSession(ctx, id)
+			Expect(err).NotTo(HaveOccurred())
+			return row.ProviderSessionID
+		}
+		Expect(read()).To(BeEmpty())
+		statements.start()
+		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
+		Expect(statements.stop()).To(BeEmpty())
+		dir := filepath.Join(home, "sessions", start.Format("2006/01/02"))
+		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
+		path := filepath.Join(dir, start.Add(2*time.Second).Format("rollout-2006-01-02T15-04-05-")+"target.jsonl")
+		Expect(os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"target","cwd":"/work/same-project","originator":"codex-tui"}}`), 0600)).To(Succeed())
+		Expect(read()).To(Equal("target"))
+		Expect(read()).To(Equal("target"))
+		previous, err := db.GetSessionOverviewByIdentity(ctx, "older-thread")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(previous.ProcessActive).To(BeFalse())
+	})
+
+	It("rebinds a stale same-directory session when Claude changes identity", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		Expect(os.Mkdir(filepath.Join(home, "sessions"), 0700)).To(Succeed())
+		processes := []Process{{Source: "claude", PID: 4155, StartedAt: &started, CWD: "/work/shared", Command: "claude --resume previous", Environment: map[string]string{"CLAUDE_CONFIG_DIR": home}}}
+		m := newMonitor(&processes)
+		check := func(id string) {
+			GinkgoHelper()
+			Expect(m.pollProcesses(ctx, nil)).To(Succeed())
+			bound, err := db.FindProcessSessionID(ctx, hostID, bootID(), 4155, started)
+			Expect(err).NotTo(HaveOccurred())
+			session, err := db.GetSession(ctx, bound)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(session.ProviderSessionID).To(Equal(id))
+		}
+		path := filepath.Join(home, "sessions", "4155.json")
+		Expect(os.WriteFile(path, []byte(`{"pid":4155,"procStart":"wrong start","sessionId":"reused"}`), 0600)).To(Succeed())
+		check("previous")
+		for _, id := range []string{"current", "successor"} {
+			Expect(os.WriteFile(path, []byte(`{"pid":4155,"procStart":"`+started.Format(time.ANSIC)+`","sessionId":"`+id+`"}`), 0600)).To(Succeed())
+			check(id)
+		}
+	})
+
 	It("binds a process to its environment session id without a process-row lookup", func(ctx SpecContext) {
 		const envSessionID = "0199e2aa-0000-7000-8000-00000000e001"
 		processes := []Process{{
 			Source: "claude", PID: 4101, Status: "sleeping", StartedAt: &started,
-			CWD: "/work/env", Command: "claude", ProviderSessionID: envSessionID,
+			CWD: "/work/env", Command: "claude", Environment: map[string]string{"CLAUDE_CODE_SESSION_ID": envSessionID},
 		}}
 		m := newMonitor(&processes)
 
@@ -132,13 +191,34 @@ var _ = Describe("monitor steady-state writes", Ordered, func() {
 		m := newMonitor(&processes)
 		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
 
-		processes[0].Status = "active" // a binding change on the process whose row the other closed
+		processes[0], processes[1] = processes[1], processes[0]
+		processes[0].Status = "active" // Discovery order and status must not displace the original owner.
 		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
 
 		var open []int64
 		Expect(db.Gorm().Raw(`SELECT pid FROM captain_session_processes WHERE pid IN (4401, 4402) AND ended_at IS NULL`).
 			Scan(&open).Error).To(Succeed())
 		Expect(open).To(ConsistOf(int64(4401)))
+	})
+
+	It("keeps the old owner live if the replacement write fails", func(ctx SpecContext) {
+		const command = "claude --session-id session-rollback"
+		processes := []Process{{Source: "claude", PID: 4501, StartedAt: &started, Command: command}}
+		m := newMonitor(&processes)
+		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
+		fail := errors.New("injected process write failure")
+		creates := db.Gorm().Callback().Create()
+		Expect(creates.Before("gorm:create").Register("test:fail_process", func(tx *gorm.DB) {
+			if tx.Statement.Table == "captain_session_processes" {
+				tx.AddError(fail)
+			}
+		})).To(Succeed())
+		DeferCleanup(func() { Expect(creates.Remove("test:fail_process")).To(Succeed()) })
+		processes[0].PID = 4502
+		Expect(m.pollProcesses(ctx, nil)).To(MatchError(fail))
+		var owners []int64
+		Expect(db.Gorm().Raw("SELECT pid FROM captain_session_processes WHERE pid IN (4501,4502) AND ended_at IS NULL").Scan(&owners).Error).To(Succeed())
+		Expect(owners).To(ConsistOf(int64(4501)))
 	})
 
 	It("sweeps vanished processes on a tenure's first poll and when a PID vanishes, not on a steady set", func(ctx SpecContext) {
