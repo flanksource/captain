@@ -237,6 +237,16 @@ var _ = Describe("Session cache", Ordered, func() {
 			return response.StatusCode, string(body)
 		}
 
+		It("serves compact resident picker rows without paging through history", func(ctx SpecContext) {
+			code, body := status(ctx, cached, "/session-picker")
+			Expect(code).To(Equal(http.StatusOK), body)
+			var records []SessionRecord
+			Expect(json.Unmarshal([]byte(body), &records)).To(Succeed())
+			Expect(records).To(ContainElement(HaveField("Key", ids[0].String())))
+			Expect(records).NotTo(ContainElement(HaveField("Key", ids[6].String())))
+			Expect(records).To(HaveEach(HaveField("CWD", BeEmpty())))
+		})
+
 		It("looks a session row up by id, as the list records it", func(ctx SpecContext) {
 			code, body := status(ctx, cached, "/session-rows/"+ids[0].String())
 			Expect(code).To(Equal(http.StatusOK), body)

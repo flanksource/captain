@@ -233,6 +233,19 @@ export async function fetchLiveSessions(params: {
   };
 }
 
+export async function fetchResidentSessions(): Promise<SessionRecord[]> {
+  const response = await apiClient.executeCommand(
+    "/api/captain/cache/session-picker",
+    "GET",
+    {},
+    { Accept: "application/json" },
+  );
+  if (!response.success || !Array.isArray(response.parsed)) {
+    throw new Error(response.error || "Expected resident session rows.");
+  }
+  return response.parsed;
+}
+
 /**
  * Global session search for the ⌘K palette. Unlike {@link fetchLiveSessions} —
  * which is backed by `RunSessionLive` and hardcodes `LiveOnly: true` — this hits

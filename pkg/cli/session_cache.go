@@ -229,6 +229,28 @@ func facetSupplied(facets map[string]string, facet load.Facet) bool {
 // on a registry of their own rather than registry.Default.
 func registerSessionCacheRoutes(router *route.Router, prefix string) error {
 	var resources registry.Registry
+	if err := registry.NewResource[SessionRecord]("session-picker").
+		Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[SessionRecord, error], error) {
+			cache := SessionCacheFromContext(ctx)
+			return func(yield func(SessionRecord, error) bool) {
+				if cache == nil || !cache.Warmed() {
+					return
+				}
+				rows, err := cache.ResidentRows(ctx)
+				if err != nil {
+					yield(SessionRecord{}, err)
+					return
+				}
+				for _, row := range rows {
+					if !yield(projectSession(sessionRecordFromCacheRow(row), "picker"), nil) {
+						return
+					}
+				}
+			}, nil
+		}).
+		RegisterIn(&resources); err != nil {
+		return err
+	}
 	if err := registry.NewResource[SessionRecord]("session-rows").
 		Rows(func(ctx context.Context, _ registry.Request) (iter.Seq2[SessionRecord, error], error) {
 			cache, err := requireSessionCache(ctx)
