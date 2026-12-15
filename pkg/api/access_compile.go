@@ -179,6 +179,9 @@ func codexExecPolicyMechanism(runtime Runtime) (string, error) {
 	if runtime.Mode == ModeCLI {
 		return "user and project rules ignored (--ignore-rules)", nil
 	}
+	if runtime.Mode == ModeAgent {
+		return "isolated CODEX_HOME under codex-homes without user rules; project rules that allow a command are refused", nil
+	}
 	home, err := codexhome.ReadOnlyHome()
 	if err != nil {
 		return "", err

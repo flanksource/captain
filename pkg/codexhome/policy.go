@@ -3,7 +3,6 @@ package codexhome
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/flanksource/captain/pkg/captainconfig"
 )
 
 func policyRuleDirs(home, cwd string) []string {
@@ -50,40 +47,6 @@ func CheckPolicy(ctx context.Context, home, cwd string) error {
 		return fmt.Errorf("validate Codex command rules: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
-}
-
-// PreparePolicy keeps concurrent servers with different rules apart. Include
-// the user's rules in the snapshot so an existing restriction is never lost.
-func PreparePolicy(prefixes [][]string) (string, error) {
-	user, err := UserHome()
-	if err != nil {
-		return "", err
-	}
-	base, err := captainconfig.Home()
-	if err != nil {
-		return "", err
-	}
-	rules, err := policyFiles(user, prefixes)
-	if err != nil {
-		return "", err
-	}
-	identity, err := json.Marshal([]any{user, rules})
-	if err != nil {
-		return "", err
-	}
-	home := filepath.Join(base, "codex-policy", fmt.Sprintf("%x", sha256.Sum256(identity)))
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return "", err
-	}
-	if err := installRules(home, rules); err != nil {
-		return "", err
-	}
-	for _, dir := range []string{"sessions", "skills"} {
-		if err := os.MkdirAll(filepath.Join(user, dir), 0o700); err != nil {
-			return "", err
-		}
-	}
-	return linkHome(user, home, append(linked, "sessions", "skills", "hooks.json"))
 }
 
 func policyFiles(user string, prefixes [][]string) (map[string][]byte, error) {
@@ -133,6 +96,13 @@ func installRules(home string, files map[string][]byte) error {
 		if err := os.Rename(tmp, dir); err != nil && !exists(dir) {
 			return err
 		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected Codex rule directory %s", dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
