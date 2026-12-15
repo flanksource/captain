@@ -359,6 +359,9 @@ func parsedTranscript(
 		return nil, nil
 	}
 	info, err := os.Stat(candidate.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("inspect transcript %s: %w", overview.ID, err)
 	}
