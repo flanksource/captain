@@ -136,7 +136,7 @@ With `read-only`, the agent may read the workspace. It cannot create, modify or 
 Codex execpolicy rules need special handling. A `prefix_rule(..., decision="allow")` in `~/.codex/rules/*.rules`, or in a project's `.codex/rules`, runs the matching command outside the sandbox, even when the sandbox is read-only and approval is `never`. A rule allowing `git add` would let a read-only run write the git index. A read-only run keeps them out:
 
 - `codex exec` (the cli mode) runs with `--ignore-rules`.
-- The app-server (the agent mode) and the interactive TUI (cmux) have no such switch. They start in a captain-managed `CODEX_HOME` at `~/.config/captain/codex-read-only` (under `$XDG_CONFIG_HOME` when set). That home links only `auth.json`, `config.toml` and `AGENTS.md` from your codex home, and it has no `rules` directory. `config.toml` has no field that declares rules. Captain's session history scans this home's `sessions` directory too.
+- The app-server and interactive TUI use separate read-only homes without user rules. The TUI uses `~/.config/captain/codex-read-only`. The app-server reuses `$XDG_CONFIG_HOME/captain/codex-homes/<sha256>` (defaulting to `~/.config/captain/codex-homes/<sha256>`) for the same effective memory and policy options. Captain scans both for private session transcripts.
 - On those two runtimes, a project rules file that allows a command is refused before the run, with its path. Codex reads project rules from the working directory up to the nearest `.git`, and the isolated home cannot hide them.
 
 `captain permissions explain` shows which of these applies on each runtime.

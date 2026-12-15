@@ -61,7 +61,7 @@ type CodexAppServer struct {
 	// codexHome is the CODEX_HOME the running server was started with: empty
 	// for the user's, isolated for read-only or command restrictions. A process cannot
 	// change it, so a later turn that needs the other is refused.
-	codexHome string
+	codexHome codexhome.Home
 
 	// control serves the thread's control socket once its id is known, and
 	// gates cfg.OnApproval so another process can answer what the agent asks.
@@ -169,12 +169,12 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 	if err != nil {
 		return nil, fmt.Errorf("codex app-server: %w", err)
 	}
-	if codexHome != "" && !req.Permissions.EffectiveAccess().ReadOnly() {
+	if codexHome.Path != "" && !req.Permissions.EffectiveAccess().ReadOnly() {
 		cwd, err := codexRunCwd(req)
 		if err != nil {
 			return nil, err
 		}
-		if err := codexhome.CheckPolicy(ctx, codexHome, cwd); err != nil {
+		if err := codexhome.CheckPolicy(ctx, codexHome.Path, cwd); err != nil {
 			if errors.Is(err, osexec.ErrNotFound) {
 				return nil, fmt.Errorf("%w: %w", ai.ErrCLINotFound, err)
 			}
@@ -313,10 +313,10 @@ func (c *CodexAppServer) clearActive(ts *turnState) {
 
 // ensureStarted lazily spawns the supervised server, binds the JSON-RPC client
 // to its stdio, and performs the initialize handshake (serialized by turnMu).
-func (c *CodexAppServer) ensureStarted(ctx context.Context, codexHome string) error {
+func (c *CodexAppServer) ensureStarted(ctx context.Context, codexHome codexhome.Home) error {
 	if c.client() != nil {
 		if c.codexHome != codexHome {
-			return fmt.Errorf("codex app-server: this session's server runs with CODEX_HOME %q but the turn needs %q; access and command restrictions cannot change within a session", c.codexHome, codexHome)
+			return fmt.Errorf("codex app-server: this session's server runs with CODEX_HOME %q but the turn needs %q; memory, access and command restrictions cannot change within a session", c.codexHome.Path, codexHome.Path)
 		}
 		return nil
 	}
