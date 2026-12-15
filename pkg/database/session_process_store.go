@@ -104,6 +104,13 @@ func (db *DB) UpsertSessionProcess(ctx context.Context, input SessionProcessInpu
 			return err
 		}
 
+		if err := tx.Model(&sessionProcessRecord{}).
+			Where("session_id = ? AND ended_at IS NULL", input.SessionID).
+			Where("NOT (host_id = ? AND boot_id = ? AND pid = ? AND process_started_at = ?)", hostID, bootID, input.PID, record.ProcessStartedAt).
+			Updates(map[string]any{"ended_at": gorm.Expr("GREATEST(process_started_at, ?)", sampledAt), "status": "exited"}).Error; err != nil {
+			return err
+		}
+
 		return tx.Clauses(clause.OnConflict{
 			Columns: []clause.Column{
 				{Name: "host_id"}, {Name: "boot_id"}, {Name: "pid"}, {Name: "process_started_at"},
@@ -139,64 +146,6 @@ func (db *DB) FindProcessSessionID(ctx context.Context, hostID, bootID string, p
 		return uuid.Nil, fmt.Errorf("find Captain session process: %w", err)
 	}
 	return record.SessionID, nil
-}
-
-// EndOtherSessionProcesses closes open process rows for a session except the
-// exact process identity being observed, satisfying the one-active-process-per-
-// session constraint before a process binds to the session. The start time is
-// part of the identity: a PID can be reused, and legacy monitor rows may hold
-// the same PID with an incorrectly UTC-interpreted local start time.
-func (db *DB) EndOtherSessionProcesses(
-	ctx context.Context,
-	sessionID uuid.UUID,
-	keepPID int64,
-	keepStartedAt time.Time,
-) error {
-	if err := db.requireGorm(); err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	err := db.gorm.WithContext(ctx).Model(&sessionProcessRecord{}).
-		Where("session_id = ? AND ended_at IS NULL", sessionID).
-		Where("NOT (pid = ? AND process_started_at = ?)", keepPID, keepStartedAt.UTC()).
-		Updates(map[string]any{
-			// GREATEST also closes legacy rows whose process_started_at was
-			// misread as UTC from ps(1)'s offset-free local lstart output.
-			"ended_at": gorm.Expr("GREATEST(process_started_at, ?)", now),
-			"status":   "exited",
-		}).Error
-	if err != nil {
-		return fmt.Errorf("end superseded Captain session processes: %w", err)
-	}
-	return nil
-}
-
-// FindSessionIDByCWD resolves the most recently active session for a working
-// directory and source — the process-to-session heuristic when the command
-// line carries no session id.
-func (db *DB) FindSessionIDByCWD(ctx context.Context, source, cwd string) (uuid.UUID, error) {
-	if err := db.requireGorm(); err != nil {
-		return uuid.Nil, err
-	}
-	// Both sides are normalized on the way in (see normalizeCWD), so this is an
-	// index lookup. It used to be rtrim(cwd, '/') = ?, which no index can serve:
-	// it seq-scanned the whole session table on every unidentified process.
-	cwd = normalizeCWD(cwd)
-	if cwd == "" {
-		return uuid.Nil, nil
-	}
-	var record sessionRecord
-	err := db.gorm.WithContext(ctx).
-		Where("source = ? AND parent_session_id IS NULL AND cwd = ?", source, cwd).
-		Order("COALESCE(last_activity_at, started_at, created_at) DESC").
-		First(&record).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return uuid.Nil, nil
-		}
-		return uuid.Nil, fmt.Errorf("find Captain session by cwd: %w", err)
-	}
-	return record.ID, nil
 }
 
 // EndVanishedProcesses marks every still-open process row on the host whose PID
