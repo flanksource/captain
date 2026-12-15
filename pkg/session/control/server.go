@@ -3,6 +3,7 @@ package control
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -142,6 +143,13 @@ func socketPath(store state.Store, sessionID string) (string, error) {
 		return "", fmt.Errorf("control: %w", err)
 	}
 	socket := filepath.Join(store.Dir, sessionID+".sock")
+	if len(socket) <= maxSocketPath {
+		return socket, nil
+	}
+	// Keep the socket in the private state directory. Session IDs cannot
+	// start with a dot, so compact names never overlap ordinary ones.
+	sum := sha256.Sum256([]byte(sessionID))
+	socket = filepath.Join(store.Dir, fmt.Sprintf(".%x.sock", sum[:12]))
 	if len(socket) > maxSocketPath {
 		return "", fmt.Errorf("control: socket path %s is %d bytes, over the %d a unix socket address holds; shorten XDG_CACHE_HOME", socket, len(socket), maxSocketPath)
 	}
