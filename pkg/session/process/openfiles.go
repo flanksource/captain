@@ -1,4 +1,4 @@
-package cli
+package process
 
 import (
 	"bytes"
@@ -17,10 +17,10 @@ import (
 // UUID group, so the first match is always the session id.
 var codexRolloutIDPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 
-// processOpenSessionFiles maps each pid to the session transcript files it holds
+// OpenSessionFiles maps each pid to the session transcript files it holds
 // open, via a single `lsof` pass. Enrichment is best-effort: when some pids have
 // already exited lsof exits non-zero but still streams the rest, which is parsed.
-func processOpenSessionFiles(pids []int) map[int][]string {
+func OpenSessionFiles(pids []int) map[int][]string {
 	if runtime.GOOS == "windows" {
 		return map[int][]string{}
 	}
@@ -76,11 +76,11 @@ func classifyOpenSessionFile(path string) (source, id, kind string) {
 	if history.IsCodexSession(path) {
 		return "codex", codexRolloutID(base), "codex"
 	}
-	if strings.Contains(path, "/.claude/projects/") {
+	if strings.Contains(path, "/projects/") {
 		if strings.HasPrefix(base, "agent-") || strings.Contains(path, "/subagents/") {
 			return "claude", claudeAgentID(base), "subagent"
 		}
-		return "claude", sessionIDFromFile(path), "root"
+		return "claude", strings.TrimSuffix(base, ".jsonl"), "root"
 	}
 	return "", "", ""
 }
