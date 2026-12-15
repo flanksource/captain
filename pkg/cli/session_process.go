@@ -91,12 +91,6 @@ func filterAgentProcessesByProject(processes []agentProcess, projectRoot string)
 	return filtered
 }
 
-func processIDs(processes []agentProcess) []int {
-	pids := make([]int, 0, len(processes))
-	for _, process := range processes {
-		if process.PID > 0 {
-			pids = append(pids, process.PID)
-		}
-	}
-	return pids
+func (p agentProcess) identityAgent() sessionprocess.Agent {
+	return sessionprocess.Agent{Source: p.Source, PID: p.PID, StartedAt: p.StartedAt, CWD: p.CWD, Environment: p.Environment, Command: p.Command, Surface: p.Surface}
 }

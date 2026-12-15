@@ -8,11 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FindSessionIDByCWD is now a plain equality test on an indexed column rather
-// than an rtrim() expression, which only stays correct while every write site
-// settles the spelling first. Drop normalization from one of them and the
-// heuristic silently stops matching those sessions.
-func TestFindSessionIDByCWDMatchesEverySpelling(t *testing.T) {
+func TestSessionWritesNormalizeCWD(t *testing.T) {
 	db := openIngestTestDB(t)
 	modTime := time.Now().UTC().Truncate(time.Second)
 
@@ -49,13 +45,14 @@ func TestFindSessionIDByCWDMatchesEverySpelling(t *testing.T) {
 		{name: "an unknown directory does not match", source: "claude", cwd: "/home/dev/nowhere"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			found, err := db.FindSessionIDByCWD(t.Context(), test.source, test.cwd)
+			var found string
+			err := db.Gorm().WithContext(t.Context()).Table("captain_sessions").Select("id").Where("source = ? AND cwd = ? AND parent_session_id IS NULL", test.source, normalizeCWD(test.cwd)).Scan(&found).Error
 			require.NoError(t, err)
 			if test.want == "" {
 				assert.Zero(t, found)
 				return
 			}
-			assert.Equal(t, test.want, found.String())
+			assert.Equal(t, test.want, found)
 		})
 	}
 }
