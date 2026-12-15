@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/flanksource/commons/logger"
 )
 
@@ -37,7 +39,7 @@ var agentPackageJSON string
 // install` have a real working tree. The directory is reused across runs;
 // writeIfChanged avoids spurious rewrites (and the npm reinstall they imply).
 func prepareAgentDir() (string, error) {
-	cacheDir, err := os.UserCacheDir()
+	cacheDir, err := xdg.CacheDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get user cache dir: %w", err)
 	}
