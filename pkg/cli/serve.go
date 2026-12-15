@@ -148,6 +148,15 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		Version:     version,
 	}
 	serveConfig := &rpc.ServeConfig{
+		Include: func(op *rpc.RPCOperation) bool {
+			switch op.Name {
+			case "sessions list", "sessions get", "sessions live", "sessions answer", "sessions deliver", "sessions tokens", "sessions requests", "ai prompt", "ai models":
+				return false
+			case "whoami":
+				op.Method = http.MethodGet
+			}
+			return true
+		},
 		Host:        opts.Host,
 		Port:        servePort,
 		Title:       openAPIConfig.Title,
@@ -196,14 +205,15 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	mux.HandleFunc("POST /api/captain/chat/threads/from-agent", handleThreadFromAgent(threadStore))
 	mux.HandleFunc("GET /api/captain/contexts", handleContexts())
 	mux.HandleFunc("GET /api/captain/projects", handleProjects())
-	mux.HandleFunc("GET /api/captain/sessions/live", handleSessionsLive())
-	mux.HandleFunc("GET /api/captain/sessions/throughput", handleSessionsThroughput())
+	mux.HandleFunc("GET /api/v1/sessions", sessionListHandler(RunSessionList))
+	mux.HandleFunc("GET /api/v1/sessions/changes", handleSessionChanges)
+	mux.HandleFunc("GET /api/v1/sessions/throughput", handleSessionsThroughput())
 	if err := registerSessionCacheRoutes(router, "/api/captain/cache"); err != nil {
 		return err
 	}
 	mux.HandleFunc("POST /api/captain/hooks/{provider}", handleMonitorHookEvent())
 	mux.Handle("GET /api/captain/ai/permissions/catalog", PermissionCatalogHandler(cwd))
-	mux.HandleFunc("GET /api/captain/ai/prompt/schema", handlePromptSchema())
+	mux.HandleFunc("GET /api/v1/prompt/schema", handlePromptSchema())
 	registerAdapterSchemaHandlers(mux)
 	registerSandboxHandlers(mux)
 	registerProviderTokenHandlers(mux)
@@ -220,7 +230,6 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	task.RegisterSessionSource(captainSessionType, captainSessionSource{open: captainDB})
 	task.RegisterHandlers(route.NewRouter(mux), "/api/captain")
 	// Live session history and controls for a prompt run.
-	mux.HandleFunc("GET /api/captain/prompt/names", handleNamedPrompts)
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", PromptRunHandler()))
 	transcriptOptions, transcriptStore, err := OpenSessionTranscript()
 	if err != nil {
@@ -234,9 +243,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		}()
 	}
 	mux.Handle(captainSessionsMount+"/", http.StripPrefix(captainSessionsMount, sessionTranscriptMiddleware(SessionHandler(), transcriptOptions)))
-	chatHandler := chat.Handler()
-	mux.Handle("/api/chat", chatHandler)
-	mux.Handle("/api/chat/", chatHandler)
+	chat.RegisterChat(mux)
 
 	// The supervisor's git-agent mailbox, hosted here rather than in its own
 	// process: this is the process that holds the database the tokens live in.
@@ -252,6 +259,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// fall through to the SPA's client-side routing fallback.
 	root := http.NewServeMux()
 	root.Handle("/api/", mux)
+	chat.RegisterSessions(root, mux)
 	root.Handle("/health", mux)
 	root.Handle(gitagent.GitHTTPPrefix, mux)
 	root.Handle("/", uiHandler)

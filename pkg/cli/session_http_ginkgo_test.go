@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,13 +72,13 @@ var _ = Describe("SessionHandler", Ordered, func() {
 
 		// Mounted exactly as a host (captain serve, gavel) mounts it.
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
 
 	It("returns the unified session with the plan the transcript's ExitPlanMode carried", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+planned.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+planned.ID.String(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -92,8 +93,31 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		Expect(body.PermissionModes).To(Equal(api.SupportedPermissionModes(api.Anthropic, resumeMode)))
 	})
 
+	It("returns only identity and permissions for a resume read", func(ctx SpecContext) {
+		base := server.URL + "/api/v1/sessions/" + planned.ID.String()
+		response := getSession(ctx, base+"?view=resume", "application/json")
+		defer response.Body.Close()
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		var fields map[string]json.RawMessage
+		Expect(json.NewDecoder(response.Body).Decode(&fields)).To(Succeed())
+		Expect(fields).To(HaveKey("id"))
+		Expect(fields["id"]).To(MatchJSON(strconv.Quote(planned.ID.String())))
+		var modes []api.PermissionMode
+		Expect(json.Unmarshal(fields["permissionModes"], &modes)).To(Succeed())
+		Expect(modes).To(Equal(api.SupportedPermissionModes(api.Anthropic, resumeMode)))
+		Expect(fields["view"]).To(MatchJSON(`"resume"`))
+		delete(fields, "permissionMode")
+		Expect(fields).To(HaveLen(3))
+
+		for _, query := range []string{"?view=unknown", "?view=resume&tail=1", "?view=resume&follow=1"} {
+			invalid := getSession(ctx, base+query, "application/json")
+			invalid.Body.Close()
+			Expect(invalid.StatusCode).To(Equal(http.StatusBadRequest), query)
+		}
+	})
+
 	It("reports an unknown session as a JSON 404", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+uuid.NewString(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+uuid.NewString(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
@@ -120,12 +144,20 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		})).To(Succeed())
 
 		for _, identity := range []string{owner.ID.String(), transcript.ID.String(), providerID} {
-			response := getSession(ctx, server.URL+"/api/captain/sessions/"+identity+"?tail=1", "application/json")
+			response := getSession(ctx, server.URL+"/api/v1/sessions/"+identity+"?tail=1", "application/json")
 			defer response.Body.Close()
 			Expect(response.StatusCode).To(Equal(http.StatusOK), identity)
 			var body sessionReadResponse
 			Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
 			Expect(body.ID).To(Equal(owner.ID.String()), identity)
+			resume := getSession(ctx, server.URL+"/api/v1/sessions/"+identity+"?view=resume", "application/json")
+			defer resume.Body.Close()
+			Expect(resume.StatusCode).To(Equal(http.StatusOK))
+			var metadata sessionResumeResponse
+			Expect(json.NewDecoder(resume.Body).Decode(&metadata)).To(Succeed())
+			Expect(metadata).To(Equal(sessionResumeResponse{
+				View: "resume", ID: body.ID, PermissionMode: body.PermissionMode, PermissionModes: body.PermissionModes,
+			}))
 			Expect(body.Messages).To(ConsistOf(HaveField("Parts", ConsistOf(HaveField("Text", message)))))
 		}
 	})
@@ -139,7 +171,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+providerID, "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+providerID, "application/json")
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusConflict))
 		var body map[string]string
@@ -164,7 +196,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		Expect(db.PutChatMessage(ctx, database.PutChatMessageInput{
 			SessionID: stored.ID, ProviderMessageID: "estimated-message", Role: "assistant", Parts: parts,
 		})).To(Succeed())
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+stored.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+stored.ID.String(), "application/json")
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
 		var body session.Session
@@ -179,7 +211,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+empty.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+empty.ID.String(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -198,7 +230,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 	It("streams entry and state frames with ?follow=1", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"?follow=1", "")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"?follow=1", "")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -222,7 +254,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		// Every browser EventSource request carries this Accept header.
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"?follow=1&after="+unknownCursor, "text/event-stream")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"?follow=1&after="+unknownCursor, "text/event-stream")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -237,7 +269,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 	It("streams with Accept: text/event-stream", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String(), "text/event-stream")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String(), "text/event-stream")
 		defer response.Body.Close()
 
 		Expect(response.Header.Get("Content-Type")).To(Equal("text/event-stream"))
@@ -246,7 +278,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 
 	DescribeTable("serves POST /{id}/message through the mounted handler",
 		func(ctx SpecContext, body, wantMessage string) {
-			response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"/message", body)
+			response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"/message", body)
 			defer response.Body.Close()
 
 			// A 400 naming the request defect proves handleSessionMessage ran: an

@@ -302,7 +302,7 @@ func TestRunSessionLiveEnrichesSummaryWithProcessHealth(t *testing.T) {
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "codex", Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "codex", Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestRunSessionLiveExcludesEndedSessions(t *testing.T) {
 		}}, nil
 	}
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestRunSessionLiveScopesUnmatchedProcessesToCurrentProject(t *testing.T) {
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -414,7 +414,7 @@ func TestRunSessionLiveScopesUnmatchedProcessesToCurrentProject(t *testing.T) {
 		t.Fatalf("scoped live session = %+v", result.Sessions[0])
 	}
 
-	all, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+	all, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive all: %v", err)
 	}
@@ -473,7 +473,7 @@ func TestRunSessionLiveRestrictsExplicitProject(t *testing.T) {
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true,
 		Source:  "claude",
 		All:     true,
 		Project: otherProject,

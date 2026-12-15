@@ -8,7 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hashicorp/golang-lru/v2/expirable"
+	"github.com/flanksource/captain/internal/snapshots"
+	"github.com/flanksource/clicky/cache/swr"
 )
 
 // CatalogPrompt contains the immutable fields used by prompt browsers.
@@ -26,32 +27,23 @@ type PromptCatalog struct {
 	byID    map[string]CatalogPrompt
 }
 
-type promptCacheKey struct {
-	ID, Path, Label string
-	Digest          [sha256.Size]byte
+type promptDocument struct {
+	Summary PromptSummary
+	Content string
 }
 
-// Revalidate mutable sources by content, including host filesystems whose
-// timestamps are absent. Never retain contexts, file handles or run inputs.
-var promptL0 = expirable.NewLRU[promptCacheKey, CatalogPrompt](512, nil, 0)
-
-func catalogPrompt(record promptRecord) (CatalogPrompt, error) {
+func loadPromptDocument(ctx context.Context, record promptRecord) (promptDocument, error) {
 	content, err := readPromptContent(record)
 	if err != nil {
 		if record.LinkError == nil && record.ReadPath == "" {
-			return CatalogPrompt{}, err
+			return promptDocument{}, err
 		}
-		return catalogDocument(promptLinkWarning(record, err), ""), nil
+		return promptDocument{Summary: promptLinkWarning(record, err)}, nil
 	}
-	key := promptCacheKey{ID: record.ID, Path: record.Path, Label: record.Source.Label, Digest: sha256.Sum256([]byte(content))}
-	if item, ok := promptL0.Get(key); ok {
-		return item, nil
-	}
-	item := catalogDocument(promptSummaryOrRepair(record, content), content)
-	if item.ParseError == "" {
-		promptL0.Add(key, item)
-	}
-	return item, nil
+	key := fmt.Sprintf("%#v/%x", basePromptSummary(record), sha256.Sum256([]byte(content)))
+	return swr.LoadLocal(ctx, snapshots.Pool, snapshots.Prompts, key, func(context.Context) (promptDocument, error) {
+		return promptDocument{Summary: promptSummaryOrRepair(record, content), Content: content}, nil
+	})
 }
 
 func catalogDocument(summary PromptSummary, content string) CatalogPrompt {
@@ -78,10 +70,11 @@ func LoadPromptCatalog(ctx context.Context, directory string) (PromptCatalog, er
 			if err := ctx.Err(); err != nil {
 				return PromptCatalog{}, err
 			}
-			item, err := catalogPrompt(record)
+			doc, err := loadPromptDocument(ctx, record)
 			if err != nil {
 				return PromptCatalog{}, err
 			}
+			item := catalogDocument(doc.Summary, doc.Content)
 			catalog.Prompts = append(catalog.Prompts, item)
 			catalog.byID[item.ID] = item
 			name := strings.TrimSuffix(filepath.Base(record.Rel), ".prompt")

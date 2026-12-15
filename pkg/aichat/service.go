@@ -95,13 +95,18 @@ func (s *Service) resolveOptions(prefs api.ToolPreferences, policy api.Permissio
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/chat", s.handleChat)
+	s.RegisterChat(mux)
 	mux.HandleFunc("GET /api/chat/models", s.handleModels)
 	mux.HandleFunc("GET /api/chat/runtimes", s.handleRuntimes)
-	s.registerToolRoutes(mux)
-	s.registerRuntimeProfileRoutes(mux)
 	s.registerThreadRoutes(mux)
 	return mux
+}
+
+// RegisterChat mounts generation and configuration for hosts that provide their own catalogs.
+func (s *Service) RegisterChat(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/chat", s.handleChat)
+	s.registerToolRoutes(mux)
+	s.registerRuntimeProfileRoutes(mux)
 }
 
 func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {

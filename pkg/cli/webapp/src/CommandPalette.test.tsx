@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import {
   cleanup,
   fireEvent,
@@ -8,10 +8,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CommandPalette,
-  useCommandPaletteShortcut,
-} from "./CommandPalette";
+import { CommandPalette } from "./CommandPalette";
 import { directSessionId } from "./commandPaletteHelpers";
 import type { SessionRecord } from "./sessionData";
 import type { PromptSummary } from "./promptData";
@@ -68,20 +65,27 @@ function prompt(overrides: Partial<PromptSummary> = {}): PromptSummary {
   } as PromptSummary;
 }
 
-function renderPalette(onNavigate = vi.fn(), onClose = vi.fn()) {
+function renderPalette(
+  onNavigate = vi.fn(),
+  onClose = vi.fn(),
+  recent: SessionRecord[] = [],
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
+  client.setQueryData(["sessions", "all"], { pages: [{ sessions: recent }] });
   render(
     <QueryClientProvider client={client}>
-      <CommandPalette open onClose={onClose} onNavigate={onNavigate} />
+      <CommandPalette open onOpenChange={onClose} onNavigate={onNavigate} />
     </QueryClientProvider>,
   );
   return { onNavigate, onClose };
 }
 
 async function type(value: string) {
-  const input = screen.getByLabelText("Search sessions and prompts");
+  const input = screen.getByRole("combobox", {
+    name: "Search sessions and prompts",
+  });
   fireEvent.change(input, { target: { value } });
   return input;
 }
@@ -111,31 +115,44 @@ describe("directSessionId", () => {
   });
 });
 
-describe("useCommandPaletteShortcut", () => {
-  function Harness() {
-    const [count, setCount] = useState(0);
-    const toggle = useCallback(() => setCount((c) => c + 1), []);
-    useCommandPaletteShortcut(toggle);
-    return <span data-testid="count">{count}</span>;
-  }
-
-  it("fires on Cmd+K and Ctrl+K but not on a bare k or Alt+Cmd+K", () => {
-    render(<Harness />);
-    const count = () => screen.getByTestId("count").textContent;
-
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
-    expect(count()).toBe("1");
-
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    expect(count()).toBe("2");
-
-    fireEvent.keyDown(window, { key: "k" });
-    fireEvent.keyDown(window, { key: "k", metaKey: true, altKey: true });
-    expect(count()).toBe("2");
-  });
-});
-
 describe("CommandPalette", () => {
+  it("handles the shared shortcut from a focused input", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <input aria-label="editor" />
+          <CommandPalette
+            open={open}
+            onOpenChange={setOpen}
+            onNavigate={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByLabelText("editor");
+    input.focus();
+    fireEvent.keyDown(input, { key: "k", ctrlKey: true, altKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+    expect(await screen.findByRole("combobox")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens recent browser sessions without searching", () => {
+    renderPalette(vi.fn(), vi.fn(), [session()]);
+    expect(
+      screen.getByText("Refactor the billing importer"),
+    ).toBeInTheDocument();
+    expect(fetchSessionSearch).not.toHaveBeenCalled();
+  });
+
   it("prompts for input before any query is typed", () => {
     renderPalette();
     expect(
@@ -238,7 +255,10 @@ describe("CommandPalette", () => {
     const many = Array.from({ length: 11 }, (_, i) =>
       session({ key: `key-${i}`, id: `id-${i}`, title: `Session ${i}` }),
     );
-    fetchSessionSearch.mockResolvedValue({ sessions: many, total: many.length });
+    fetchSessionSearch.mockResolvedValue({
+      sessions: many,
+      total: many.length,
+    });
     renderPalette();
     await type("session");
 

@@ -15,7 +15,7 @@ import (
 // what a key would unlock — but any model the probe describes with fresher data
 // overrides its static counterpart.
 func LiveCatalog() ([]Model, error) {
-	adapters, err := CachedAdapters(time.Now())
+	adapters, err := ProviderCatalog(WhoamiOptions{Models: true}, time.Now())
 	if err != nil && !errors.Is(err, ErrAdapterProbeUnsettled) {
 		return nil, err
 	}
@@ -27,7 +27,7 @@ func LiveCatalog() ([]Model, error) {
 // provider key is present (configuredProviders), agent/CLI models when their
 // local backend binary is installed.
 func LiveCatalogInfo(configuredProviders []string) ([]ModelInfo, error) {
-	adapters, err := CachedAdapters(time.Now())
+	adapters, err := ProviderCatalog(WhoamiOptions{Models: true}, time.Now())
 	if err != nil && !errors.Is(err, ErrAdapterProbeUnsettled) {
 		return nil, err
 	}

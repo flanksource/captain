@@ -13,7 +13,7 @@ func TestHandlePromptSchemaServesDocument(t *testing.T) {
 	stub := stubbedSchemaAdapters(t)
 	schemaAdapters = func() ([]AdapterStatus, error) { return stub, nil }
 
-	req := httptest.NewRequest(http.MethodGet, "/api/captain/ai/prompt/schema", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/prompt/schema", nil)
 	rec := httptest.NewRecorder()
 	handlePromptSchema()(rec, req)
 

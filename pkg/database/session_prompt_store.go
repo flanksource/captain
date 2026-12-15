@@ -26,6 +26,14 @@ var (
 
 type SessionLifecycleStatus string
 
+func (status SessionLifecycleStatus) Terminal() bool {
+	switch status {
+	case SessionLifecycleSucceeded, SessionLifecyclePartial, SessionLifecycleFailed, SessionLifecycleCancelled, SessionLifecycleInterrupted, "completed":
+		return true
+	}
+	return false
+}
+
 const (
 	SessionLifecycleCreated     SessionLifecycleStatus = "created"
 	SessionLifecycleRunning     SessionLifecycleStatus = "running"

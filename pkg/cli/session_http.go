@@ -27,6 +27,13 @@ func WithSessionStreamAuthorization(ctx context.Context, authorize func(context.
 	return context.WithValue(ctx, sessionStreamAuthorizationKey{}, authorize)
 }
 
+type sessionResumeResponse struct {
+	View            string               `json:"view"`
+	ID              string               `json:"id"`
+	PermissionMode  api.PermissionMode   `json:"permissionMode,omitempty"`
+	PermissionModes []api.PermissionMode `json:"permissionModes,omitempty"`
+}
+
 type sessionReadResponse struct {
 	*session.Session
 	DetailAvailable bool              `json:"detailAvailable"`
@@ -38,7 +45,7 @@ type sessionReadResponse struct {
 
 // SessionHandler serves one Captain session by identity, with paths relative to
 // wherever a host mounts it (captain serve and gavel mount it at
-// /api/captain/sessions via http.StripPrefix):
+// /api/v1/sessions via http.StripPrefix):
 //
 //   - GET /{id} returns the unified session.Session that `captain sessions get`
 //     composes, with the most recent 100 messages by default.
@@ -109,6 +116,10 @@ func sessionRead(open sessionDB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.PathValue("id"))
 		if wantsSessionStream(r) {
+			if r.URL.Query().Has("view") {
+				writeSessionError(w, http.StatusBadRequest, "view cannot be combined with streaming", nil)
+				return
+			}
 			streamSession(w, r, id, open)
 			return
 		}
@@ -122,7 +133,7 @@ func writeSessionRead(w http.ResponseWriter, r *http.Request, id string, open se
 		writeSessionError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-	opts.Primary = true
+	opts.Primary = r.URL.Query().Get("view") != "thread"
 	db, err := trackedSessionDB(r.Context(), open)
 	if err != nil {
 		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
@@ -143,10 +154,20 @@ func writeSessionRead(w http.ResponseWriter, r *http.Request, id string, open se
 		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
 		return
 	}
+	if !opts.Primary {
+		writeChatJSON(w, http.StatusOK, result)
+		return
+	}
 	item := result.Sessions[0]
 	if item.Detail == nil {
 		writeSessionError(w, http.StatusInternalServerError,
 			fmt.Sprintf("session %s has no composed aggregate", item.CaptainID), nil)
+		return
+	}
+	if opts.resumeOnly {
+		writeChatJSON(w, http.StatusOK, sessionResumeResponse{
+			View: "resume", ID: item.CaptainID, PermissionMode: item.Detail.PermissionMode, PermissionModes: item.PermissionModes,
+		})
 		return
 	}
 	if checkpoint != "" {
@@ -169,6 +190,21 @@ func wantsSessionStream(r *http.Request) bool {
 func sessionWindowFromQuery(id string, r *http.Request) (SessionGetOptions, error) {
 	opts := SessionGetOptions{ID: id, readPage: true}
 	query := r.URL.Query()
+	if query.Has("view") && (len(query["view"]) != 1 || query.Get("view") != "thread") {
+		if len(query["view"]) != 1 || query.Get("view") != "resume" {
+			return SessionGetOptions{}, fmt.Errorf("invalid session view %q: expected resume or thread", query["view"])
+		}
+		for _, name := range []string{"tail", "offset", "limit", "before", "after", "cursor", "checkpoint", "follow"} {
+			if query.Has(name) {
+				return SessionGetOptions{}, fmt.Errorf("view=resume cannot be combined with %s", name)
+			}
+		}
+		if r.Header.Get("X-Change-Checkpoint") == "1" || r.Header.Get("Last-Event-ID") != "" {
+			return SessionGetOptions{}, fmt.Errorf("view=resume cannot be combined with a transcript cursor")
+		}
+		opts.resumeOnly = true
+		return opts, nil
+	}
 	for name, target := range map[string]*int{"tail": &opts.Tail, "offset": &opts.Offset, "limit": &opts.Limit} {
 		raw := strings.TrimSpace(query.Get(name))
 		if raw == "" {

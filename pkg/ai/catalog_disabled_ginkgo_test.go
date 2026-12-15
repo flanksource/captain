@@ -1,8 +1,6 @@
 package ai
 
 import (
-	"time"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -111,12 +109,12 @@ var _ = Describe("catalog opt-out filtering", func() {
 
 	It("retains disabled models with remediation in the live descriptive menu", func() {
 		previousProbe, previousAuthProbe := adapterProbe, adapterAuthProbe
-		previousCache, previousAt, previousFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+		previousCache := adapterCache
 		DeferCleanup(func() {
 			adapterProbe, adapterAuthProbe = previousProbe, previousAuthProbe
-			adapterCache, adapterCacheAt, adapterCacheFingerprint = previousCache, previousAt, previousFingerprint
+			adapterCache = previousCache
 		})
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+		adapterCache = testAdapterPool()
 		home := GinkgoT().TempDir()
 		adapterAuthProbe = func() AuthProbe { return fakeProbe(nil, nil, nil, home) }
 		adapterProbe = func(AuthProbe) ([]AdapterStatus, error) { return nil, nil }

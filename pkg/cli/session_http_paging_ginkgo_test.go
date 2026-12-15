@@ -47,14 +47,14 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 		}
 
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
 
 	read := func(ctx context.Context, query string) (int, []string, string) {
 		GinkgoHelper()
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+pagedID+query, "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+pagedID+query, "application/json")
 		defer response.Body.Close()
 		body, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
@@ -99,7 +99,7 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 	It("follows only the messages after ?after=, then the state", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+pagedID+"?follow=1&after=p-3", "")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+pagedID+"?follow=1&after=p-3", "")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -116,7 +116,7 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 	})
 
 	It("refuses an after cursor no message carries before the stream opens", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+pagedID+"?follow=1&after=p-missing", "")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+pagedID+"?follow=1&after=p-missing", "")
 		defer response.Body.Close()
 		body, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
@@ -127,7 +127,7 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 	})
 
 	It("answers an unknown session id with 404, not a cursor error", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+uuid.NewString()+"?follow=1&after=p-3", "")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+uuid.NewString()+"?follow=1&after=p-3", "")
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
 	})
@@ -152,7 +152,7 @@ var _ = Describe("SessionHandler transcript paging", Ordered, func() {
 	})
 
 	It("resumes via Last-Event-ID and replays an edited older entry after a gap without subscribers", func(ctx SpecContext) {
-		base := server.URL + "/api/captain/sessions/" + pagedID
+		base := server.URL + "/api/v1/sessions/" + pagedID
 		response := getSession(ctx, base+"?tail=2&checkpoint=1", "application/json")
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
 		Expect(response.Body.Close()).To(Succeed())

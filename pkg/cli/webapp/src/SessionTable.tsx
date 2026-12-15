@@ -220,7 +220,7 @@ export function UsageBarsCell({
 // (collapsed to one line) so the session list reads by what was asked, falling
 // back to the derived title for live or prompt-less rows.
 function identityTitle(session: SessionRecord): string {
-  const prompt = session.initialPrompt?.replace(/\s+/g, " ").trim();
+  const prompt = (session.promptPreview ?? session.initialPrompt)?.replace(/\s+/g, " ").trim();
   return session.name?.trim() || prompt || sessionTitle(session);
 }
 

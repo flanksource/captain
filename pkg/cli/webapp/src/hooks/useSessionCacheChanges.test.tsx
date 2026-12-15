@@ -3,8 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  SESSION_ROW_CHANGES_URL,
-  SESSION_VIEW_CHANGES_URL,
+  SESSION_CHANGES_URL,
   changedSessionId,
   useSessionCacheChanges,
 } from "./useSessionCacheChanges";
@@ -67,6 +66,7 @@ describe("useSessionCacheChanges", () => {
     client.setQueryData(["session", PROVIDER_ID], { sessions: [{ captainId: OPEN_ID }] });
     client.setQueryData(["session", OTHER_ID], { sessions: [{ captainId: OTHER_ID }] });
     client.setQueryData(["sessions", "history"], { pages: [] });
+    client.setQueryData(["palette-sessions","title"], { sessions: [] });
     client.setQueryData(["sessions-dashboard", "all"], { sessions: [] });
   });
 
@@ -85,7 +85,7 @@ describe("useSessionCacheChanges", () => {
 
   it("marks stale only the open session whose view changed", () => {
     render();
-    act(() => MockEventSource.at(SESSION_VIEW_CHANGES_URL).emit("updated", change("updated", OPEN_ID)));
+    act(() => MockEventSource.at(SESSION_CHANGES_URL).emit("updated", change("updated", OPEN_ID)));
 
     expect(stale(["session", PROVIDER_ID])).toBe(true);
     expect(stale(["session", OTHER_ID])).toBe(false);
@@ -94,7 +94,7 @@ describe("useSessionCacheChanges", () => {
 
   it("marks the session lists stale once for a burst of row changes", () => {
     render();
-    const rows = MockEventSource.at(SESSION_ROW_CHANGES_URL);
+    const rows = MockEventSource.at(SESSION_CHANGES_URL);
     const invalidate = vi.spyOn(client, "invalidateQueries");
     act(() => {
       rows.emit("added", change("added", OTHER_ID));
@@ -105,12 +105,14 @@ describe("useSessionCacheChanges", () => {
     act(() => vi.advanceTimersByTime(1000));
     expect(stale(["sessions", "history"])).toBe(true);
     expect(stale(["sessions-dashboard", "all"])).toBe(true);
-    expect(invalidate).toHaveBeenCalledTimes(3);
+    expect(stale(["palette-sessions","title"])).toBe(true);
+    expect(invalidate.mock.calls.filter(([filters]) => filters?.queryKey)).toHaveLength(4);
+    expect(MockEventSource.instances).toHaveLength(1);
   });
 
   it("marks every open session stale when the server reset its changelog", () => {
     render();
-    act(() => MockEventSource.at(SESSION_VIEW_CHANGES_URL).emit("reset", "change cursor expired"));
+    act(() => MockEventSource.at(SESSION_CHANGES_URL).emit("reset", "change cursor expired"));
 
     expect(stale(["session", PROVIDER_ID])).toBe(true);
     expect(stale(["session", OTHER_ID])).toBe(true);

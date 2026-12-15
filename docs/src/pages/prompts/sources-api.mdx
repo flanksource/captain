@@ -61,7 +61,7 @@ Readable summaries and details also carry `version` — a hash of the exact file
 
 `PUT /api/v1/prompt` and `POST /api/v1/prompt` take `content` and validate it exactly the way a later read would (render plus inspect) **before** anything is written; invalid content never reaches disk. Writes replace the file atomically. An update may send `baseVersion` — the `version` it loaded — and is refused with a `conflict` error when the file changed since, so an edit made on disk or in another tab is reported rather than overwritten.
 
-The schema document at `/api/captain/ai/prompt/schema` lists every discovered source under `sources` (`id`, `kind`, `label`, `root`, `writable`, `implicit`), so a save destination can be chosen even when the directory holds no prompts yet.
+The schema document at `/api/v1/prompt/schema` lists every discovered source under `sources` (`id`, `kind`, `label`, `root`, `writable`, `implicit`), so a save destination can be chosen even when the directory holds no prompts yet.
 
 It also carries `verifiers`, one entry per `workflow.verify.*` kind, so the workbench can show whether a check it is about to author will ever run:
 

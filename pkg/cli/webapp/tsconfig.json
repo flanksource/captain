@@ -11,6 +11,7 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": { "vitest": ["./node_modules/vitest/dist/index.d.ts"] },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,

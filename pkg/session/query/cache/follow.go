@@ -105,7 +105,9 @@ func (s *Service) applyChanges(ctx context.Context, changed <-chan uuid.UUID, re
 			}
 			pending[id] = struct{}{}
 		case <-debounce.C:
-			s.refreshPending(ctx, pending)
+			if err := s.refreshPending(ctx, pending); err != nil {
+				return err
+			}
 			pending = map[uuid.UUID]struct{}{}
 		case <-resync:
 			if err := s.resync(ctx); err != nil {
@@ -119,14 +121,15 @@ func (s *Service) applyChanges(ctx context.Context, changed <-chan uuid.UUID, re
 	}
 }
 
-func (s *Service) refreshPending(ctx context.Context, pending map[uuid.UUID]struct{}) {
+func (s *Service) refreshPending(ctx context.Context, pending map[uuid.UUID]struct{}) error {
 	ids := make([]uuid.UUID, 0, len(pending))
 	for id := range pending {
 		ids = append(ids, id)
 	}
 	if err := s.Refresh(ctx, ids...); err != nil && ctx.Err() == nil {
-		s.onError(fmt.Errorf("session cache refresh: %w", err))
+		return fmt.Errorf("session cache refresh: %w", err)
 	}
+	return nil
 }
 
 // resync re-warms the window and refreshes every view held, after a LISTEN
@@ -151,7 +154,7 @@ func (s *Service) resync(ctx context.Context) error {
 		return nil
 	}
 	if err := s.views.Refresh(ctx, viewKeys(viewed)...); err != nil && !errors.Is(err, context.Canceled) {
-		s.onError(fmt.Errorf("session cache view resync: %w", err))
+		return fmt.Errorf("session cache view resync: %w", err)
 	}
-	return nil
+	return s.publish(ctx, viewed)
 }

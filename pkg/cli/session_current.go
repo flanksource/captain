@@ -16,7 +16,7 @@ type currentLiveRuntime struct {
 }
 
 // CurrentLiveSession is the live agent session this process runs inside, as
-// RunSessionLive lists it: the nearest ancestor process that is a live
+// RunSessionList lists it: the nearest ancestor process that is a live
 // session, else the live session the environment's session marker names. It
 // is nil when the process runs inside no agent, and an error when a marker
 // names a session that is not live.
@@ -35,7 +35,7 @@ func CurrentLiveSession(ctx context.Context) (*SessionRecord, error) {
 			return pids, nil
 		},
 		live: func(ctx context.Context) ([]SessionRecord, error) {
-			result, err := RunSessionLive(ctx, SessionLiveOptions{Source: "all", All: true, Full: true})
+			result, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Full: true})
 			return result.Sessions, err
 		},
 	})

@@ -24,7 +24,7 @@ func TestSessionLiveResultPrettyReportsDatabaseDiagnostics(t *testing.T) {
 			},
 		}},
 		Total: 1,
-		Database: SessionDatabaseStatusWire{
+		Database: &SessionDatabaseStatusWire{
 			Source: "captain embedded database", DSN: "postgres://localhost/captain", ReadAt: sampledAt,
 			LatestSampledAt: &sampledAt, LatestHeartbeatAt: &sampledAt, EarliestLeaseExpiry: &expiresAt,
 		},
@@ -42,7 +42,7 @@ func TestSessionLiveResultPrettyReportsDatabaseDiagnostics(t *testing.T) {
 }
 
 func TestSessionLiveResultPrettyKeepsUnavailableDatabaseDiagnosticsVisible(t *testing.T) {
-	rendered := (SessionLiveResult{Database: SessionDatabaseStatusWire{ReadAt: time.Now()}}).Pretty().String()
+	rendered := (SessionLiveResult{Database: &SessionDatabaseStatusWire{ReadAt: time.Now()}}).Pretty().String()
 	for _, expected := range []string{"Latest sample", "Latest heartbeat", "Lease expiry", "—"} {
 		if !strings.Contains(rendered, expected) {
 			t.Fatalf("pretty output missing %q: %s", expected, rendered)

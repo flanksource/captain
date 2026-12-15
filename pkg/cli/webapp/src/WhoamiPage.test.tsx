@@ -171,7 +171,7 @@ describe("WhoamiPage", () => {
     expect(runtimeTreeItem("Bash", "API")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/whoami?models=true&limit=0&disabled=true",
-      expect.objectContaining({ method: "POST", body: "{}" }),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -254,7 +254,7 @@ describe("WhoamiPage", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
       "/api/v1/whoami?models=true&limit=0&disabled=true",
-      expect.objectContaining({ method: "POST", body: "{}" }),
+      expect.objectContaining({ method: "GET" }),
     );
     expect(token).toHaveValue("");
   });

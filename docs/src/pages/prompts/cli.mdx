@@ -104,4 +104,4 @@ captain prompt --schema
 
 Root help covers promptfile authoring; each child's help adds examples and its generated flags, including inherited output options. Human terminal help uses colored headings and syntax-highlighted examples. `--no-color`, `NO_COLOR`, and redirected output disable ANSI color. Detected Captain, Claude, Codex and Gemini sessions receive Markdown help without ANSI escapes. Result-format flags such as `--json` select command results rather than the help renderer.
 
-`--schema` exposes generated input/output schemas, enum values, runtime catalogs and provider-specific `cliArgs`. For server clients, `GET /api/captain/ai/prompt/schema` is the authoring schema and availability catalog.
+`--schema` exposes generated input/output schemas, enum values, runtime catalogs and provider-specific `cliArgs`. For server clients, `GET /api/v1/prompt/schema` is the authoring schema and availability catalog.

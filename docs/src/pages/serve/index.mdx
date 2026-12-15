@@ -23,15 +23,29 @@ The prompt workbench at `/prompts` discovers, edits, previews and runs promptfil
 | `GET /health` | Server health |
 | `GET /api/openapi.json`, `/api/openapi.yaml` | Generated command API and Captain-specific schemas |
 | `/api/v1/...` | Clicky command execution, including the `prompt` entity |
-| `GET /api/captain/ai/prompt/schema` | Prompt authoring schemas, runtime catalogs, sources and verifier availability |
+| `GET /api/v1/prompt` | Prompt summaries. Use `source=executed` for recently executed names in the selected database |
+| `GET /api/v1/whoami?models=true` | Provider and model options |
+| `GET /api/v1/prompt/schema` | Prompt authoring schemas, runtime catalogs, sources and verifier availability |
 | `GET /api/captain/ai/permissions/catalog` | Permission catalog |
 | `/api/captain/prompt/runs/{runId}` | Run snapshots, SSE streams and stop controls |
-| `/api/captain/sessions/{id}` | Canonical session transcript, controls and token footprints |
+| `GET /api/v1/sessions` | Session summaries. Use `live=true` for process health, `view=picker` for search or `view=chat` for chat threads |
+| `GET /api/v1/sessions/changes` | Session invalidations over SSE |
+| `/api/v1/sessions/{id}` | Canonical session transcript, controls and token footprints |
 | `/api/captain/tasks` | Task snapshots and progress streams |
 | `/api/chat` | Chat backend |
 | `POST /api/attachments` | Durable attachment upload |
 
 Unknown API paths remain API errors rather than falling through to the UI's SPA route handler. See [Sources and API](/prompts/sources-api/) for payloads and [Approvals](/agents/approvals/) for broker controls.
+
+## Session cache and search
+
+Press **⌘K** or **Ctrl+K** to open Clicky’s command palette. Opening it uses the browser’s current results. Typing searches sessions and prompts. Opening a session loads the paged thread and promotes the root session in the server cache. Chat uses `view=chat` for the complete history.
+
+Set `CAPTAIN_CACHE_MEMORY_MIB` to a positive integer to change the default 128 MiB target. This targets cached payloads, excluding process overhead and backing storage. Each session cache allocates 10% for ranked rows, 10% for other rows and 20% for metadata. The process-wide snapshot pool uses 60%. Prompt documents can occupy up to 8 MiB, provider options up to 4 MiB and query pages up to 4 MiB. Transcripts can use the remaining pool space.
+
+- **L0** ranks live sessions and explicit detail views first. At admission, successful, cancelled and interrupted sessions qualify for six hours after activity. Other sessions, including failures, qualify for 24 hours. A detail view renews residency for one hour, subject to the byte budget.
+- **L1** loads on demand. A stale snapshot can serve immediately while one loader refreshes it. Unchanged snapshots refresh less often. Prompt documents can remain stale for up to 30 days and provider catalogs for seven days. A changed content digest or credential fingerprint selects a new entry immediately.
+- Terminal metadata stops automatic refresh. A changed revision, lifecycle or transcript file selects a new transcript snapshot. The optional Valkey store uses `CAPTAIN_SESSION_CACHE_URL`.
 
 ## Development
 

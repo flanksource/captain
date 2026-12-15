@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSessionCacheChanges } from "./hooks/useSessionCacheChanges";
 import {
@@ -16,11 +16,8 @@ import {
   type AdapterSchemaSelection,
 } from "./adapterSchemas";
 import { ChatLayer } from "./ChatLayer";
-import {
-  CommandPalette,
-  SearchTrigger,
-  useCommandPaletteShortcut,
-} from "./CommandPalette";
+import { CommandPalette } from "./CommandPalette";
+import { CommandPaletteTrigger } from "@flanksource/clicky-ui/components";
 import { ChatRoute } from "./ChatRoute";
 import { HomeDashboard } from "./HomeDashboard";
 import { PromptWorkbench } from "./PromptWorkbench";
@@ -83,10 +80,7 @@ export function App() {
   );
 
   const [paletteOpen, setPaletteOpen] = useState(false);
-  useCommandPaletteShortcut(
-    useCallback(() => setPaletteOpen((prev) => !prev), []),
-  );
-  const shellSearch = <SearchTrigger onOpen={() => setPaletteOpen(true)} />;
+  const shellSearch = <CommandPaletteTrigger open={paletteOpen} onClick={() => setPaletteOpen(true)} label="Search sessions and prompts" />;
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -163,7 +157,7 @@ export function App() {
           <ChatLayer />
           <CommandPalette
             open={paletteOpen}
-            onClose={() => setPaletteOpen(false)}
+            onOpenChange={setPaletteOpen}
             onNavigate={router.navigate}
           />
         </ChatWindowManagerProvider>

@@ -47,8 +47,17 @@ var _ = Describe("Session detail availability", func() {
 	It("documents unified session fields and availability in the session read response", func() {
 		spec := &rpc.OpenAPISpec{Paths: map[string]rpc.OpenAPIPath{}}
 		addCaptainSessionReadPaths(spec)
-		operation := spec.Paths["/api/captain/sessions/{id}"]["get"]
-		schema := operation.Responses["200"].Content["application/json"].Schema
+		operation := spec.Paths["/api/v1/sessions/{id}"]["get"]
+		variants := operation.Responses["200"].Content["application/json"].Schema.OneOf
+		Expect(variants).To(HaveLen(4))
+		Expect(variants[2].Properties).To(HaveKey("sessions"))
+		Expect(variants[3].Properties).To(HaveKey("messages"))
+		Expect(spec.Paths["/api/v1/sessions"]["get"].Responses["200"].Content["application/json"].Schema.OneOf).To(HaveLen(2))
+		Expect(spec.Paths).To(HaveKey("/api/v1/sessions/throughput"))
+		Expect(variants[1].Properties).To(HaveKey("permissionMode"))
+		Expect(variants[1].Properties).To(HaveKey("permissionModes"))
+		Expect(variants[1].Properties).NotTo(HaveKey("messages"))
+		schema := variants[0]
 		Expect(schema.Properties).To(HaveKey("messages"))
 		Expect(schema.Properties).To(HaveKey("cwd"))
 		Expect(schema.Properties["detailAvailable"].Type).To(Equal("boolean"))
@@ -58,6 +67,6 @@ var _ = Describe("Session detail availability", func() {
 		for _, parameter := range operation.Parameters {
 			names = append(names, parameter.Name)
 		}
-		Expect(names).To(ConsistOf("id", "tail", "offset", "limit", "before", "after", "cursor", "Last-Event-ID", "X-Change-Checkpoint", "follow"))
+		Expect(names).To(ConsistOf("id", "view", "tail", "offset", "limit", "before", "after", "cursor", "Last-Event-ID", "X-Change-Checkpoint", "follow"))
 	})
 })

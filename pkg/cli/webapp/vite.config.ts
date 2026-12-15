@@ -12,7 +12,8 @@ const clickySourceRoot = path.resolve(clickyPackageRoot, "src");
 
 export default defineConfig(({ command }) => {
   const useClickySource =
-    command === "serve" && process.env.CAPTAIN_UI_CLICKY_SOURCE !== "0";
+    process.env.CAPTAIN_UI_CLICKY_SOURCE === "1" ||
+    (command === "serve" && process.env.CAPTAIN_UI_CLICKY_SOURCE !== "0");
 
   return {
     base: "/",

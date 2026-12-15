@@ -17,22 +17,29 @@ var (
 	sessionAbsoluteDateMathPattern = regexp.MustCompile(`^[0-9][0-9T:Z.+-]*(?:\|\|(?:[+-]\d*[yMwdhHms]|/[yMwdhHms])*)?$`)
 )
 
-func handleSessionsLive() http.HandlerFunc {
-	return handleSessionsLiveWithRunner(RunSessionLive)
-}
-
-func handleSessionsLiveWithRunner(run func(context.Context, SessionLiveOptions) (SessionLiveResult, error)) http.HandlerFunc {
+func sessionListHandler(run func(context.Context, SessionListOptions) (SessionListResult, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		opts := SessionLiveOptions{
+		opts := SessionListOptions{
+			View:   query.Get("view"),
 			Source: strings.TrimSpace(query.Get("source")), Project: strings.TrimSpace(query.Get("project")),
 			Query: strings.TrimSpace(query.Get("q")), Limit: 100, Cursor: strings.TrimSpace(query.Get("cursor")),
 		}
+		if opts.View == "" {
+			opts.View = "summary"
+		}
+		for name, target := range map[string]*bool{"all": &opts.All, "live": &opts.Live} {
+			if query.Has(name) {
+				value, err := strconv.ParseBool(query.Get(name))
+				if err != nil {
+					http.Error(w, fmt.Sprintf("invalid %s: %v", name, err), http.StatusBadRequest)
+					return
+				}
+				*target = value
+			}
+		}
 		if opts.Source == "" {
 			opts.Source = "all"
-		}
-		if raw := strings.TrimSpace(query.Get("all")); raw != "" {
-			opts.All, _ = strconv.ParseBool(raw)
 		}
 		if strings.EqualFold(opts.Project, "all") {
 			opts.Project, opts.All = "", true

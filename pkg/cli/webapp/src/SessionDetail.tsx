@@ -27,7 +27,7 @@ import {
   useSessionChat,
 } from "./hooks/useSessionChat";
 
-const SESSIONS_API = "/api/chat/sessions";
+const SESSIONS_API = "/api/v1/sessions";
 
 export function SessionDetail({
   result,

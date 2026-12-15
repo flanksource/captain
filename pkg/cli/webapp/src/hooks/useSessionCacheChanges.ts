@@ -2,11 +2,10 @@ import { useCallback, useRef } from "react";
 import { useQueryClient, type QueryClient, type Query } from "@tanstack/react-query";
 import { useEventSource } from "./useEventSource";
 
-export const SESSION_VIEW_CHANGES_URL = "/api/captain/cache/session-views/changes";
-export const SESSION_ROW_CHANGES_URL = "/api/captain/cache/session-rows/changes";
+export const SESSION_CHANGES_URL = "/api/v1/sessions/changes";
 
 /** The session-list query keys a row change makes stale. */
-export const SESSION_LIST_QUERY_KEYS = ["sessions", "sessions-dashboard", "sessions-throughput"];
+export const SESSION_LIST_QUERY_KEYS = ["sessions", "sessions-dashboard", "sessions-throughput", "palette-sessions"];
 
 const CHANGE_EVENTS = ["added", "updated", "removed", "reset"];
 const LIST_THROTTLE_MS = 1000;
@@ -49,22 +48,13 @@ export function invalidateSessionLists(client: QueryClient) {
   }
 }
 
-/**
- * useSessionCacheChanges follows the serve process's session cache
- * changelogs and marks the queries showing a changed session stale: the
- * open session when its view changes, and the session lists (throttled to
- * one refetch a second) when any list row changes. A changelog the server
- * trimmed past this client's cursor ("reset") invalidates everything it covers.
- */
+
 export function useSessionCacheChanges(enabled = true) {
   const client = useQueryClient();
   const pendingList = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const onViewChange = useCallback(
-    (event: string, data: string) => invalidateSessionView(client, event, data),
-    [client],
-  );
-  const onRowChange = useCallback(() => {
+  const onChange = useCallback((event:string,data:string) => {
+    invalidateSessionView(client,event,data);
     if (pendingList.current !== undefined) return;
     pendingList.current = setTimeout(() => {
       pendingList.current = undefined;
@@ -75,6 +65,5 @@ export function useSessionCacheChanges(enabled = true) {
     console.error(`session cache change ${event}: ${message}`);
   }, []);
 
-  useEventSource(SESSION_VIEW_CHANGES_URL, { enabled, events: CHANGE_EVENTS, onEvent: onViewChange, onError });
-  useEventSource(SESSION_ROW_CHANGES_URL, { enabled, events: CHANGE_EVENTS, onEvent: onRowChange, onError });
+  useEventSource(SESSION_CHANGES_URL, { enabled, events: CHANGE_EVENTS, onEvent: onChange, onError });
 }
