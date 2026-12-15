@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -145,6 +146,27 @@ var _ = Describe("Session control socket", func() {
 			Expect(original.Control).To(BeNil())
 			_, err = control.Discover(store, forkedID)
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("serves a UUID session when the full socket path would be 112 bytes", func() {
+			const cacheLen = 112 - len("/captain/session/"+sessionID+".sock")
+			root := filepath.Dir(store.Dir)
+			GinkgoT().Setenv("XDG_CACHE_HOME", filepath.Join(root, strings.Repeat("x", cacheLen-len(root)-1)))
+			server.Dir = ""
+			dir, err := state.DefaultDir()
+			Expect(err).NotTo(HaveOccurred())
+			store.Dir = dir
+
+			Expect(server.Preflight()).To(Succeed())
+			Expect(server.Bind(sessionID)).To(Succeed())
+			client := discover()
+			Expect(filepath.Dir(client.Socket)).To(Equal(dir))
+			Expect(len(client.Socket)).To(BeNumerically("<=", 103))
+			Expect(client.Message(ctx, steeredText)).To(Succeed())
+			Expect(agent.steered).To(Equal([]string{steeredText}))
+
+			Expect(server.Close()).To(Succeed())
+			Expect(client.Socket).NotTo(BeAnExistingFile())
 		})
 
 		It("refuses a socket path too long for a unix socket address", func() {
