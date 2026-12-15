@@ -213,7 +213,7 @@ var _ = Describe("CompileAccess", func() {
 			Expect(report.ExecPolicy).To(ContainSubstring(want))
 		},
 		Entry("codex exec ignores them", RuntimeOf(OpenAI, ModeCLI), "--ignore-rules"),
-		Entry("the app-server runs in the isolated home", codexAgent, "CODEX_HOME=/config/captain/codex-read-only"),
+		Entry("the app-server runs in the isolated home", codexAgent, "CODEX_HOME under codex-homes"),
 		Entry("the cmux TUI runs in the isolated home", codexCmux, "CODEX_HOME=/config/captain/codex-read-only"),
 	)
 

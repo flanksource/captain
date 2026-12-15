@@ -107,6 +107,12 @@ var codexCLIArguments = []runtimeArgumentBinding{
 }
 
 var codexAgentArguments = []runtimeArgumentBinding{
+	mappedArgument("CODEX_HOME", "memory.skipUser|memory.bare"),
+	mappedArgument("project_doc_max_bytes", "memory.skipProject|memory.bare"),
+	mappedArgument("skills.include_instructions", "memory.skipSkills|memory.bare"),
+	mappedArgument("features.hooks", "memory.skipHooks|memory.bare"),
+	mappedArgument("memories.use_memories", "memory.skipMemory|memory.bare"),
+	mappedArgument("memories.generate_memories", "memory.skipMemory|memory.bare"),
 	mappedArgument("thread/start.cwd", "setup.cwd"),
 	mappedArgument("thread/start.model", "model"),
 	mappedArgument("thread/start.approvalPolicy", "permissions.mode"),
