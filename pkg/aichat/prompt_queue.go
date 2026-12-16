@@ -198,6 +198,7 @@ func (q *promptQueue) cancel(ctx context.Context, id string) error {
 
 func (q *promptQueue) release(ctx context.Context, row *database.TurnRequest) error {
 	row.TurnID = nil
+	row.Response = nil
 	if !time.Now().Before(*row.ExpiresAt) {
 		return q.change(ctx, row, database.TurnRequestStateExpired)
 	}

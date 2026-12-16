@@ -10,7 +10,7 @@
 // A session running captain-hook has a state file (pkg/session/state) naming
 // its messaging socket and an inbox its hooks drain. Delivery queues the
 // message in that inbox first, so every message has an id, then tries, in
-// order: captain's control socket, Claude Code's messaging socket, captain's
+// order: captain's control socket, Codex daemon steering, Claude Code's messaging socket, captain's
 // armed waiter, the Codex message queue, cmux's agent inbox, and finally
 // leaves it queued for the next prompt. Every channel tried and why it was
 // passed over is in the Result.
@@ -42,6 +42,7 @@ const (
 	ChannelControl              = state.ChannelControl
 	ChannelHookContext          = state.ChannelHookContext
 	ChannelWaiter               = state.ChannelWaiter
+	ChannelCodexSteer           = state.ChannelCodexSteer
 	ChannelCodexQueue           = state.ChannelCodexQueue
 	ChannelCmuxMessage          = state.ChannelCmuxMessage
 	ChannelInbox                = state.ChannelInbox
@@ -155,7 +156,7 @@ func (d Deliverer) Deliver(ctx context.Context, target Target, text string) (Res
 		run.result.MessageID = run.message.ID
 	}
 	for _, step := range []func(context.Context, string) (bool, error){
-		run.viaControl, run.viaClaudeSocket, run.viaWaiter, run.viaCodexQueue, run.viaCmux, run.viaInbox,
+		run.viaControl, run.viaCodexSteer, run.viaClaudeSocket, run.viaWaiter, run.viaCodexQueue, run.viaCmux, run.viaInbox,
 	} {
 		done, err := step(ctx, text)
 		if err != nil || done {

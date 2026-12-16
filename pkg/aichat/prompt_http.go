@@ -139,7 +139,9 @@ func (s *Service) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 	var err error
 	status := "queued"
 	switch input.Delivery {
-	case "", chat.Queue:
+	case "", chat.Steer:
+		status, err = s.submitPrompt(ctx, store, q, turn, r.PathValue("id"), input)
+	case chat.Queue:
 		q.mu.Lock()
 		err = q.submit(ctx, store, r.PathValue("id"), turn, input)
 		q.mu.Unlock()
@@ -148,9 +150,6 @@ func (s *Service) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 		q.mu.Lock()
 		err = q.cancel(ctx, input.MessageID)
 		q.mu.Unlock()
-	case chat.Steer:
-		status = "steered"
-		err = s.steerPrompt(ctx, q, turn, input)
 	default:
 		err = RequestError(400, "unknown message delivery")
 	}
@@ -203,7 +202,7 @@ func (q *promptQueue) submit(ctx context.Context, store ThreadStore, id string, 
 			return nil
 		}
 	}
-	if input.ExpectedTurnID != "" && (turn == nil || turn.id != input.ExpectedTurnID || !turn.accepting()) {
+	if input.Delivery == chat.Queue && input.ExpectedTurnID != "" && (turn == nil || turn.id != input.ExpectedTurnID || !turn.accepting()) {
 		return RequestError(http.StatusConflict, "The turn ended. Send your message again.")
 	}
 	req := ChatRequest{}
