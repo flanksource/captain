@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useSessionHistory } from "./hooks/useSessionHistory";
 import {
   AppShell,
   Button,
@@ -23,7 +24,6 @@ import {
 } from "./sessionTableHelpers";
 import {
   errorMessage,
-  fetchSession,
   mergeSessionListPages,
   type SessionDashboard,
   type SessionRecord,
@@ -59,6 +59,7 @@ export function SessionBrowser({
 }: SessionBrowserProps) {
   return selectedId ? (
     <SessionDetailPage
+      key={selectedId}
       selectedId={selectedId}
       onNavigate={onNavigate}
       navSections={navSections}
@@ -99,10 +100,7 @@ function SessionDetailPage({
   projectScope: ProjectScope;
   filters: SessionListFilters;
 }) {
-  const detailQuery = useQuery({
-    queryKey: ["session", selectedId],
-    queryFn: () => fetchSession(selectedId),
-  });
+  const { query: detailQuery, history } = useSessionHistory(selectedId);
 
   return (
     <AppShell
@@ -141,6 +139,7 @@ function SessionDetailPage({
       contentClassName="p-0 overflow-hidden"
     >
       <SessionDetail
+        history={history}
         result={detailQuery.data}
         loading={detailQuery.isLoading}
         error={detailQuery.error}
