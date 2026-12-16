@@ -83,7 +83,7 @@ function RuntimeTreeNode({ runtime, ...state }: TreeState & { runtime: RuntimeAd
           <RuntimeGlyph runtime={runtime} />
           <span className="min-w-0 flex-1 truncate text-xs font-semibold">{runtime.label}</span>
           <RuntimeStatus runtime={runtime} available={available} />
-          {runtime.type === "api" && !runtime.keylessAPI && <APITokenStatus runtime={runtime} />}
+          {runtime.vaultToken && <APITokenStatus runtime={runtime} />}
         </Button>
         <AvailabilityCheckbox label={`Enable ${providerLabel(runtime.provider)} ${runtime.label} runtime`}
           checked={ownEnabled} disabled={state.pending}
@@ -176,7 +176,7 @@ function RuntimeStatus({ runtime, available }: { runtime: RuntimeAdapter; availa
 }
 
 function APITokenStatus({ runtime }: { runtime: RuntimeAdapter }) {
-  const valid = runtime.authenticated && !runtime.modelError;
-  const label = valid ? "Token valid" : runtime.authenticated ? "Token unverified" : "No token";
+  const valid = runtime.type === "api" && runtime.authenticated && !runtime.modelError;
+  const label = valid ? "Token valid" : runtime.authenticated ? runtime.type === "cli" ? "Token configured" : "Token unverified" : "No token";
   return <Badge size="xxs" tone={valid ? "success" : "warning"} clickToCopy={false}>{label}</Badge>;
 }

@@ -216,16 +216,8 @@ export function UsageBarsCell({
   );
 }
 
-// identityTitle prefers a name the user assigned, then the human prompt
-// (collapsed to one line) so the session list reads by what was asked, falling
-// back to the derived title for live or prompt-less rows.
-function identityTitle(session: SessionRecord): string {
-  const prompt = (session.promptPreview ?? session.initialPrompt)?.replace(/\s+/g, " ").trim();
-  return session.name?.trim() || prompt || sessionTitle(session);
-}
-
 export function SessionIdentity({ session }: { session: SessionRecord }) {
-  const title = identityTitle(session);
+  const title = sessionTitle(session);
   const model = modelLabel(session);
   const effort = effortLabel(session.reasoningEffort);
   const id = shortID(session.id) || session.key;

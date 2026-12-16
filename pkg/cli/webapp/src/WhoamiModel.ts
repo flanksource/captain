@@ -23,6 +23,7 @@ export type WhoamiAdapter = {
   mode: RuntimeMode;
   authenticated: boolean;
   authMethod?: string;
+  vaultToken?: boolean;
   authDetail?: string;
   binary?: string;
   binaryMissing?: string;
@@ -74,6 +75,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   openai: "OpenAI",
   google: "Google Gemini",
   deepseek: "DeepSeek",
+  subq: "SubQ",
   jev: "Jev",
   bash: "Bash",
 };
@@ -124,6 +126,7 @@ export function buildRuntimeFamilies(result: WhoamiResult): RuntimeFamily[] {
       adapters.delete(key);
       return {
         ...adapter,
+        vaultToken: adapter.vaultToken ?? (entry.mode === "api" && !entry.keyless),
         key,
         keylessAPI: entry.mode === "api" && entry.keyless === true,
         label: entry.mode.toUpperCase(),
