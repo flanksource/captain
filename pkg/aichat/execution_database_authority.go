@@ -222,7 +222,7 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		return nil, fmt.Errorf("provider approval %s has no prompt run or turn", request.ID)
 	}
 	requests, err := a.db.ListTurnRequests(ctx, database.TurnRequestFilter{
-		SessionID: sessionID, PromptRunID: request.PromptRunID,
+		SessionID: sessionID, PromptRunID: request.PromptRunID, ExcludePrompts: true,
 	})
 	if err != nil {
 		return nil, err

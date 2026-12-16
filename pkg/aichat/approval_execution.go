@@ -102,16 +102,25 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	streamContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	active := newActiveTurn(streamContext, provider, execution, cancel)
+	active.id = execution.TurnID()
+	active.request = ChatRequest{ID: threadID, ThreadID: threadID, Trigger: "submit-message", Runtime: &continuation.Spec.Model}
 	if err := s.registerActiveTurn(threadID, active); err != nil {
 		return false, err
 	}
-	defer s.unregisterActiveTurn(threadID, active)
+	out := &chatOutcome{}
+	defer func() {
+		s.unregisterActiveTurn(threadID, active)
+		if out.success {
+			s.drainPrompts(context.WithoutCancel(ctx), threadID)
+		}
+	}()
 	events, err := provider.ExecuteStream(streamContext, continuation.Spec)
 	if err != nil {
 		return true, err
 	}
 	runtime := func() api.Model { return providerRuntime(provider, config.Model) }
 	events = s.bindThreadRuntime(streamContext, threadID, execution, runtime, events)
+	active.ready.Store(true)
 	events = active.stream(events)
 	events = observeExecutionEvents(streamContext, execution, events)
 	// A resumed approval writes no SSE stream, so no TurnCosts sink is needed;
@@ -127,6 +136,7 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 		},
 	}, events)
 	for event := range resumed {
+		out.observe(event)
 		if event.Kind == api.EventError {
 			return true, fmt.Errorf("resume provider approval: %s", event.Error)
 		}

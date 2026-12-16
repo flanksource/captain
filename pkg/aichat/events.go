@@ -34,6 +34,7 @@ type eventStream struct {
 
 // EventStreamOptions carries request state needed to finish the resumed UI message.
 type EventStreamOptions struct {
+	onTerminal   func(api.Event)
 	ToolApproval *api.ToolApprovalResume
 	MessageID    string
 	// Costs, when set, supplies the finish part's priced breakdown and the
@@ -66,6 +67,9 @@ func WriteEventStream(writer *SSEWriter, events <-chan api.Event, options EventS
 			return stream.fail(err)
 		}
 		if stream.terminal {
+			if options.onTerminal != nil {
+				options.onTerminal(event)
+			}
 			return stream.finish()
 		}
 	}

@@ -42,12 +42,12 @@ enum "captain_model_call_status" {
 
 enum "captain_turn_request_kind" {
   schema = schema.public
-  values = ["question", "tool_approval", "plan_exit_approval"]
+  values = ["question", "tool_approval", "plan_exit_approval", "prompt"]
 }
 
 enum "captain_turn_request_state" {
   schema = schema.public
-  values = ["pending", "approved", "denied", "answered", "cancelled", "expired"]
+  values = ["pending", "approved", "denied", "answered", "cancelled", "expired", "delivered"]
 }
 
 enum "captain_plan_approval_state" {

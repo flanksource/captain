@@ -32,6 +32,8 @@ func (s *Service) registerSessions(mux *http.ServeMux, base string, sessions htt
 		}
 	}
 	mux.HandleFunc("POST "+base, s.handleCreateThread)
+	mux.HandleFunc("GET "+base+"/{id}/chat", read(s.handleChatState))
+	mux.HandleFunc("POST "+base+"/{id}/message", read(s.handleSessionMessage))
 	mux.HandleFunc("GET "+base, read(s.handleListThreads))
 	mux.HandleFunc("GET "+base+"/{id}", read(s.handleGetThread))
 	mux.HandleFunc("PATCH "+base+"/{id}", s.handleRenameThread)
@@ -126,6 +128,7 @@ func (s *Service) handleListThreads(w http.ResponseWriter, request *http.Request
 }
 
 func (s *Service) handleGetThread(w http.ResponseWriter, request *http.Request) {
+	w.Header().Set("X-Captain-Chat-Delivery", "queue")
 	store := s.threadStore(w, request)
 	if store == nil {
 		return

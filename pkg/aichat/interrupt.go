@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -14,10 +15,16 @@ var errNoActiveTurn = errors.New("chat session has no active turn")
 var errThreadBusy = errors.New("chat session is busy")
 
 type activeTurn struct {
-	provider  api.StreamingProvider
-	execution Execution
-	ctx       context.Context
-	cancel    context.CancelFunc
+	id          string
+	request     ChatRequest
+	ready       atomic.Bool
+	steering    context.Context
+	endSteering context.CancelFunc
+	delivery    sync.Mutex
+	provider    api.StreamingProvider
+	execution   Execution
+	ctx         context.Context
+	cancel      context.CancelFunc
 
 	mu           sync.Mutex
 	interrupting bool
@@ -29,7 +36,9 @@ type activeTurn struct {
 }
 
 func newActiveTurn(ctx context.Context, provider api.StreamingProvider, execution Execution, cancel context.CancelFunc) *activeTurn {
+	steering, end := context.WithCancel(ctx)
 	return &activeTurn{
+		steering: steering, endSteering: end,
 		provider: provider, execution: execution, ctx: ctx, cancel: cancel,
 		signal: make(chan struct{}), aborted: make(chan struct{}), emitted: make(chan struct{}),
 	}
@@ -46,12 +55,27 @@ func (t *activeTurn) stream(source <-chan api.Event) <-chan api.Event {
 			}
 			close(t.emitted)
 		}
+		waiting := make(map[string]bool)
 		for {
 			select {
 			case <-t.signal:
 				emitInterrupted()
 				return
 			case event, ok := <-source:
+				if event.Kind == api.EventPermission {
+					waiting[event.ToolCallID] = true
+					t.ready.Store(false)
+				}
+				if event.Kind == api.EventToolResult {
+					delete(waiting, event.ToolCallID)
+					t.ready.Store(len(waiting) == 0)
+				}
+				if !ok || event.Kind == api.EventResult || event.Kind == api.EventError || event.Kind == api.EventInterrupted {
+					t.endSteering()
+					t.delivery.Lock()
+					t.ready.Store(false)
+					t.delivery.Unlock()
+				}
 				if !ok {
 					t.mu.Lock()
 					interrupting := t.interrupting
@@ -94,6 +118,7 @@ func (t *activeTurn) interrupt(ctx context.Context) error {
 		return errNoActiveTurn
 	}
 	t.interrupting = true
+	t.endSteering()
 	t.mu.Unlock()
 
 	if provider, ok := api.ProviderAs[api.InterruptibleProvider](t.provider); ok {

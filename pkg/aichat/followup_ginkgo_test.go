@@ -1,0 +1,95 @@
+package aichat_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/flanksource/captain/pkg/aichat"
+	"github.com/flanksource/captain/pkg/api"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+type steeringChatProvider struct {
+	*fakeStreamingProvider
+	received chan string
+}
+
+func (p *steeringChatProvider) Steer(ctx context.Context, spec api.Spec) error {
+	p.received <- spec.Prompt.User
+	if spec.Prompt.User == "late" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+var _ = Describe("Session prompt delivery", func() {
+	It("steers once without interrupting and drains remaining prompts in order after a disconnect", func(ctx SpecContext) {
+		store := aichat.NewMemoryThreadStore()
+		thread, err := store.Create(ctx, "Review")
+		Expect(err).NotTo(HaveOccurred())
+		started := make(chan chan api.Event, 4)
+		provider := &steeringChatProvider{&fakeStreamingProvider{}, make(chan string, 4)}
+		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
+			ch := make(chan api.Event, 1)
+			started <- ch
+			return ch, nil
+		}
+		handler := aichat.NewService(aichat.ServiceOptions{Resolver: &fakeResolver{provider: provider}, Threads: aichat.FixedThreadStore(store)}).Handler()
+		req := requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message", Model: "openai/test-model", Messages: []aichat.UIMessage{{ID: "initial", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "Inspect"}}}}})
+		client, disconnect := context.WithCancel(ctx)
+		defer disconnect()
+		go handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(client))
+		var events chan api.Event
+		Eventually(started).Should(Receive(&events))
+		defer func() {
+			if events != nil {
+				close(events)
+			}
+		}()
+		send := func(id, delivery, turn string) int {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat/sessions/"+thread.ID+"/message", map[string]string{"messageId": id, "text": id, "delivery": delivery, "expectedTurnId": turn}))
+			return out.Code
+		}
+		for _, id := range []string{"change", "first", "first", "remove", "second"} {
+			Expect(send(id, "queue", "")).To(Equal(202))
+		}
+		Expect(send("remove", "cancel", "")).To(Equal(202))
+		Expect(send("change", "steer", "stale")).To(Equal(409))
+		Expect(send("change", "steer", "initial")).To(Equal(202))
+		Expect(provider.received).To(Receive(Equal("change")))
+		Expect(started).To(BeEmpty())
+		Expect(send("late", "queue", "initial")).To(Equal(202))
+		steered := make(chan int, 1)
+		go func() { steered <- send("late", "steer", "initial") }()
+		Eventually(provider.received).Should(Receive(Equal("late")))
+		Expect(send("remove-while-steering", "queue", "initial")).To(Equal(202))
+		Expect(send("remove-while-steering", "cancel", "")).To(Equal(202))
+		disconnect()
+		for _, id := range []string{"first", "second", ""} {
+			events <- api.Event{Kind: api.EventResult, Success: true, Model: "test-model"}
+			close(events)
+			events = nil
+			if id == "first" {
+				Eventually(steered).Should(Receive(Equal(http.StatusConflict)))
+			}
+			if id != "" {
+				Eventually(started).Should(Receive(&events))
+			}
+		}
+		Eventually(func() []string {
+			stored, e := store.Get(ctx, thread.ID)
+			Expect(e).NotTo(HaveOccurred())
+			var ids []string
+			for _, m := range stored.Messages {
+				if m.Role == "user" {
+					ids = append(ids, m.ID)
+				}
+			}
+			return ids
+		}).Should(Equal([]string{"initial", "change", "first", "second"}))
+	})
+})

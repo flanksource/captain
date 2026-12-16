@@ -109,6 +109,10 @@ func handleSessionMessage(chats *chatBroker) http.HandlerFunc {
 			writeChatJSON(w, http.StatusAccepted, response)
 			return
 		}
+		if request.Delivery != "" {
+			writeChatError(w, newChatError(http.StatusConflict, "explicit delivery requires an attached chat"))
+			return
+		}
 		response, delivered, deliverErr := deliverLiveSessionMessage(r.Context(), item, request)
 		if deliverErr != nil {
 			writeChatError(w, deliverErr)
