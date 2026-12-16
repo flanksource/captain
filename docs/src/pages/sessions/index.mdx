@@ -22,6 +22,8 @@ captain sessions get SESSION_ID --json --limit 0
 
 ## Transcript availability
 
+The server supplies the same title for list, search and detail views. Send `PATCH /api/v1/sessions/{id}` with the Captain UUID and a body such as `{"title":"Review dashboard UX"}`. The response contains the ID and normalized title. This local rename takes precedence over provider names, generated titles and the opening prompt. It does not modify provider files. Clients following `GET /api/v1/sessions/changes` can apply `data.title` by session key and refresh filtered results.
+
 `GET /api/v1/sessions/{id}` returns the unified session with `detailAvailable` and a `detailSource` map naming the sources for messages, prompt, turns, usage and approvals. An existing session without transcript or prompt content returns HTTP 200 with its metadata and `detailAvailable: false`; an unknown session returns HTTP 404. The inspector displays **Transcript unavailable** while keeping metadata and other facets accessible.
 
 Gavel hides inactive empty records from the Sessions list before pagination. Active processes and sessions awaiting input or approval remain visible, as do sessions with a transcript path, stored messages, an initial prompt or an associated prompt run. Existing direct links still load independently of the recent list.
