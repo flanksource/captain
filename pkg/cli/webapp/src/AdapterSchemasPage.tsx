@@ -11,7 +11,7 @@ import type { SchemaDraft } from "./adapterSchemaDraft";
 type Navigate = (to: string, opts?: { replace?: boolean }) => void;
 
 const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", jev: "Jev", captain: "Captain",
+  anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", subq: "SubQ", jev: "Jev", captain: "Captain",
 };
 
 export function AdapterSchemasPage({ selection, search = "", onNavigate }: { selection: AdapterSchemaSelection; search?: string; onNavigate: Navigate }) {
