@@ -12,6 +12,29 @@ import (
 )
 
 var _ = Describe("Send now HTTP retry", func() {
+	It("retains the abandonment marker across repeated regeneration", func(ctx SpecContext) {
+		store := aichat.NewMemoryThreadStore()
+		thread, err := store.Create(ctx, "Review")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.AppendMessage(ctx, thread.ID, aichat.UIMessage{ID: "old", Role: "assistant", Parts: []aichat.UIPart{
+			{Type: "dynamic-tool", ToolName: "SessionTitle", ToolCallID: "call_old", State: "input-available"},
+		}})).To(Succeed())
+		provider := &fakeStreamingProvider{events: []api.Event{{Kind: api.EventText, Text: "continued"}, {Kind: api.EventResult, Success: true, Model: "test-model"}}}
+		handler := aichat.NewService(aichat.ServiceOptions{Resolver: &fakeResolver{provider: provider}, Threads: aichat.FixedThreadStore(store)}).Handler()
+		req := aichat.ChatRequest{ID: thread.ID, ThreadID: thread.ID, Model: "openai/test-model", Trigger: "submit-message", SendNow: true,
+			Messages: []aichat.UIMessage{{ID: "follow-up", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "Continue"}}}}}
+		for range 3 {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat", req))
+			Expect(out.Code).To(Equal(200), out.Body.String())
+			current, err := store.Get(ctx, thread.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(current.Messages).To(HaveLen(3))
+			Expect(current.Messages[2].Parts).To(ContainElement(HaveField("Type", "data-abandoned-tools")))
+			req.Trigger, req.SendNow, req.MessageID, req.Messages = "regenerate-message", false, current.Messages[2].ID, current.Messages
+		}
+	})
+
 	It("admits the original user message once without rewriting a stale tool call", func(ctx SpecContext) {
 		store := aichat.NewMemoryThreadStore()
 		thread, err := store.Create(ctx, "Review")

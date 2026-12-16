@@ -55,6 +55,6 @@ table "captain_queued_prompts" {
     where   = "state = ANY (ARRAY['pending'::text, 'accepted'::text])"
   }
   check "captain_queued_prompts_state" {
-    expr = "state IN ('pending', 'accepted', 'delivered', 'expired', 'cancelled')"
+    expr = "state IN ('pending', 'unresolved', 'accepted', 'delivered', 'expired', 'cancelled')"
   }
 }

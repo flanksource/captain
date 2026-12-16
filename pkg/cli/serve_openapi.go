@@ -300,6 +300,7 @@ func sessionChatSchema() *rpc.OpenAPISchema {
 			"runId": {Type: "string"}, "capabilities": chatCapabilitiesSchema(),
 			"state": {Type: "object", Properties: map[string]*rpc.OpenAPISchema{
 				"status": {Type: "string"}, "turnId": {Type: "string"}, "revision": {Type: "string"}, "error": {Type: "string"},
+				"unresolved": {Type: "array", Description: "Message IDs awaiting confirmation of provider receipt. These are excluded from automatic retries.", Items: &rpc.OpenAPISchema{Type: "string"}},
 				"queued": {Type: "array", Items: &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{
 					"messageId": {Type: "string"}, "text": {Type: "string"}, "expiresAt": {Type: "string", Format: "date-time"},
 				}}},

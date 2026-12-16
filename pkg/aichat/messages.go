@@ -199,7 +199,11 @@ func (p UIPart) abandonable() bool {
 func canonicalMessages(request ChatRequest, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
 	messages := request.Messages
 	abandoned := make(map[abandonedCall]bool)
-	for _, message := range messages {
+	history := messages
+	if len(request.abandonmentMarkers) > 0 {
+		history = append(messages[:len(messages):len(messages)], UIMessage{Role: "assistant", Parts: request.abandonmentMarkers})
+	}
+	for _, message := range history {
 		if message.Role != "assistant" {
 			continue
 		}

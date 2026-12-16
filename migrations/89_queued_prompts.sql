@@ -14,7 +14,8 @@ SELECT id, session_id, turn_id, idempotency_key,
            AND m.role = 'user' AND m.parts = moved.request->'messages'->0->'parts'
        ) THEN request || '{"alreadyRecorded":true}'::jsonb
        ELSE request END,
-  CASE WHEN state::text = 'pending' AND response->>'claim' = 'steer' THEN 'cancelled'
+  -- Older workers marked delivery at admission, before provider receipt.
+  CASE WHEN state::text = 'delivered' OR (state::text = 'pending' AND response->>'claim' = 'steer') THEN 'unresolved'
        ELSE state::text END,
   version, expires_at, created_at
 FROM moved;

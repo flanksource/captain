@@ -37,6 +37,54 @@ func (p *steeringChatProvider) Steer(ctx context.Context, spec api.Spec) error {
 }
 
 var _ = Describe("Session prompt delivery", func() {
+	It("keeps an unacknowledged attempt out of later drains", func(ctx SpecContext) {
+		store := aichat.NewMemoryThreadStore()
+		thread, err := store.Create(ctx, "Receipt")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.SetRuntime(ctx, thread.ID, api.Model{Name: "test-model", Provider: api.OpenAI, Mode: api.ModeAPI})).To(Succeed())
+		path := "/api/chat/sessions/" + thread.ID
+		provider := &fakeStreamingProvider{}
+		handler := aichat.NewService(aichat.ServiceOptions{Resolver: &fakeResolver{provider: provider}, Threads: aichat.FixedThreadStore(store)}).Handler()
+		state := func() string {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, httptest.NewRequest(http.MethodGet, path+"/chat", nil))
+			return out.Body.String()
+		}
+		atDispatch := make(chan string, 1)
+		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
+			ch := make(chan api.Event, 1)
+			if len(provider.specs) == 2 {
+				atDispatch <- state()
+				ch <- api.Event{Kind: api.EventInterrupted, Reason: "user"}
+			} else {
+				ch <- api.Event{Kind: api.EventResult, Success: true, Model: "test-model"}
+			}
+			close(ch)
+			return ch, nil
+		}
+		for _, id := range []string{"unknown", "next"} {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, requestJSON(http.MethodPost, path+"/message", map[string]string{"messageId": id, "text": id}))
+			Expect(out.Code).To(Equal(202))
+		}
+		for _, id := range []string{"start", "resume"} {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{
+				ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message", Runtime: &api.Model{Name: "openai/test-model", Mode: api.ModeAPI},
+				Messages: []aichat.UIMessage{{ID: id, Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: id}}}},
+			}))
+			Expect(out.Code).To(Equal(200), out.Body.String())
+			Eventually(state).Should(ContainSubstring(`"status":"idle"`))
+			Expect(state()).To(ContainSubstring(`"unresolved":["unknown"]`))
+		}
+		Expect(atDispatch).To(Receive(ContainSubstring(`"unresolved":["unknown"]`)))
+		current, err := store.Get(ctx, thread.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(current.Messages).To(HaveLen(6))
+		Expect(current.Messages[4].ID).To(Equal("next"))
+		Expect(provider.specs).To(HaveLen(4))
+	})
+
 	It("steers once without interrupting and drains remaining prompts in order after a disconnect", func(ctx SpecContext) {
 		store := aichat.NewMemoryThreadStore()
 		thread, err := store.Create(ctx, "Review")

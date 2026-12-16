@@ -127,11 +127,11 @@ func (s *Service) persistedEvents(ctx context.Context, options persistedEventOpt
 		persisted := false
 		for event := range source {
 			if options.onAccepted != nil {
-				if event.Kind == api.EventError {
+				if event.Kind == api.EventError || event.Kind == api.EventInterrupted {
 					sendEvent(ctx, out, event)
 					return
 				}
-				if ai.IsCommittingEvent(event.Kind) || event.Kind == api.EventInterrupted {
+				if ai.IsCommittingEvent(event.Kind) {
 					if err := options.onAccepted(request.Messages[len(request.Messages)-1]); err != nil {
 						sendEvent(ctx, out, api.Event{Kind: api.EventError, Error: err.Error()})
 						return
@@ -222,6 +222,7 @@ func (s *Service) persistCompletedTurn(
 	if len(builder.message.Parts) == 0 {
 		return fmt.Errorf("completed assistant turn has no message parts")
 	}
+	builder.message.Parts = append(builder.message.Parts, options.Request.abandonmentMarkers...)
 	if options.Request.SendNow && options.Request.Trigger == "submit-message" && event.Kind == api.EventResult && event.Success && event.ToolApproval == nil {
 		var calls []abandonedCall
 		for _, message := range options.Request.Messages {

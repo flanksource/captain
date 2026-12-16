@@ -29,13 +29,13 @@ func (s *Service) drainPrompts(ctx context.Context, id string) {
 	q.failure = ""
 	q.mu.Unlock()
 	go func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
 		for {
+			q.wake = false
 			success, err := s.deliverNext(ctx, q)
 			if err != nil || !success {
-				q.mu.Lock()
 				if q.wake {
-					q.wake = false
-					q.mu.Unlock()
 					continue
 				}
 				q.draining = false
@@ -43,36 +43,39 @@ func (s *Service) drainPrompts(ctx context.Context, id string) {
 					q.failure = err.Error()
 					serviceLog.Errorf("deliver queued prompt: %v", err)
 				}
-				q.mu.Unlock()
 				return
 			}
 		}
 	}()
 }
 
+// The drainer holds q.mu across the empty check and transition to idle.
 func (s *Service) deliverNext(ctx context.Context, q *promptQueue) (bool, error) {
-	q.mu.Lock()
 	if err := q.repair(ctx); err != nil {
-		q.mu.Unlock()
 		return false, err
 	}
 	row, req, err := q.claim(ctx, "", nil)
-	q.mu.Unlock()
 	if errors.Is(err, database.ErrTurnRequestNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	accepted := false
-	out := &chatOutcome{expiresAt: row.ExpiresAt, alreadyRecorded: row.Request["alreadyRecorded"] == true, onAccepted: func(msg UIMessage) error {
-		accepted = true
+	q.mu.Unlock()
+	defer q.mu.Lock()
+	out := &chatOutcome{expiresAt: row.ExpiresAt, alreadyRecorded: row.Request["alreadyRecorded"] == true}
+	out.onDispatch = func(msg UIMessage) error {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return q.dispatch(ctx, &row, msg)
+	}
+	out.onAccepted = func(msg UIMessage) error {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		return q.accept(ctx, &row, msg)
-	}}
+	}
 	err = s.executeChat(ctx, req, nil, out)
-	if !accepted {
+	if !out.streamStarted {
 		q.mu.Lock()
 		releaseErr := q.release(ctx, &row)
 		q.mu.Unlock()
@@ -112,29 +115,41 @@ func (s *Service) steerPrompt(ctx context.Context, q *promptQueue, turn *activeT
 		msg.TurnID = turn.id
 	}
 	spec, err := s.steeringInput(turn.steering, req)
-	if err == nil {
-		deadline := chat.Deadline(time.Now(), input.ExpiresAt, chat.Steer)
-		if deadline.After(*row.ExpiresAt) {
-			deadline = *row.ExpiresAt
-		}
-		err = (chat.Steering{Provider: turn.provider, Input: spec, ExpiresAt: deadline}).Send(turn.steering)
+	deadline := chat.Deadline(time.Now(), input.ExpiresAt, chat.Steer)
+	if deadline.After(*row.ExpiresAt) {
+		deadline = *row.ExpiresAt
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return errors.Join(database.ErrTurnRequestConflict, err, q.change(ctx, &row, database.TurnRequestStateExpired))
-		}
-		if turn.steering.Err() != nil || errors.Is(err, api.ErrNoActiveTurn) {
-			return errors.Join(database.ErrTurnRequestConflict, err, q.change(ctx, &row, database.TurnRequestStateCancelled))
-		}
 		return errors.Join(err, q.release(ctx, &row))
+	}
+	if !turn.steerable() || !time.Now().Before(deadline) {
+		return errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
+	}
+	if err := q.dispatch(ctx, &row, msg); err != nil {
+		return err
+	}
+	if turn.steering.Err() != nil || !time.Now().Before(deadline) {
+		return errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
+	}
+	q.mu.Unlock()
+	err = (chat.Steering{Provider: turn.provider, Input: spec, ExpiresAt: deadline}).Send(turn.steering)
+	q.mu.Lock()
+	if errors.Is(err, api.ErrNoActiveTurn) {
+		return errors.Join(database.ErrTurnRequestConflict, err, q.change(ctx, &row, database.TurnRequestStateCancelled))
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: steering receipt unresolved: %w", database.ErrTurnRequestConflict, err)
+	}
+	if err != nil {
+		return fmt.Errorf("steering receipt unresolved: %w", err)
 	}
 	// Provider acceptance is irreversible. Never requeue on a persistence failure.
 	return q.accept(ctx, &row, msg)
 }
 
-func (q *promptQueue) accept(ctx context.Context, row *database.TurnRequest, msg UIMessage) error {
+func (q *promptQueue) dispatch(ctx context.Context, row *database.TurnRequest, msg UIMessage) error {
 	if q.db != nil && msg.TurnID != "" {
 		id, err := uuid.Parse(msg.TurnID)
 		if err != nil {
@@ -144,6 +159,10 @@ func (q *promptQueue) accept(ctx context.Context, row *database.TurnRequest, msg
 	} else if msg.TurnID != "" {
 		row.Response = map[string]any{"turnId": msg.TurnID}
 	}
+	return q.change(ctx, row, database.PromptUnresolved)
+}
+
+func (q *promptQueue) accept(ctx context.Context, row *database.TurnRequest, msg UIMessage) error {
 	if err := q.change(ctx, row, database.PromptAccepted); err != nil {
 		return err
 	}
@@ -189,7 +208,7 @@ func (q *promptQueue) record(ctx context.Context, row *database.TurnRequest, msg
 	}
 	return q.db.Transaction(ctx, func(tx *database.DB) error {
 		row.State = database.TurnRequestStateDelivered
-		if err := tx.ChangePrompt(ctx, *row); err != nil {
+		if err := tx.ChangePrompt(ctx, *row, database.PromptAccepted); err != nil {
 			return err
 		}
 		if row.Request["alreadyRecorded"] == true {

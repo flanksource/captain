@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flanksource/captain/pkg/chat"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/google/uuid"
 )
@@ -117,6 +116,7 @@ func queuedRequest(row database.TurnRequest) (ChatRequest, error) {
 }
 
 func (q *promptQueue) change(ctx context.Context, row *database.TurnRequest, state database.TurnRequestState) error {
+	from := row.State
 	row.State = state
 	owner := q.owners[row.ID]
 	delete(q.owners, row.ID)
@@ -125,7 +125,7 @@ func (q *promptQueue) change(ctx context.Context, row *database.TurnRequest, sta
 		if owner != nil {
 			err = owner.Commit(*row)
 		} else {
-			err = q.db.ChangePrompt(ctx, *row)
+			err = q.db.ChangePrompt(ctx, *row, from)
 		}
 		if err != nil {
 			return err
@@ -158,16 +158,12 @@ func (q *promptQueue) claim(ctx context.Context, id string, turn *activeTurn) (d
 		if err != nil {
 			return row, req, err
 		}
-		if turn != nil {
-			deadline := chat.Deadline(time.Now(), row.ExpiresAt, chat.Steer)
-			row.ExpiresAt = &deadline
-			if turn.execution != nil {
-				tid, err := uuid.Parse(turn.execution.TurnID())
-				if err != nil {
-					return row, req, err
-				}
-				row.TurnID = &tid
+		if turn != nil && turn.execution != nil {
+			tid, err := uuid.Parse(turn.execution.TurnID())
+			if err != nil {
+				return row, req, err
 			}
+			row.TurnID = &tid
 		}
 		var owner *database.PromptClaim
 		if q.db != nil {

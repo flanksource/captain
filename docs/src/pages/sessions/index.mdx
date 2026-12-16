@@ -48,7 +48,9 @@ curl -X POST "$BASE/api/v1/sessions/$SESSION/message?view=chat" -H 'Content-Type
 
 Use a unique `messageId` per message. To remove it, send `{"delivery":"cancel","messageId":"review-1"}`. To steer, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
 
-Retries with the same ID, text, files and context keep the original settings and deadline while the prompt is pending. A startup failure leaves it queued for the next successful turn. After provider output or a successful steering acknowledgment, Captain records acceptance before updating the transcript. A later turn can finish that write without sending the prompt again.
+Retries with the same ID, text, files and context keep the original settings and deadline while the prompt is pending. If setup fails or the provider rejects startup before returning a stream, the prompt remains queued for the next successful turn. After provider output or a successful steering acknowledgment, Captain records acceptance before updating the transcript. A later turn can finish that write without sending the prompt again.
+
+During dispatch, `state.unresolved` lists message IDs awaiting confirmation. If the worker exits, the stream stops before output, or steering loses its acknowledgment, Captain keeps those IDs out of automatic delivery. Check the provider's turn history before submitting a replacement with a new ID. The migration also flags pre-release steering claims and deliveries that lack reliable receipts for this review.
 
 For database-backed chat, migrate each database before enabling queue endpoints. Stop older queue writers before migration. The migration moves queued payloads into `captain_queued_prompts`, separate from approvals and ordinary session requests. Chat-state polling only reads the queue. Expiry limits delivery and does not delete stored content. A rollback to a server without queue support leaves these prompts stored until a compatible server resumes delivery.
 
