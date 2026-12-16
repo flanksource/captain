@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"time"
@@ -11,25 +13,40 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const TurnRequestStateDelivered TurnRequestState = "delivered"
+const (
+	TurnRequestStateDelivered TurnRequestState = "delivered"
+	PromptAccepted            TurnRequestState = "accepted"
+	promptTable                                = "captain_queued_prompts"
+	promptColumns                              = "id, session_id, turn_id, state, idempotency_key, request, expires_at, created_at, version"
+)
+
+func SamePromptContent(a, b map[string]any) bool {
+	for _, field := range []string{"messages", "context", "contextItems"} {
+		if !reflect.DeepEqual(a[field], b[field]) {
+			return false
+		}
+	}
+	return true
+}
 
 func (db *DB) EnqueuePrompt(ctx context.Context, input TurnRequest) (*TurnRequest, error) {
 	if input.SessionID == uuid.Nil || input.IdempotencyKey == "" || input.ExpiresAt == nil || !input.ExpiresAt.After(time.Now()) {
 		return nil, fmt.Errorf("%w: prompt requires session, message id and future expiry", ErrTurnRequestInvalid)
 	}
-	row := turnRequestRecord{ID: uuid.New(), SessionID: input.SessionID, Kind: "prompt", State: TurnRequestStatePending,
+	row := turnRequestRecord{ID: uuid.New(), SessionID: input.SessionID, State: TurnRequestStatePending,
 		IdempotencyKey: &input.IdempotencyKey, Request: input.Request, ExpiresAt: input.ExpiresAt}
-	result := db.gorm.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	table := db.gorm.WithContext(ctx).Table(promptTable)
+	result := table.Session(&gorm.Session{}).Select("id", "session_id", "state", "idempotency_key", "request", "expires_at", "created_at").Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if result.Error != nil {
 		return nil, fmt.Errorf("queue prompt: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		row = turnRequestRecord{}
-		if err := db.gorm.WithContext(ctx).Where("session_id = ? AND kind = 'prompt' AND idempotency_key = ?", input.SessionID, input.IdempotencyKey).First(&row).Error; err != nil {
+		if err := table.Select(promptColumns).Where("session_id = ? AND idempotency_key = ?", input.SessionID, input.IdempotencyKey).First(&row).Error; err != nil {
 			return nil, err
 		}
-		if !reflect.DeepEqual(row.Request, input.Request) {
-			return nil, fmt.Errorf("%w: prompt id reused for different content", ErrTurnRequestConflict)
+		if !SamePromptContent(row.Request, input.Request) || !row.ExpiresAt.After(time.Now()) {
+			return nil, ErrTurnRequestConflict
 		}
 	}
 	entry := turnRequestFromRecord(row)
@@ -37,12 +54,11 @@ func (db *DB) EnqueuePrompt(ctx context.Context, input TurnRequest) (*TurnReques
 }
 
 func (db *DB) PendingPrompts(ctx context.Context, sessionID uuid.UUID) ([]TurnRequest, error) {
-	table := db.gorm.WithContext(ctx).Model(&turnRequestRecord{}).Where("session_id = ? AND kind = 'prompt' AND state = 'pending'", sessionID)
-	if err := table.Session(&gorm.Session{}).Where("expires_at <= clock_timestamp()").Update("state", TurnRequestStateExpired).Error; err != nil {
-		return nil, err
-	}
 	var rows []turnRequestRecord
-	if err := table.Order("created_at, id").Find(&rows).Error; err != nil {
+	err := db.gorm.WithContext(ctx).Table(promptTable).Select(promptColumns).
+		Where("session_id = ? AND (state = 'accepted' OR (state = 'pending' AND expires_at > clock_timestamp()))", sessionID).
+		Order("created_at, id").Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
 	result := make([]TurnRequest, len(rows))
@@ -52,20 +68,67 @@ func (db *DB) PendingPrompts(ctx context.Context, sessionID uuid.UUID) ([]TurnRe
 	return result, nil
 }
 
-// ChangePrompt uses the trigger-maintained version to serialize competing tabs
-// and workers. The claim is committed before making any provider call.
+// ExpirePrompts runs only on writes. A delivery owner holds the row lock until
+// provider startup finishes, even if the deadline passes during that call.
+func (db *DB) ExpirePrompts(ctx context.Context, sessionID uuid.UUID) error {
+	return db.gorm.WithContext(ctx).Exec(`UPDATE captain_queued_prompts SET state='expired', version=version+1
+		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE session_id=? AND state='pending'
+			AND expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED)`, sessionID).Error
+}
+
+// A claim lives only as long as its database transaction. Disconnect rolls
+// back the lock without leaving a committed owner for another worker to clear.
+type PromptClaim struct {
+	tx *gorm.DB
+	id uuid.UUID
+}
+
+func (db *DB) ClaimPrompt(ctx context.Context, entry TurnRequest) (*PromptClaim, error) {
+	tx := db.gorm.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	var id uuid.UUID
+	err := tx.Raw(`SELECT id FROM captain_queued_prompts WHERE id=? AND session_id=? AND version=? AND state='pending'
+		AND expires_at > clock_timestamp() FOR UPDATE SKIP LOCKED`, entry.ID, entry.SessionID, entry.Version).Row().Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrTurnRequestConflict
+		}
+		return nil, errors.Join(err, tx.Rollback().Error)
+	}
+	return &PromptClaim{tx: tx, id: id}, nil
+}
+
+func (c *PromptClaim) Release() error { return c.tx.Rollback().Error }
+
+func (c *PromptClaim) Commit(entry TurnRequest) error {
+	if entry.ID != c.id {
+		return errors.Join(ErrTurnRequestConflict, c.Release())
+	}
+	if err := changePrompt(c.tx, entry); err != nil {
+		return errors.Join(err, c.Release())
+	}
+	return c.tx.Commit().Error
+}
+
 func (db *DB) ChangePrompt(ctx context.Context, entry TurnRequest) error {
-	query := db.gorm.WithContext(ctx).Model(&turnRequestRecord{}).Where("id = ? AND session_id = ? AND kind = 'prompt' AND state = 'pending' AND version = ?", entry.ID, entry.SessionID, entry.Version)
-	if entry.State == TurnRequestStatePending {
-		query = query.Where("expires_at > clock_timestamp()")
+	return changePrompt(db.gorm.WithContext(ctx), entry)
+}
+
+func changePrompt(tx *gorm.DB, entry TurnRequest) error {
+	from := TurnRequestStatePending
+	if entry.State == TurnRequestStateDelivered {
+		from = PromptAccepted
 	}
-	row := turnRequestRecord{State: entry.State, Response: entry.Response, TurnID: entry.TurnID, PromptRunID: entry.PromptRunID, ExpiresAt: entry.ExpiresAt}
-	updated := query.Select("state", "response", "turn_id", "prompt_run_id", "expires_at").Updates(&row)
-	if updated.Error != nil {
-		return fmt.Errorf("update queued prompt: %w", updated.Error)
+	result := tx.Exec(`UPDATE captain_queued_prompts SET state=?, turn_id=?, version=version+1
+		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE id=? AND session_id=? AND version=? AND state=?
+		FOR UPDATE SKIP LOCKED)`, entry.State, entry.TurnID, entry.ID, entry.SessionID, entry.Version, from)
+	if result.Error != nil {
+		return fmt.Errorf("update queued prompt: %w", result.Error)
 	}
-	if updated.RowsAffected != 1 {
-		return fmt.Errorf("%w: prompt already claimed, resolved or expired", ErrTurnRequestConflict)
+	if result.RowsAffected != 1 {
+		return ErrTurnRequestConflict
 	}
 	return nil
 }

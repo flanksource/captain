@@ -15,16 +15,17 @@ var errNoActiveTurn = errors.New("chat session has no active turn")
 var errThreadBusy = errors.New("chat session is busy")
 
 type activeTurn struct {
-	id          string
-	request     ChatRequest
-	ready       atomic.Bool
-	steering    context.Context
-	endSteering context.CancelFunc
-	delivery    sync.Mutex
-	provider    api.StreamingProvider
-	execution   Execution
-	ctx         context.Context
-	cancel      context.CancelFunc
+	id              string
+	request         ChatRequest
+	ready           atomic.Bool
+	awaitingReceipt atomic.Bool
+	steering        context.Context
+	endSteering     context.CancelFunc
+	delivery        sync.Mutex
+	provider        api.StreamingProvider
+	execution       Execution
+	ctx             context.Context
+	cancel          context.CancelFunc
 
 	mu           sync.Mutex
 	interrupting bool
@@ -79,6 +80,7 @@ func (t *activeTurn) stream(source <-chan api.Event) <-chan api.Event {
 				if !ok {
 					t.mu.Lock()
 					interrupting := t.interrupting
+					aborted := t.aborted
 					if !interrupting {
 						t.done = true
 					}
@@ -87,7 +89,7 @@ func (t *activeTurn) stream(source <-chan api.Event) <-chan api.Event {
 						select {
 						case <-t.signal:
 							emitInterrupted()
-						case <-t.aborted:
+						case <-aborted:
 						case <-t.ctx.Done():
 						}
 					}
@@ -118,7 +120,7 @@ func (t *activeTurn) interrupt(ctx context.Context) error {
 		return errNoActiveTurn
 	}
 	t.interrupting = true
-	t.endSteering()
+	t.aborted = make(chan struct{})
 	t.mu.Unlock()
 
 	if provider, ok := api.ProviderAs[api.InterruptibleProvider](t.provider); ok {
@@ -136,6 +138,7 @@ func (t *activeTurn) interrupt(ctx context.Context) error {
 
 	t.mu.Lock()
 	t.interrupted = true
+	t.endSteering()
 	close(t.signal)
 	t.mu.Unlock()
 	select {
@@ -144,6 +147,12 @@ func (t *activeTurn) interrupt(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (t *activeTurn) accepting() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.interrupting && !t.done && t.steering.Err() == nil
 }
 
 func (t *activeTurn) abortInterrupt() {

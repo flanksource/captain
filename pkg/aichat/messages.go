@@ -187,8 +187,34 @@ func validateChatModel(request ChatRequest, resolved api.Model) error {
 	return nil
 }
 
+type abandonedCall struct {
+	MessageID string `json:"messageId"`
+	CallID    string `json:"callId"`
+}
+
+func (p UIPart) abandonable() bool {
+	return p.IsTool() && p.State == "input-available" && p.Approval == nil
+}
+
 func canonicalMessages(request ChatRequest, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
 	messages := request.Messages
+	abandoned := make(map[abandonedCall]bool)
+	for _, message := range messages {
+		if message.Role != "assistant" {
+			continue
+		}
+		for _, part := range message.Parts {
+			if part.Type == "data-abandoned-tools" {
+				var calls []abandonedCall
+				if err := json.Unmarshal(part.Data, &calls); err != nil {
+					return nil, fmt.Errorf("read abandoned tools: %w", err)
+				}
+				for _, call := range calls {
+					abandoned[call] = true
+				}
+			}
+		}
+	}
 	sendNow := request.SendNow && request.Trigger == "submit-message" && len(messages) > 0 && messages[len(messages)-1].Role == string(api.RoleUser)
 	out := make([]api.Message, 0, len(messages))
 	for messageIndex, message := range messages {
@@ -196,7 +222,7 @@ func canonicalMessages(request ChatRequest, attachments map[partLocation]api.Att
 		parts := make([]api.Part, 0, len(message.Parts))
 		results := make([]api.Part, 0)
 		for partIndex, part := range message.Parts {
-			if sendNow && role == api.RoleAssistant && part.IsTool() && part.State == "input-available" && part.Approval == nil {
+			if role == api.RoleAssistant && part.abandonable() && (sendNow || abandoned[abandonedCall{message.ID, part.ToolCallID}]) {
 				continue
 			}
 			mapped, result, err := canonicalPart(role, part, attachments[partLocation{message: messageIndex, part: partIndex}])

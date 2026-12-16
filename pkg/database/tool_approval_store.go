@@ -342,7 +342,7 @@ func (db *DB) ListTurnRequests(ctx context.Context, filter TurnRequestFilter) ([
 	}
 	query := db.gorm.WithContext(ctx).Where("session_id = ?", filter.SessionID).Order("created_at, id")
 	if filter.ExcludePrompts {
-		query = query.Where("kind <> 'prompt'")
+		query = query.Where("kind::text <> 'prompt'")
 	}
 	if filter.PromptRunID != nil {
 		query = query.Where("prompt_run_id = ?", *filter.PromptRunID)

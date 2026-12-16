@@ -310,7 +310,7 @@ func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<-
 		switch {
 		case ev.Kind == EventError:
 			return false, buffered, &ev
-		case isCommittingEvent(ev.Kind):
+		case IsCommittingEvent(ev.Kind):
 			committed = true
 			for _, b := range buffered {
 				if !sendEvent(ctx, out, b) {
@@ -328,9 +328,9 @@ func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<-
 	return committed, buffered, nil
 }
 
-// isCommittingEvent reports whether an event carries content the user has already
+// IsCommittingEvent reports whether an event carries content the user has already
 // seen, past which point falling back to another model would double up output.
-func isCommittingEvent(k EventKind) bool {
+func IsCommittingEvent(k EventKind) bool {
 	switch k {
 	case EventText, EventThinking, EventToolUse, EventToolResult, EventResult, EventPermission:
 		return true

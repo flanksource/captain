@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
@@ -131,8 +134,10 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 }
 
 type chatOutcome struct {
-	onAdmit func() error
-	success bool
+	alreadyRecorded bool
+	expiresAt       *time.Time
+	onAccepted      func(UIMessage) error
+	success         bool
 }
 
 func (o *chatOutcome) observe(event api.Event) {
@@ -140,6 +145,14 @@ func (o *chatOutcome) observe(event api.Event) {
 }
 
 func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.ResponseWriter, out *chatOutcome) error {
+	var deadline *time.Timer
+	if out.expiresAt != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		deadline = time.AfterFunc(time.Until(*out.expiresAt), cancel)
+		defer deadline.Stop()
+	}
 	turnID, err := chatTurnID(chat)
 	if err != nil {
 		return RequestError(http.StatusBadRequest, err.Error())
@@ -177,6 +190,16 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	}
 	if err := validateThreadTurn(chat, thread); err != nil {
 		return RequestError(http.StatusBadRequest, err.Error())
+	}
+	if out.alreadyRecorded {
+		incoming := chat.Messages[0]
+		i := slices.IndexFunc(thread.Messages, func(msg UIMessage) bool {
+			return msg.ID == incoming.ID && msg.Role == "user" && reflect.DeepEqual(msg.Parts, incoming.Parts)
+		})
+		if i < 0 {
+			return fmt.Errorf("queued message %q no longer matches the recorded input", incoming.ID)
+		}
+		thread.Messages = slices.Delete(slices.Clone(thread.Messages), i, i+1)
 	}
 	if err := bindAuthoritativeHistory(&chat, thread); err != nil {
 		return RequestError(requestErrorStatus(err), err.Error())
@@ -229,6 +252,11 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	var execution Execution
 	var callerToolEvents <-chan api.Event
 	if s.options.Authority != nil && chat.ThreadID != "" {
+		if out.onAccepted != nil {
+			// A failed startup closes the execution. Each retry needs its own
+			// execution identity while the submitted message ID stays stable.
+			turnID = uuid.NewString()
+		}
 		title := ""
 		if thread != nil {
 			title = thread.Title
@@ -292,13 +320,12 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 		reserved = false
 		defer s.unregisterActiveTurn(chat.ThreadID, active)
 	}
-	if err := s.persistIncoming(ctx, chat, config.Model); err != nil {
-		return RequestError(requestErrorStatus(err), err.Error())
-	}
-	if out.onAdmit != nil {
-		if err := out.onAdmit(); err != nil {
-			return err
+	if deadline != nil {
+		if !deadline.Stop() || !time.Now().Before(*out.expiresAt) {
+			return context.DeadlineExceeded
 		}
+	} else if err := s.persistIncoming(ctx, chat, config.Model); err != nil {
+		return RequestError(requestErrorStatus(err), err.Error())
 	}
 	events, err := provider.ExecuteStream(streamContext, spec)
 	if err != nil {
@@ -315,12 +342,14 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	events = s.bindThreadRuntime(streamContext, chat.ThreadID, execution, runtime, events)
 	events = mergeExecutionEvents(streamContext, events, callerToolEvents, definitions)
 	if active != nil {
+		active.awaitingReceipt.Store(out.onAccepted != nil)
 		active.ready.Store(true)
 		events = active.stream(events)
 	}
 	events = observeExecutionEvents(streamContext, execution, events)
 	costs := &TurnCosts{}
 	persisted := s.persistedEvents(streamContext, persistedEventOptions{
+		onAccepted: out.onAccepted, active: active,
 		Request: chat, TurnID: turnID, Model: config.Model, Runtime: runtime, Costs: costs, Execution: execution,
 		terminalMetadata: terminalMetadata,
 	}, events)
@@ -421,6 +450,18 @@ func (s *Service) resolveThreadSession(ctx context.Context, request *ChatRequest
 	store, err := s.threads(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := store.(*DatabaseThreadStore); ok {
+		if err := uuid.Validate(request.ThreadID); err != nil {
+			return nil, fmt.Errorf("invalid chat session ID: %w", err)
+		}
+	}
+	q := s.prompts(store, request.ThreadID)
+	q.mu.Lock()
+	err = q.repair(ctx)
+	q.mu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("repair accepted prompts: %w", err)
 	}
 	thread, err := store.Get(ctx, request.ThreadID)
 	if err != nil {
