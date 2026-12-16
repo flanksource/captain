@@ -102,7 +102,7 @@ func requestSpec(request ChatRequest, profile RuntimeProfile, attachments map[pa
 	spec.Prompt.AppendSystem = ""
 	spec.Prompt.Attachments = nil
 	if request.ToolApproval == nil {
-		messages, err := canonicalMessages(request.Messages, attachments)
+		messages, err := canonicalMessages(request, attachments)
 		if err != nil {
 			return api.ResolvedSpec{}, err
 		}
@@ -187,13 +187,18 @@ func validateChatModel(request ChatRequest, resolved api.Model) error {
 	return nil
 }
 
-func canonicalMessages(messages []UIMessage, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
+func canonicalMessages(request ChatRequest, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
+	messages := request.Messages
+	sendNow := request.SendNow && request.Trigger == "submit-message" && len(messages) > 0 && messages[len(messages)-1].Role == string(api.RoleUser)
 	out := make([]api.Message, 0, len(messages))
 	for messageIndex, message := range messages {
 		role := api.MessageRole(message.Role)
 		parts := make([]api.Part, 0, len(message.Parts))
 		results := make([]api.Part, 0)
 		for partIndex, part := range message.Parts {
+			if sendNow && role == api.RoleAssistant && part.IsTool() && part.State == "input-available" && part.Approval == nil {
+				continue
+			}
 			mapped, result, err := canonicalPart(role, part, attachments[partLocation{message: messageIndex, part: partIndex}])
 			if err != nil {
 				return nil, fmt.Errorf("message %d part %d: %w", messageIndex+1, partIndex+1, err)

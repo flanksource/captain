@@ -56,6 +56,8 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 		Schema: &rpc.OpenAPISchema{Type: "string"},
 	}
 	message := promptRunOperation("messageSession", "Continue a saved or active session", session, chatMessageRequestBody(), jsonResponse(sessionMessageResponseSchema()))
+	view := rpc.OpenAPIParameter{Name: "view", In: "query", Description: "Select the embedded chat session queue.", Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"chat"}}}
+	message.Parameters = append(message.Parameters, view)
 	message.Responses["409"] = worktreeUnavailableResponse()
 	message.Responses["502"] = rpc.OpenAPIResponse{Description: "Live session delivery failed"}
 	spec.Paths["/api/v1/sessions/{id}/message"] = rpc.OpenAPIPath{"post": message}
@@ -73,9 +75,9 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 		Schema: &rpc.OpenAPISchema{Type: "string"},
 	})
 	spec.Paths["/api/v1/sessions/{id}/metadata/{owner}"] = rpc.OpenAPIPath{"put": metadata}
-	spec.Paths["/api/v1/sessions/{id}/chat"] = rpc.OpenAPIPath{
-		"get": promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema())),
-	}
+	state := promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema()))
+	state.Parameters = append(state.Parameters, view)
+	spec.Paths["/api/v1/sessions/{id}/chat"] = rpc.OpenAPIPath{"get": state}
 	spec.Paths["/api/v1/sessions/{id}/interrupt"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("interruptSessionChat", "Pause the session's live chat turn", session, nil, jsonResponse(statusSchema())),
 	}
@@ -296,7 +298,12 @@ func sessionChatSchema() *rpc.OpenAPISchema {
 		Type: "object", Required: []string{"runId", "capabilities", "state"},
 		Properties: map[string]*rpc.OpenAPISchema{
 			"runId": {Type: "string"}, "capabilities": chatCapabilitiesSchema(),
-			"state":           {Type: "object", Description: "ChatStateFrame: the live chat's state frame"},
+			"state": {Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+				"status": {Type: "string"}, "turnId": {Type: "string"}, "revision": {Type: "string"}, "error": {Type: "string"},
+				"queued": {Type: "array", Items: &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+					"messageId": {Type: "string"}, "text": {Type: "string"}, "expiresAt": {Type: "string", Format: "date-time"},
+				}}},
+			}},
 			"permissionMode":  permissionModeSchema(),
 			"permissionModes": {Type: "array", Items: permissionModeSchema()},
 		},
@@ -305,10 +312,13 @@ func sessionChatSchema() *rpc.OpenAPISchema {
 
 func chatMessageRequestSchema() *rpc.OpenAPISchema {
 	return &rpc.OpenAPISchema{
-		Type: "object", Required: []string{"text"},
+		Type: "object", Description: "Supply text for new messages. Steer and cancel reference an existing queued message by messageId.",
 		Properties: map[string]*rpc.OpenAPISchema{
 			"text": {Type: "string"}, "messageId": {Type: "string"},
-			"model": {Type: "string", Description: liveSettingDescription("model")}, "mode": {Type: "string"},
+			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}},
+			"expectedTurnId": {Type: "string", Description: "Required for steering the running turn."},
+			"expiresAt":      {Type: "string", Format: "date-time"},
+			"model":          {Type: "string", Description: liveSettingDescription("model")}, "mode": {Type: "string"},
 			"permissionMode": liveSettingSchema(permissionModeSchema(), "permission mode"),
 			"worktree":       worktreeRecoverySchema(),
 		},
@@ -365,7 +375,7 @@ func chatMessageResponseSchema() *rpc.OpenAPISchema {
 		Type: "object", Required: []string{"runId", "messageId", "status", "capabilities"},
 		Properties: map[string]*rpc.OpenAPISchema{
 			"runId": {Type: "string"}, "messageId": {Type: "string"},
-			"status":       {Type: "string", Enum: []any{"steered", "queued", "started"}},
+			"status":       {Type: "string", Enum: []any{"steered", "queued", "started", "cancelled"}},
 			"capabilities": chatCapabilitiesSchema(),
 		},
 	}

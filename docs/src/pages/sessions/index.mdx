@@ -36,6 +36,18 @@ Captain normally reads provider transcript files and PostgreSQL. Set `CAPTAIN_TR
 
 For NDJSON, the `window.messages` count on a partial page is an upper bound until the entire history has been read. Earlier pages skip superseded revisions of messages already seen in later pages. A full export reads the complete history and includes the latest revision of each message ID in transcript order.
 
+## Queue a chat follow-up
+
+During an active chat, Enter queues a message. Captain sends queued messages in order after a successful turn. Stop, a failure or a pending approval pauses delivery. **Send now** steers the running provider when it supports steering. Stop remains a separate action.
+
+For a chat session, read `GET /api/v1/sessions/{id}/chat?view=chat` for `state.queued`, `state.turnId` and `capabilities.steer`. Embedded chat hosts use `/api/chat/sessions/{id}/chat`. Post to the corresponding `/message` endpoint with the same query parameters.
+
+```sh
+curl -X POST "$BASE/api/v1/sessions/$SESSION/message?view=chat" -H 'Content-Type: application/json' -d '{"delivery":"queue","messageId":"review-1","text":"Check the tests"}'
+```
+
+Use a unique `messageId` per message. To remove it, send `{"delivery":"cancel","messageId":"review-1"}`. To steer, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
+
 ## Estimated tool cost
 
 In a session's transcript, open the three-dot menu and enable **Show estimated tool cost**. It is off by default. Each tool's summary line shows a compact estimated USD amount and its cache-read token delta when nonzero, such as `+8k` tokens. Hover the cache-read indicator for the exact count. Expand the tool row to see its token usage, reasoning tokens when available, and cache reads and writes in a footer beneath the details.

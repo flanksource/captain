@@ -1,26 +1,19 @@
 package cli
 
 import (
+	"time"
+
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/chat"
 	"github.com/flanksource/captain/pkg/session/deliver"
 )
 
-type ChatCapabilities struct {
-	Interrupt bool `json:"interrupt"`
-	Steer     bool `json:"steer"`
-	FollowUp  bool `json:"followUp"`
-	Resume    bool `json:"resume"`
-	// SetPermissionMode reports that the live run can switch permission posture
-	// mid-session.
-	SetPermissionMode bool `json:"setPermissionMode"`
-}
+type ChatCapabilities = chat.Capabilities
 
-type ChatQueuedMessage struct {
-	MessageID string `json:"messageId"`
-	Text      string `json:"text"`
-}
+type ChatQueuedMessage = chat.Message
 
 type ChatStateFrame struct {
+	TurnID              string              `json:"turnId,omitempty"`
 	RunID               string              `json:"runId"`
 	SessionID           string              `json:"sessionId,omitempty"`
 	Status              string              `json:"status"`
@@ -47,8 +40,11 @@ type PromptRunFrame struct {
 }
 
 type ChatMessageRequest struct {
-	Text      string `json:"text"`
-	MessageID string `json:"messageId,omitempty"`
+	Delivery       string     `json:"delivery,omitempty"`
+	ExpectedTurnID string     `json:"expectedTurnId,omitempty"`
+	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	Text           string     `json:"text"`
+	MessageID      string     `json:"messageId,omitempty"`
 	// Model selects the model of a resumed chat run. A message sent to an
 	// external process runs on its current model, so one naming any other model
 	// is refused with a 409 before it is sent.

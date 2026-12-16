@@ -331,8 +331,9 @@ func (db *DB) GetTurnRequest(ctx context.Context, id uuid.UUID) (*TurnRequest, e
 }
 
 type TurnRequestFilter struct {
-	SessionID   uuid.UUID
-	PromptRunID *uuid.UUID
+	ExcludePrompts bool
+	SessionID      uuid.UUID
+	PromptRunID    *uuid.UUID
 }
 
 func (db *DB) ListTurnRequests(ctx context.Context, filter TurnRequestFilter) ([]TurnRequest, error) {
@@ -340,6 +341,9 @@ func (db *DB) ListTurnRequests(ctx context.Context, filter TurnRequestFilter) ([
 		return nil, fmt.Errorf("%w: session ID is required", ErrTurnRequestInvalid)
 	}
 	query := db.gorm.WithContext(ctx).Where("session_id = ?", filter.SessionID).Order("created_at, id")
+	if filter.ExcludePrompts {
+		query = query.Where("kind <> 'prompt'")
+	}
 	if filter.PromptRunID != nil {
 		query = query.Where("prompt_run_id = ?", *filter.PromptRunID)
 	}
