@@ -1,6 +1,7 @@
 package aichat_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 
@@ -37,11 +38,29 @@ var _ = Describe("Send now HTTP retry", func() {
 		blocked := send(false)
 		Expect(blocked.Code).To(Equal(http.StatusBadRequest))
 		Expect(blocked.Body.String()).To(ContainSubstring(`message 1 part 1: tool call "call_old" is not terminal (state "input-available")`))
+		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
+			if len(provider.specs) == 1 {
+				queued := httptest.NewRecorder()
+				handler.ServeHTTP(queued, requestJSON(http.MethodPost, "/api/chat/sessions/"+thread.ID+"/message", map[string]string{"messageId": "later", "text": "Review", "delivery": "queue"}))
+				Expect(queued.Code).To(Equal(202))
+			}
+			ch := make(chan api.Event, len(provider.events))
+			for _, event := range provider.events {
+				ch <- event
+			}
+			close(ch)
+			return ch, nil
+		}
 		retried := send(true)
 		Expect(retried.Code).To(Equal(http.StatusOK), retried.Body.String())
 		stored, err := store.Get(ctx, thread.ID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(stored.Messages).To(HaveLen(3))
+		Eventually(func() []aichat.UIMessage {
+			stored, err = store.Get(ctx, thread.ID)
+			Expect(err).NotTo(HaveOccurred())
+			return stored.Messages
+		}).Should(HaveLen(5))
+		Expect(stored.Messages[3].ID).To(Equal("later"))
 		Expect(stored.Messages[0]).To(Equal(old))
 		Expect(stored.Messages[1].ID).To(Equal("follow-up"))
 	})

@@ -1,7 +1,9 @@
 package aichat_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 
@@ -10,6 +12,15 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type resultDisconnect struct{ *httptest.ResponseRecorder }
+
+func (w resultDisconnect) Write(data []byte) (int, error) {
+	if bytes.Contains(data, []byte("data-result")) {
+		return 0, errors.New("client disconnected")
+	}
+	return w.ResponseRecorder.Write(data)
+}
 
 type steeringChatProvider struct {
 	*fakeStreamingProvider
@@ -32,6 +43,7 @@ var _ = Describe("Session prompt delivery", func() {
 		Expect(err).NotTo(HaveOccurred())
 		started := make(chan chan api.Event, 4)
 		provider := &steeringChatProvider{&fakeStreamingProvider{}, make(chan string, 4)}
+		provider.interrupt = func(context.Context) error { return errors.New("interrupt rejected") }
 		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
 			ch := make(chan api.Event, 1)
 			started <- ch
@@ -41,7 +53,7 @@ var _ = Describe("Session prompt delivery", func() {
 		req := requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message", Model: "openai/test-model", Messages: []aichat.UIMessage{{ID: "initial", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "Inspect"}}}}})
 		client, disconnect := context.WithCancel(ctx)
 		defer disconnect()
-		go handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(client))
+		go handler.ServeHTTP(resultDisconnect{httptest.NewRecorder()}, req.WithContext(client))
 		var events chan api.Event
 		Eventually(started).Should(Receive(&events))
 		defer func() {
@@ -58,6 +70,13 @@ var _ = Describe("Session prompt delivery", func() {
 			Expect(send(id, "queue", "")).To(Equal(202))
 		}
 		Expect(send("remove", "cancel", "")).To(Equal(202))
+		for _, id := range []string{"after-interrupt", "after-retry"} {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/api/chat/sessions/"+thread.ID+"/interrupt", nil))
+			Expect(out.Code).To(Equal(http.StatusBadGateway))
+			Expect(send(id, "queue", "initial")).To(Equal(202))
+			Expect(send(id, "cancel", "")).To(Equal(202))
+		}
 		Expect(send("change", "steer", "stale")).To(Equal(409))
 		Expect(send("change", "steer", "initial")).To(Equal(202))
 		Expect(provider.received).To(Receive(Equal("change")))

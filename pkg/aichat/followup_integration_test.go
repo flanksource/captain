@@ -1,11 +1,14 @@
 package aichat_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"time"
 
 	"github.com/flanksource/captain/pkg/aichat"
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/google/uuid"
@@ -14,6 +17,124 @@ import (
 )
 
 var _ = Describe("Durable prompt delivery", func() {
+	It("resumes a migrated pre-start claim without duplicating its recorded input", func(ctx SpecContext) {
+		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_prompt_upgrade"})
+		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		store, err := aichat.NewDatabaseThreadStore(db)
+		Expect(err).NotTo(HaveOccurred())
+		thread, err := store.Create(ctx, "Upgrade")
+		Expect(err).NotTo(HaveOccurred())
+		message := aichat.UIMessage{ID: "queued", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "Review"}}}
+		Expect(store.AppendMessage(ctx, thread.ID, message)).To(Succeed())
+		Expect(db.Gorm().Exec(`INSERT INTO captain_turn_requests
+			(session_id,kind,request,response,idempotency_key,expires_at)
+			SELECT session_id,'prompt',jsonb_build_object('id',session_id,'threadId',session_id,'trigger','submit-message',
+				'model','openai/test-model','messages',jsonb_build_array(jsonb_build_object('id',provider_message_id,'role',role,'parts',parts))),
+				'{"claim":"queue"}','prompt:queued',now()+interval '1 hour'
+			FROM captain_messages WHERE session_id=? AND provider_message_id='queued'`, thread.ID).Error).NotTo(HaveOccurred())
+		script, err := os.ReadFile("../../migrations/89_queued_prompts.sql")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.Gorm().Exec(string(script)).Error).NotTo(HaveOccurred())
+		provider := &fakeStreamingProvider{events: []api.Event{{Kind: api.EventResult, Success: true, Model: "test-model"}}}
+		authority, err := aichat.NewDatabaseExecutionAuthority(db)
+		Expect(err).NotTo(HaveOccurred())
+		h := aichat.NewService(aichat.ServiceOptions{Threads: aichat.FixedThreadStore(store), Authority: authority, Resolver: &fakeResolver{provider: provider}}).Handler()
+		out := httptest.NewRecorder()
+		message.ID = "trigger"
+		h.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{
+			ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message", Model: "openai/test-model", Messages: []aichat.UIMessage{message},
+		}))
+		Expect(out.Code).To(Equal(200), out.Body.String())
+		Eventually(func() string {
+			var state string
+			Expect(db.Gorm().Raw("SELECT state FROM captain_queued_prompts WHERE session_id=?", thread.ID).Scan(&state).Error).NotTo(HaveOccurred())
+			return state
+		}, 5*time.Second).Should(Equal("delivered"))
+		Eventually(func() int {
+			stored, err := store.Get(ctx, thread.ID)
+			Expect(err).NotTo(HaveOccurred())
+			return len(stored.Messages)
+		}).Should(Equal(4))
+		Expect(provider.specs).To(HaveLen(2))
+	})
+	It("retries a failed provider start after restart and repairs accepted history without resending", func(ctx SpecContext) {
+		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_prompt_restart"})
+		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		store, err := aichat.NewDatabaseThreadStore(db)
+		Expect(err).NotTo(HaveOccurred())
+		thread, err := store.Create(ctx, "Retry")
+		Expect(err).NotTo(HaveOccurred())
+		session := uuid.MustParse(thread.ID)
+		authority, err := aichat.NewDatabaseExecutionAuthority(db)
+		Expect(err).NotTo(HaveOccurred())
+		provider := &fakeStreamingProvider{}
+		run := func(id string) http.Handler {
+			h := aichat.NewService(aichat.ServiceOptions{Threads: aichat.FixedThreadStore(store), Authority: authority, Resolver: &fakeResolver{provider: provider}}).Handler()
+			out := httptest.NewRecorder()
+			h.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{
+				ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message",
+				Runtime:  &api.Model{Name: "openai/test-model", Mode: api.ModeAPI},
+				Messages: []aichat.UIMessage{{ID: id, Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: id}}}},
+			}))
+			Expect(out.Code).To(Equal(200), out.Body.String())
+			return h
+		}
+		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
+			ch := make(chan api.Event, 1)
+			event := api.Event{Kind: api.EventResult, Success: true, Model: "test-model"}
+			if len(provider.specs) == 2 {
+				event = api.Event{Kind: api.EventError, Error: "startup rejected"}
+			}
+			ch <- event
+			close(ch)
+			return ch, nil
+		}
+		Expect(store.SetRuntime(ctx, thread.ID, api.Model{Name: "test-model", Provider: api.OpenAI, Mode: api.ModeAPI})).To(Succeed())
+		path := "/api/chat/sessions/" + thread.ID
+		for _, id := range []string{"accepted", "retry"} {
+			out := httptest.NewRecorder()
+			h := aichat.NewService(aichat.ServiceOptions{Threads: aichat.FixedThreadStore(store)}).Handler()
+			h.ServeHTTP(out, requestJSON(http.MethodPost, path+"/message", map[string]string{"delivery": "queue", "messageId": id, "text": id}))
+			Expect(out.Code).To(Equal(202), out.Body.String())
+		}
+		rows, err := db.PendingPrompts(ctx, session)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(2))
+		owner, err := db.ClaimPrompt(ctx, rows[0])
+		Expect(err).NotTo(HaveOccurred())
+		rows[0].State = database.PromptAccepted
+		Expect(owner.Commit(rows[0])).To(Succeed())
+		h := run("first")
+		Eventually(func() string {
+			out := httptest.NewRecorder()
+			h.ServeHTTP(out, httptest.NewRequest(http.MethodGet, path+"/chat", nil))
+			return out.Body.String()
+		}, 5*time.Second).Should(ContainSubstring("startup rejected"))
+		users := func() []string {
+			current, err := store.Get(ctx, thread.ID)
+			Expect(err).NotTo(HaveOccurred())
+			var ids []string
+			for _, msg := range current.Messages {
+				if msg.Role == "user" {
+					ids = append(ids, msg.ID)
+				}
+			}
+			return ids
+		}
+		Expect(users()).To(Equal([]string{"accepted", "first"}))
+		h = run("second")
+		Eventually(users, 5*time.Second).Should(Equal([]string{"accepted", "first", "second", "retry"}))
+		Eventually(func() string {
+			out := httptest.NewRecorder()
+			h.ServeHTTP(out, httptest.NewRequest(http.MethodGet, path+"/chat", nil))
+			return out.Body.String()
+		}).Should(ContainSubstring(`"status":"idle"`))
+		Expect(provider.specs).To(HaveLen(4))
+	})
 	It("restores pending prompts and isolates expiry and cancellation from approvals", func(ctx SpecContext) {
 		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_chat_prompts"})
 		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
@@ -39,22 +160,43 @@ var _ = Describe("Durable prompt delivery", func() {
 		until := time.Now().Add(time.Minute)
 		call("remove", "queue", until)
 		call("remove", "queue", until)
+		reopened, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reopened.Close()).To(Succeed())
+		Expect(db.Transaction(ctx, func(tx *database.DB) error {
+			if err := tx.Gorm().Exec("SET TRANSACTION READ ONLY").Error; err != nil {
+				return err
+			}
+			rows, err := tx.PendingPrompts(ctx, uuid.MustParse(thread.ID))
+			Expect(rows).To(HaveLen(1))
+			return err
+		})).To(Succeed())
 		Expect(call("", "", time.Time{})).To(ContainSubstring("remove"))
 		call("remove", "cancel", until)
 		call("short", "queue", time.Now().Add(250*time.Millisecond))
 		Eventually(func() string { return call("", "", time.Time{}) }).ShouldNot(ContainSubstring("short"))
 		requests, err := db.ListTurnRequests(ctx, database.TurnRequestFilter{SessionID: uuid.MustParse(thread.ID)})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(requests).To(HaveLen(2))
-		Expect(requests[0].State).To(Equal(database.TurnRequestStateCancelled))
-		Expect(requests[1].State).To(Equal(database.TurnRequestStateExpired))
+		Expect(requests).To(BeEmpty())
+		var state string
+		Expect(db.Gorm().Raw("SELECT state FROM captain_queued_prompts WHERE session_id = ? AND idempotency_key = 'prompt:short'", thread.ID).Scan(&state).Error).NotTo(HaveOccurred())
+		Expect(state).To(Equal("pending"))
 		call("deliver", "queue", until)
+		Expect(db.Gorm().Raw("SELECT state FROM captain_queued_prompts WHERE session_id = ? AND idempotency_key = 'prompt:short'", thread.ID).Scan(&state).Error).NotTo(HaveOccurred())
+		Expect(state).To(Equal("expired"))
 		rows, err := db.PendingPrompts(ctx, uuid.MustParse(thread.ID))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows).To(HaveLen(1))
 		row := rows[0]
-		row.Response = map[string]any{"claim": "queue"}
-		Expect(db.ChangePrompt(ctx, row)).To(Succeed())
+		owner, err := db.ClaimPrompt(ctx, row)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.ClaimPrompt(ctx, row)
+		Expect(err).To(MatchError(database.ErrTurnRequestConflict))
+		Expect(owner.Release()).To(Succeed())
+		owner, err = db.ClaimPrompt(ctx, row)
+		Expect(err).NotTo(HaveOccurred())
+		row.State = database.PromptAccepted
+		Expect(owner.Commit(row)).To(Succeed())
 		Expect(db.ChangePrompt(ctx, row)).To(MatchError(database.ErrTurnRequestConflict))
 		row.Version++
 		row.State = database.TurnRequestStateDelivered

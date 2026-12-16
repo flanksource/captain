@@ -75,7 +75,7 @@ func (s *Service) handleChatState(w http.ResponseWriter, r *http.Request) {
 	}
 	queued := make([]chat.Message, 0, len(rows))
 	for _, row := range rows {
-		if claimed(row) {
+		if q.claimed(row) {
 			continue
 		}
 		req, err := queuedRequest(row)
@@ -123,11 +123,7 @@ func (s *Service) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 	switch input.Delivery {
 	case "", chat.Queue:
 		q.mu.Lock()
-		if input.ExpectedTurnID != "" && (turn == nil || turn.id != input.ExpectedTurnID || turn.steering.Err() != nil) {
-			err = RequestError(http.StatusConflict, "The turn ended. Send your message again.")
-		} else {
-			err = q.submit(ctx, store, r.PathValue("id"), turn, input)
-		}
+		err = q.submit(ctx, store, r.PathValue("id"), turn, input)
 		q.mu.Unlock()
 	case chat.Cancel:
 		status = "cancelled"
@@ -136,7 +132,7 @@ func (s *Service) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 		q.mu.Unlock()
 	case chat.Steer:
 		status = "steered"
-		err = s.steerPrompt(ctx, store, q, turn, input)
+		err = s.steerPrompt(ctx, q, turn, input)
 	default:
 		err = RequestError(400, "unknown message delivery")
 	}
@@ -155,22 +151,6 @@ func (s *Service) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (q *promptQueue) submit(ctx context.Context, store ThreadStore, id string, turn *activeTurn, input messageInput) error {
-	req := ChatRequest{}
-	if turn != nil {
-		req = turn.request
-	} else {
-		thread, err := store.Get(ctx, id)
-		if err != nil {
-			return err
-		}
-		if thread.Runtime != nil {
-			model := thread.Runtime.ToModel()
-			req.Runtime = &model
-		}
-	}
-	req.ID, req.ThreadID, req.Trigger, req.MessageID = id, id, "submit-message", ""
-	req.ProviderSessionID = ""
-	req.Context, req.ContextItems = input.Context, input.ContextItems
 	msg := UIMessage{ID: input.MessageID, Role: "user"}
 	if text := strings.TrimSpace(input.Text); text != "" {
 		msg.Parts = append(msg.Parts, UIPart{Type: "text", Text: text})
@@ -184,6 +164,48 @@ func (q *promptQueue) submit(ctx context.Context, store ThreadStore, id string, 
 	if len(msg.Parts) == 0 {
 		return RequestError(400, "message requires text or files")
 	}
+	if q.db != nil {
+		if err := q.db.ExpirePrompts(ctx, q.session); err != nil {
+			return err
+		}
+	}
+	rows, err := q.pending(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.IdempotencyKey == "prompt:"+msg.ID {
+			payload, err := promptPayload(ChatRequest{Messages: []UIMessage{msg}, Context: input.Context, ContextItems: input.ContextItems})
+			if err != nil {
+				return err
+			}
+			if row.State != database.TurnRequestStatePending || !database.SamePromptContent(row.Request, payload) {
+				return database.ErrTurnRequestConflict
+			}
+			return nil
+		}
+	}
+	if input.ExpectedTurnID != "" && (turn == nil || turn.id != input.ExpectedTurnID || !turn.accepting()) {
+		return RequestError(http.StatusConflict, "The turn ended. Send your message again.")
+	}
+	req := ChatRequest{}
+	if turn != nil {
+		req = turn.request
+	} else {
+		thread, err := store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if thread.Runtime != nil {
+			model := thread.Runtime.ToModel()
+			// Model.Provider is not serialized. Preserve the locked family on reload.
+			model.Name = thread.Runtime.Provider + "/" + thread.Runtime.Model
+			req.Runtime = &model
+		}
+	}
+	req.ID, req.ThreadID, req.Trigger, req.MessageID = id, id, "submit-message", ""
+	req.ProviderSessionID = ""
+	req.Context, req.ContextItems = input.Context, input.ContextItems
 	req.Messages = []UIMessage{msg}
 	return q.enqueue(ctx, req, chat.Deadline(time.Now(), input.ExpiresAt, chat.Queue))
 }

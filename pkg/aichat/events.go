@@ -63,13 +63,13 @@ func WriteEventStream(writer *SSEWriter, events <-chan api.Event, options EventS
 		return stream.fail(err)
 	}
 	for event := range events {
+		if options.onTerminal != nil && (event.Kind == api.EventResult || event.Kind == api.EventError || event.Kind == api.EventInterrupted) {
+			options.onTerminal(event)
+		}
 		if err := stream.event(event); err != nil {
 			return stream.fail(err)
 		}
 		if stream.terminal {
-			if options.onTerminal != nil {
-				options.onTerminal(event)
-			}
 			return stream.finish()
 		}
 	}

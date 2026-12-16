@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
@@ -10,15 +11,76 @@ import (
 
 type promptSteerer struct {
 	interruptProviderStub
-	input string
+	input   string
+	started chan struct{}
+	release chan struct{}
 }
 
 func (p *promptSteerer) Steer(_ context.Context, spec api.Spec) error {
 	p.input = spec.Prompt.User
+	if p.started != nil {
+		close(p.started)
+		<-p.release
+	}
 	return nil
 }
 
 var _ = Describe("Explicit prompt delivery", func() {
+	It("finishes an in-flight promotion before reporting discarded prompts", func(ctx SpecContext) {
+		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
+		p := &promptSteerer{started: make(chan struct{}), release: make(chan struct{})}
+		c.provider = p
+		c.turnContext = ctx
+		c.state.TurnID = "run:1"
+		c.state.Status = "running"
+		c.state.Capabilities = ChatCapabilities{Steer: true, FollowUp: true, Interrupt: true}
+		for _, id := range []string{"promote", "discard"} {
+			_, err := c.send(ctx, ChatMessageRequest{MessageID: id, Text: id, Delivery: "queue"})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		promoted := make(chan ChatMessageResponse, 1)
+		go func() {
+			defer GinkgoRecover()
+			res, err := c.send(ctx, ChatMessageRequest{MessageID: "promote", Delivery: "steer", ExpectedTurnID: "run:1"})
+			Expect(err).NotTo(HaveOccurred())
+			promoted <- res
+		}()
+		Eventually(p.started).Should(BeClosed())
+		stopped := make(chan ChatInterruptResponse, 1)
+		go func() {
+			defer GinkgoRecover()
+			res, err := c.interrupt(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			stopped <- res
+		}()
+		Consistently(stopped, 50*time.Millisecond).ShouldNot(Receive())
+		close(p.release)
+		Eventually(promoted).Should(Receive(HaveField("Status", "steered")))
+		Eventually(stopped).Should(Receive(HaveField("DiscardedMessageIDs", []string{"discard"})))
+	})
+	It("keeps waiting after a cancelled or expired idle wake", func(ctx SpecContext) {
+		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
+		c.state.Capabilities.FollowUp = true
+		c.wake <- struct{}{}
+		result := make(chan ChatQueuedMessage, 1)
+		go func() {
+			msg, err := c.waitForMessage(ctx, PromptRunSummary{})
+			if err == nil {
+				result <- msg
+			}
+			close(result)
+		}()
+		Eventually(c.wake).Should(BeEmpty())
+		expired := time.Now().Add(-time.Minute)
+		c.mu.Lock()
+		c.queue = []ChatQueuedMessage{{MessageID: "expired", ExpiresAt: &expired}}
+		c.mu.Unlock()
+		c.wake <- struct{}{}
+		Eventually(c.wake).Should(BeEmpty())
+		_, err := c.send(ctx, ChatMessageRequest{MessageID: "next", Text: "Continue", Delivery: "queue"})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(result).Should(Receive(HaveField("MessageID", "next")))
+	})
 	It("promotes a queued prompt by id into the same running turn", func(ctx SpecContext) {
 		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
 		provider := &promptSteerer{}

@@ -48,6 +48,10 @@ curl -X POST "$BASE/api/v1/sessions/$SESSION/message?view=chat" -H 'Content-Type
 
 Use a unique `messageId` per message. To remove it, send `{"delivery":"cancel","messageId":"review-1"}`. To steer, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
 
+Retries with the same ID, text, files and context keep the original settings and deadline while the prompt is pending. A startup failure leaves it queued for the next successful turn. After provider output or a successful steering acknowledgment, Captain records acceptance before updating the transcript. A later turn can finish that write without sending the prompt again.
+
+For database-backed chat, migrate each database before enabling queue endpoints. Stop older queue writers before migration. The migration moves queued payloads into `captain_queued_prompts`, separate from approvals and ordinary session requests. Chat-state polling only reads the queue. Expiry limits delivery and does not delete stored content. A rollback to a server without queue support leaves these prompts stored until a compatible server resumes delivery.
+
 ## Estimated tool cost
 
 In a session's transcript, open the three-dot menu and enable **Show estimated tool cost**. It is off by default. Each tool's summary line shows a compact estimated USD amount and its cache-read token delta when nonzero, such as `+8k` tokens. Hover the cache-read indicator for the exact count. Expand the tool row to see its token usage, reasoning tokens when available, and cache reads and writes in a footer beneath the details.

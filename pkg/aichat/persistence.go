@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 )
 
@@ -82,6 +83,8 @@ func newAssistantMessageBuilder(options assistantMessageBuilderOptions) (*assist
 // which thread and turn it belongs to, which model produced it (for pricing),
 // and where to record the resulting costs for the finish part.
 type persistedEventOptions struct {
+	onAccepted       func(UIMessage) error
+	active           *activeTurn
 	Request          ChatRequest
 	TurnID           string
 	Model            api.Model
@@ -123,6 +126,20 @@ func (s *Service) persistedEvents(ctx context.Context, options persistedEventOpt
 		}
 		persisted := false
 		for event := range source {
+			if options.onAccepted != nil {
+				if event.Kind == api.EventError {
+					sendEvent(ctx, out, event)
+					return
+				}
+				if ai.IsCommittingEvent(event.Kind) || event.Kind == api.EventInterrupted {
+					if err := options.onAccepted(request.Messages[len(request.Messages)-1]); err != nil {
+						sendEvent(ctx, out, api.Event{Kind: api.EventError, Error: err.Error()})
+						return
+					}
+					options.active.awaitingReceipt.Store(false)
+					options.onAccepted = nil
+				}
+			}
 			if err := builder.apply(event); err != nil {
 				sendEvent(ctx, out, api.Event{Kind: api.EventError, Error: err.Error(), Model: event.Model})
 				return
@@ -147,6 +164,10 @@ func (s *Service) persistedEvents(ctx context.Context, options persistedEventOpt
 			if terminal {
 				return
 			}
+		}
+		if options.onAccepted != nil {
+			sendEvent(ctx, out, api.Event{Kind: api.EventError, Error: "provider closed before accepting queued prompt"})
+			return
 		}
 		if !persisted && len(builder.message.Parts) > 0 {
 			if err := s.persistAssistantMessage(ctx, request.ThreadID, builder); err != nil {
@@ -200,6 +221,23 @@ func (s *Service) persistCompletedTurn(
 ) error {
 	if len(builder.message.Parts) == 0 {
 		return fmt.Errorf("completed assistant turn has no message parts")
+	}
+	if options.Request.SendNow && options.Request.Trigger == "submit-message" && event.Kind == api.EventResult && event.Success && event.ToolApproval == nil {
+		var calls []abandonedCall
+		for _, message := range options.Request.Messages {
+			for _, part := range message.Parts {
+				if message.Role == "assistant" && part.abandonable() {
+					calls = append(calls, abandonedCall{message.ID, part.ToolCallID})
+				}
+			}
+		}
+		if len(calls) > 0 {
+			data, err := json.Marshal(calls)
+			if err != nil {
+				return err
+			}
+			builder.message.Parts = append(builder.message.Parts, UIPart{Type: "data-abandoned-tools", Data: data})
+		}
 	}
 	if committer, ok := options.Execution.(TerminalExecution); ok && isExecutionTerminalEvent(event) {
 		if err := committer.CommitTerminal(ctx, TerminalCommit{

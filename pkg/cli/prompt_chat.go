@@ -269,46 +269,38 @@ func (c *chatSession) runTurn(baseCtx context.Context, req ai.Request) (chatTurn
 }
 
 func (c *chatSession) waitForMessage(ctx context.Context, summary PromptRunSummary) (ChatQueuedMessage, error) {
-	c.delivery.Lock()
-	c.mu.Lock()
-	c.delivery.Unlock()
-	c.queue = slices.DeleteFunc(c.queue, func(msg ChatQueuedMessage) bool { return msg.Expired(time.Now()) })
-	c.state.Queued = slices.Clone(c.queue)
-	if len(c.queue) > 0 {
-		message := c.popQueueLocked()
-		state := c.stateCopyLocked()
-		c.mu.Unlock()
-		c.stream.setChatState(state)
-		return message, nil
-	}
-	if !c.state.Capabilities.FollowUp {
-		c.mu.Unlock()
-		return ChatQueuedMessage{}, errChatIdle
-	}
-	c.state.Status = "idle"
-	c.state.Summary = &summary
-	state := c.stateCopyLocked()
-	c.mu.Unlock()
-	c.stream.setChatState(state)
-
 	timer := time.NewTimer(chatIdleTimeout)
 	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ChatQueuedMessage{}, ctx.Err()
-	case <-timer.C:
-		return ChatQueuedMessage{}, errChatIdle
-	case <-c.wake:
+	for {
+		c.delivery.Lock()
 		c.mu.Lock()
-		if len(c.queue) == 0 {
+		c.delivery.Unlock()
+		now := time.Now()
+		c.queue = slices.DeleteFunc(c.queue, func(msg ChatQueuedMessage) bool { return msg.Expired(now) })
+		c.state.Queued = slices.Clone(c.queue)
+		if len(c.queue) > 0 {
+			message := c.popQueueLocked()
+			state := c.stateCopyLocked()
 			c.mu.Unlock()
-			return ChatQueuedMessage{}, fmt.Errorf("chat wake without a queued message")
+			c.stream.setChatState(state)
+			return message, nil
 		}
-		message := c.popQueueLocked()
+		if !c.state.Capabilities.FollowUp {
+			c.mu.Unlock()
+			return ChatQueuedMessage{}, errChatIdle
+		}
+		c.state.Status = "idle"
+		c.state.Summary = &summary
 		state := c.stateCopyLocked()
 		c.mu.Unlock()
 		c.stream.setChatState(state)
-		return message, nil
+		select {
+		case <-ctx.Done():
+			return ChatQueuedMessage{}, ctx.Err()
+		case <-timer.C:
+			return ChatQueuedMessage{}, errChatIdle
+		case <-c.wake:
+		}
 	}
 }
 
@@ -399,6 +391,8 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 }
 
 func (c *chatSession) interrupt(ctx context.Context) (ChatInterruptResponse, error) {
+	c.delivery.Lock()
+	defer c.delivery.Unlock()
 	c.mu.Lock()
 	if c.terminal || c.state.Status != "running" || !c.state.Capabilities.Interrupt {
 		c.mu.Unlock()
