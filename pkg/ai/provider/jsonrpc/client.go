@@ -155,7 +155,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	select {
 	case resp := <-ch:
 		if resp.Error != nil {
-			return nil, fmt.Errorf("jsonrpc %q: error %d: %s", method, resp.Error.Code, resp.Error.Message)
+			return nil, fmt.Errorf("jsonrpc %q: error %d: %w", method, resp.Error.Code, resp.Error)
 		}
 		return resp.Result, nil
 	case <-ctx.Done():

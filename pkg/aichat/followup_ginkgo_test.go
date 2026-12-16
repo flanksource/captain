@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -29,6 +30,12 @@ type steeringChatProvider struct {
 
 func (p *steeringChatProvider) Steer(ctx context.Context, spec api.Spec) error {
 	p.received <- spec.Prompt.User
+	switch spec.Prompt.User {
+	case "unconfirmed":
+		return io.ErrUnexpectedEOF
+	case "between":
+		return api.ErrNoActiveTurn
+	}
 	if spec.Prompt.User == "late" {
 		<-ctx.Done()
 		return ctx.Err()
@@ -90,7 +97,7 @@ var _ = Describe("Session prompt delivery", func() {
 		thread, err := store.Create(ctx, "Review")
 		Expect(err).NotTo(HaveOccurred())
 		started := make(chan chan api.Event, 4)
-		provider := &steeringChatProvider{&fakeStreamingProvider{}, make(chan string, 4)}
+		provider := &steeringChatProvider{&fakeStreamingProvider{}, make(chan string, 8)}
 		provider.interrupt = func(context.Context) error { return errors.New("interrupt rejected") }
 		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
 			ch := make(chan api.Event, 1)
@@ -114,6 +121,22 @@ var _ = Describe("Session prompt delivery", func() {
 			handler.ServeHTTP(out, requestJSON(http.MethodPost, "/api/chat/sessions/"+thread.ID+"/message", map[string]string{"messageId": id, "text": id, "delivery": delivery, "expectedTurnId": turn}))
 			return out.Code
 		}
+		Eventually(func() string {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "/api/chat/sessions/"+thread.ID+"/chat", nil))
+			return out.Body.String()
+		}).Should(ContainSubstring(`"steer":true`))
+		Expect(send("stale", "", "previous")).To(Equal(202))
+		Expect(send("stale", "cancel", "")).To(Equal(202))
+		Expect(send("unconfirmed", "", "")).To(Equal(http.StatusBadGateway))
+		Expect(provider.received).To(Receive(Equal("unconfirmed")))
+		Expect(send("unconfirmed", "cancel", "")).To(Equal(409))
+		Expect(send("automatic", "", "initial")).To(Equal(202))
+		Expect(provider.received).To(Receive(Equal("automatic")))
+		Expect(send("automatic", "", "initial")).To(Equal(409))
+		Expect(send("between", "", "initial")).To(Equal(202))
+		Expect(provider.received).To(Receive(Equal("between")))
+		Expect(send("between", "cancel", "")).To(Equal(202))
 		for _, id := range []string{"change", "first", "first", "remove", "second"} {
 			Expect(send(id, "queue", "")).To(Equal(202))
 		}
@@ -157,6 +180,6 @@ var _ = Describe("Session prompt delivery", func() {
 				}
 			}
 			return ids
-		}).Should(Equal([]string{"initial", "change", "first", "second"}))
+		}).Should(Equal([]string{"initial", "automatic", "change", "first", "second"}))
 	})
 })

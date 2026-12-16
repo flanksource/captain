@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"net/http"
 	"path/filepath"
 	"time"
 
@@ -89,7 +88,7 @@ var _ = Describe("prompt chat lifecycle", func() {
 		Expect(chat.provider).To(BeNil())
 		Expect(chat.state.Turn).To(BeZero())
 	})
-	It("owns the provider session it continues while it is still starting", func() {
+	It("owns the continuing provider session and queues follow-ups while starting", func() {
 		const providerID = "continued-provider-session"
 		rendered := claudeAgentRender("")
 		rendered.Input.SessionID = providerID
@@ -101,8 +100,10 @@ var _ = Describe("prompt chat lifecycle", func() {
 		owner, ok := chats.getSession(providerID)
 		Expect(ok).To(BeTrue())
 		Expect(owner).To(BeIdenticalTo(chat))
-		_, err := owner.send(context.Background(), ChatMessageRequest{Text: "second"})
-		Expect(chatErrorStatus(err)).To(Equal(http.StatusConflict))
+		response, err := owner.send(context.Background(), ChatMessageRequest{Text: "second", MessageID: "follow-up"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Status).To(Equal("queued"))
+		Expect(chat.queue).To(Equal([]ChatQueuedMessage{{MessageID: "follow-up", Text: "second"}}))
 		chats.finish(chat)
 		_, ok = chats.getSession(providerID)
 		Expect(ok).To(BeFalse())

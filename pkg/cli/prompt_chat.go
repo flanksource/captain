@@ -343,22 +343,9 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 	status := c.state.Status
 	capabilities := c.state.Capabilities
 	provider := c.provider
-	if status == "starting" || status == "interrupting" || status == "stopping" {
+	if status == "interrupting" || status == "stopping" {
 		c.mu.Unlock()
 		return ChatMessageResponse{}, newChatError(http.StatusConflict, "run is not ready for a message")
-	}
-	if status == "running" && capabilities.Steer && request.Delivery == "" {
-		c.mu.Unlock()
-		req := c.followUpRequest(c.rendered.Input, text)
-		if err := (chat.Steering{Provider: provider, Input: req, ExpiresAt: chat.Deadline(time.Now(), request.ExpiresAt, chat.Steer)}).Send(ctx); err != nil {
-			return ChatMessageResponse{}, err
-		}
-		c.publishUser(message)
-		return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "steered", Capabilities: capabilities}, nil
-	}
-	if !capabilities.FollowUp {
-		c.mu.Unlock()
-		return ChatMessageResponse{}, newChatError(http.StatusConflict, "active provider cannot accept follow-up messages")
 	}
 	for _, queued := range c.queue {
 		if queued.MessageID == messageID {
@@ -368,6 +355,30 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 			}
 			return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "queued", Capabilities: capabilities}, nil
 		}
+	}
+	if status == "running" && capabilities.Steer && request.Delivery == "" &&
+		(request.ExpectedTurnID == "" || request.ExpectedTurnID == c.state.TurnID) &&
+		(c.turnContext == nil || c.turnContext.Err() == nil) {
+		c.mu.Unlock()
+		req := c.followUpRequest(c.rendered.Input, text)
+		err := (chat.Steering{Provider: provider, Input: req, ExpiresAt: chat.Deadline(time.Now(), request.ExpiresAt, chat.Steer)}).Send(ctx)
+		if err == nil {
+			c.publishUser(message)
+			return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "steered", Capabilities: capabilities}, nil
+		}
+		if !errors.Is(err, api.ErrNoActiveTurn) {
+			return ChatMessageResponse{}, err
+		}
+		c.mu.Lock()
+		status = c.state.Status
+		if c.terminal || status == "interrupting" || status == "stopping" || message.Expired(time.Now()) {
+			c.mu.Unlock()
+			return ChatMessageResponse{}, newChatError(http.StatusConflict, "run cannot accept this message")
+		}
+	}
+	if !capabilities.FollowUp {
+		c.mu.Unlock()
+		return ChatMessageResponse{}, newChatError(http.StatusConflict, "active provider cannot accept follow-up messages")
 	}
 	c.queue = append(c.queue, message)
 	c.state.Queued = append([]ChatQueuedMessage(nil), c.queue...)
