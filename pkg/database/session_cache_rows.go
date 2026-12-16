@@ -54,7 +54,7 @@ func (db *DB) ListSessionCacheRows(ctx context.Context, filter SessionListFilter
 		}
 	}
 	for i := range rows {
-		rows[i].Activity = rows[i].ActivityAt
+		rows[i].prepare()
 	}
 	return rows, next, nil
 }
@@ -74,7 +74,7 @@ func (db *DB) SessionCacheRowByID(ctx context.Context, id uuid.UUID, filter Sess
 	if len(rows) == 0 {
 		return SessionCacheRow{}, false, nil
 	}
-	rows[0].Activity = rows[0].ActivityAt
+	rows[0].prepare()
 	return rows[0], true, nil
 }
 
@@ -89,4 +89,10 @@ func (db *DB) CountSessionSummaries(ctx context.Context, filter SessionListFilte
 		return 0, fmt.Errorf("count Captain session summaries: %w", err)
 	}
 	return total, nil
+}
+
+func (r *SessionCacheRow) prepare() {
+	r.Activity = r.ActivityAt
+	r.resolveTitle()
+	r.SearchText += " " + *r.Title
 }

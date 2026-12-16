@@ -141,13 +141,18 @@ func liveDeliveryTarget(ctx context.Context, item SessionGetItem) (deliver.Targe
 			return processDeliveryTarget(ctx, item, *process)
 		}
 	}
-	live, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Full: true})
+	live, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: source, All: true, Full: true})
 	if err != nil {
 		return deliver.Target{}, err
 	}
 	var record *SessionRecord
 	for i := range live.Sessions {
 		candidate := &live.Sessions[i]
+		if source == "codex" && candidate.Live != nil && candidate.Live.PID == 0 &&
+			candidate.Key == item.CaptainID && candidate.ID == item.ProviderSessionID &&
+			candidate.Live.Environment[deliver.EnvCodexHome] != "" {
+			return deliver.Target{Source: source, SessionID: candidate.ID, Environment: candidate.Live.Environment}, nil
+		}
 		if candidate.Live != nil && candidate.Live.PID > 0 &&
 			(candidate.Key == item.CaptainID || (item.ProviderSessionID != "" && candidate.Live.SessionID == item.ProviderSessionID)) {
 			record = candidate

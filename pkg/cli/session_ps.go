@@ -270,7 +270,7 @@ func psRecordID(proc agentProcess) string {
 func applyLiveProcess(record *SessionRecord, proc agentProcess) {
 	record.Live = proc.wire()
 	record.Name = firstNonEmpty(proc.Name, record.Name)
-	record.Title = firstNonEmpty(record.Name, proc.Title, record.Title)
+	record.Title = firstNonEmpty(record.Title, record.Name, proc.Title)
 	if record.CWD == "" {
 		record.CWD = proc.CWD
 	}

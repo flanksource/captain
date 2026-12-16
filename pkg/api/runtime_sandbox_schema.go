@@ -82,7 +82,7 @@ func applyRuntimeSandboxPresentation(field map[string]any, path string, p *Model
 		// Anthropic API mode does not. This was a "claude-" string prefix on the
 		// composite id, the one test here that would have failed silently rather
 		// than at compile time under a rename.
-		if p == Anthropic && mode != ModeAPI {
+		if (p == Anthropic || p == SubQ) && mode != ModeAPI {
 			values = []SandboxNetworkAccess{
 				SandboxNetworkDisabled, SandboxNetworkRestricted, SandboxNetworkUnrestricted,
 			}

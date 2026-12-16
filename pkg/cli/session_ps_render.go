@@ -193,7 +193,7 @@ func psTitle(r PSRow) string {
 	if r.Live != nil && r.Live.Surface != nil {
 		pane = r.Live.Surface.Title
 	}
-	return firstNonEmpty(r.Name, r.Title, pane, r.Slug)
+	return firstNonEmpty(r.Title, r.Name, pane, r.Slug)
 }
 
 func psSourceText(source string) api.Text {

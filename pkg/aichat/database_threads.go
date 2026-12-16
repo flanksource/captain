@@ -133,6 +133,7 @@ func (s *DatabaseThreadStore) getSession(ctx context.Context, overview database.
 	if err != nil {
 		return nil, err
 	}
+	result.Session.Title = overview.DisplayTitle()
 	return result.Session, nil
 }
 
@@ -330,7 +331,7 @@ func threadSummaryFromOverview(overview database.SessionOverview) (*Thread, erro
 	// Summaries intentionally carry no transcript. GET /sessions/{id} is the
 	// only hydration path, keeping the picker bounded as threads grow.
 	return &Thread{
-		ID: overview.ID.String(), Title: stringPointer(overview.Title), Revision: overview.StateVersion,
+		ID: overview.ID.String(), Title: overview.DisplayTitle(), Revision: overview.StateVersion,
 		CreatedAt: overview.CreatedAt, UpdatedAt: overview.UpdatedAt,
 		Runtime: runtime, ForkedFrom: forkedFrom,
 		Messages: nil, TotalInputTokens: int(overview.InputTokens), TotalOutputTokens: int(overview.OutputTokens),

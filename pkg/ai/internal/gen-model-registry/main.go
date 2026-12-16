@@ -478,6 +478,10 @@ func providerRank(provider string) int {
 		return 2
 	case "deepseek":
 		return 3
+	case "subq":
+		return 4
+	case "jev":
+		return 5
 	default:
 		return 100
 	}

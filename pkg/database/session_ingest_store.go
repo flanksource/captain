@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/session"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -358,6 +359,20 @@ type sessionProjection struct {
 // differing: an unconditional UPDATE still mints a new row version, fires the
 // row triggers, and rewrites the TOASTed metadata even when nothing changed.
 func (db *DB) projectSessionColumns(ctx context.Context, id uuid.UUID, input IngestSessionInput) error {
+	title := strings.TrimSpace(input.Title)
+	source := SessionTitleAI
+	if name, _ := input.Metadata["name"].(string); strings.TrimSpace(name) != "" {
+		title, source = name, SessionTitleNative
+	} else if title == session.DeriveTitle(input.InitialPrompt) {
+		source = SessionTitleDerived
+	} else if input.Source == "codex" {
+		source = SessionTitleNative
+	}
+	if title != "" {
+		if err := db.writeTitle(ctx, SetSessionTitleInput{ID: id, Title: title, Source: source}); err != nil {
+			return err
+		}
+	}
 	projections := sessionProjections(input)
 	if len(projections) == 0 {
 		return nil
@@ -385,7 +400,7 @@ func sessionProjections(input IngestSessionInput) []sessionProjection {
 	var projections []sessionProjection
 	for _, text := range []struct{ column, value string }{
 		{"path", input.Path}, {"project", input.Project}, {"cwd", normalizeCWD(input.CWD)},
-		{"title", input.Title}, {"initial_prompt", input.InitialPrompt}, {"slug", input.Slug},
+		{"initial_prompt", input.InitialPrompt}, {"slug", input.Slug},
 		{"agent_type", input.AgentType}, {"description", input.Description}, {"cli_version", input.CLIVersion},
 	} {
 		if trimmed := strings.TrimSpace(text.value); trimmed != "" {

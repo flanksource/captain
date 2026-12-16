@@ -141,6 +141,8 @@ var _ = Describe("ps session discovery", func() {
 		row := PSRow{SessionRecord{Title: "Real title", Slug: "slug", Live: &SessionLiveWire{Surface: &CmuxSurface{Title: "pane"}}}}
 		Expect(psTitle(row)).To(Equal("Real title"))
 		row.Name = "My rename"
+		Expect(psTitle(row)).To(Equal("Real title"))
+		row.Title = ""
 		Expect(psTitle(row)).To(Equal("My rename"))
 	})
 })

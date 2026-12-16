@@ -602,11 +602,12 @@ func codexUseToMessageBody(u history.ToolUse) Message {
 			State:      ToolStateInputAvailable,
 			Input:      marshalInput(u.Input),
 		}
-		if u.Response != "" {
-			if out, err := json.Marshal(u.Response); err == nil {
-				part.Output = out
-			}
+		// A single exec output settles all its invocations, but only one owns the text.
+		if u.Response != "" || (!u.Provisional && (u.RecordType == "response_item.custom_tool_call" || u.RecordType == "response_item.function_call")) {
 			part.State = ToolStateOutputAvailable
+		}
+		if u.Response != "" {
+			part.Output, _ = json.Marshal(u.Response)
 		}
 		return Message{ID: id, Role: "assistant", Parts: []Part{part}, TurnID: u.TurnID, Provenance: prov, AgentID: agentID}
 	}

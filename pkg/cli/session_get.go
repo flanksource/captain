@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/flanksource/captain/pkg/session/load"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	sessiontranscript "github.com/flanksource/captain/pkg/session/transcript"
 	"github.com/flanksource/clicky"
 	clickyapi "github.com/flanksource/clicky/api"
@@ -246,10 +247,20 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 	if detail.ProviderSessionID == "" {
 		detail.ProviderSessionID = item.ProviderSessionID
 	}
-	if err := detail.RefreshCodexTitle(); err != nil {
-		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
+	detail.Title = item.Summary.Title
+	if cache := SessionCacheFromContext(ctx); cache != nil {
+		row, err := cache.Row(ctx, overview.ID)
+		if err == nil {
+			detail.Title = *row.Title
+		} else if !errors.Is(err, sessioncache.ErrNotFound) {
+			return SessionGetItem{}, err
+		}
+	} else if session.DecodeMetadata(overview.Metadata).TitleSource != string(database.SessionTitleUser) {
+		if err := detail.RefreshCodexTitle(); err != nil {
+			return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
+		}
 	}
-	item.Summary.Title = firstNonEmpty(detail.Title, item.Summary.Title)
+	item.Summary.Title = detail.Title
 	if err := mergeHookState(detail, hookStore); err != nil {
 		return SessionGetItem{}, err
 	}

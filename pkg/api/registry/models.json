@@ -1631,6 +1631,36 @@
     "priority": 1
   },
   {
+    "id": "subq-savant-latest",
+    "provider": "subq",
+    "family": "savant",
+    "version": "latest",
+    "label": "SubQ Savant",
+    "reasoning": true,
+    "contextWindow": 4000000,
+    "cost": {
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01
+    },
+    "inputMediaTypes": [
+      "image/*"
+    ],
+    "preferred": true,
+    "availability": [
+      "cli"
+    ],
+    "supportedEfforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "defaultEffort": "high",
+    "aliases": [
+      "subq"
+    ]
+  },
+  {
     "id": "jev-latest",
     "provider": "jev",
     "family": "jev",

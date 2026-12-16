@@ -129,7 +129,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	writeBack := &collection.WriteBack{FlushInterval: writeBackInterval}
 	rows, err := collection.New(ctx, collection.Options[database.SessionCacheRow]{
-		Namespace: opts.Namespace + ":rows", ID: func(r database.SessionCacheRow) string { return r.ID.String() },
+		Namespace: opts.Namespace + ":rows:v2", ID: func(r database.SessionCacheRow) string { return r.ID.String() },
 		Ref:        collection.Ref(rowReference),
 		Prewarm:    collection.Prewarm{Since: time.Hour, Bytes: snapshots.Target / 10, ExplicitTouches: true},
 		SourceMany: s.readRows,
@@ -144,7 +144,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		return nil, fmt.Errorf("session cache rows: %w", err)
 	}
 	views, err := collection.New(ctx, collection.Options[View]{
-		Namespace: opts.Namespace + ":metadata:v4", ID: func(v View) string { return v.ID },
+		Namespace: opts.Namespace + ":metadata:v5", ID: func(v View) string { return v.ID },
 		Store: opts.Store, TTL: viewsTTL, OnError: opts.OnError, WriteBack: writeBack,
 		Memory: viewMemory,
 		Source: func(ctx context.Context, k collection.Key) (View, error) {
@@ -160,6 +160,15 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 				return View{}, fmt.Errorf("session cache: view %s has no metadata", id)
 			}
 			metadata := *view.Detail
+			if !s.scoped {
+				row, found, err := s.rows.Lookup(ctx, k)
+				if err != nil {
+					return View{}, err
+				}
+				if found && row.Title != nil {
+					metadata.Title = *row.Title
+				}
+			}
 			metadata.Messages = nil
 			metadata.Events = nil
 			metadata.Turns = session.TurnSummaries(metadata.Turns)
@@ -324,9 +333,17 @@ func CompareListOrder(a, b database.SessionCacheRow) int {
 func (s *Service) Refresh(ctx context.Context, ids ...uuid.UUID) error {
 
 	var rowKeys, viewKeys []collection.Key
+	previous := make(map[string]string, len(ids))
 	for _, id := range ids {
 		key := collection.Key{ID: id.String()}
 		if !s.scoped {
+			row, ok, err := s.rows.Lookup(ctx, key)
+			if err != nil {
+				return err
+			}
+			if ok && row.Title != nil {
+				previous[key.ID] = *row.Title
+			}
 			rowKeys = append(rowKeys, key)
 		}
 		if _, err := s.viewed.Get(ctx, key.ID); err == nil {
@@ -346,16 +363,36 @@ func (s *Service) Refresh(ctx context.Context, ids ...uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	return s.publish(ctx, ids)
+	return s.publish(ctx, ids, previous)
 }
 
 func (s *Service) Changes() clickycache.ChangeFeed { return s.changes }
 
-func (s *Service) publish(ctx context.Context, ids []uuid.UUID) error {
+func (s *Service) publish(ctx context.Context, ids []uuid.UUID, previous map[string]string) error {
 	for batch := range slices.Chunk(ids, 256) {
 		events := make([]clickycache.Change, 0, len(batch))
 		for _, id := range batch {
-			events = append(events, clickycache.Change{Key: "/" + id.String(), Kind: clickycache.Updated, At: time.Now()})
+			event := clickycache.Change{Key: "/" + id.String(), Kind: clickycache.Updated, At: time.Now()}
+			if !s.scoped {
+				row, found, err := s.rows.Lookup(ctx, collection.Key{ID: id.String()})
+				if err != nil {
+					return err
+				}
+				if found && row.Title != nil && previous[id.String()] != *row.Title {
+					data, err := json.Marshal(map[string]string{"title": *row.Title})
+					if err != nil {
+						return err
+					}
+					payload := json.RawMessage(data)
+					event.Data = &payload
+					if previous[id.String()] != "" {
+						if err := s.Touch(ctx, id); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			events = append(events, event)
 		}
 		if err := s.changes.Store.AppendChanges(ctx, clickycache.ChangeBatch{Key: s.changes.Key, Limit: 4096, Events: events}); err != nil {
 			return err

@@ -156,5 +156,5 @@ func (s *Service) resync(ctx context.Context) error {
 	if err := s.views.Refresh(ctx, viewKeys(viewed)...); err != nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("session cache view resync: %w", err)
 	}
-	return s.publish(ctx, viewed)
+	return s.publish(ctx, viewed, nil)
 }
