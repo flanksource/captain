@@ -2,6 +2,7 @@ package aichat_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,6 +58,11 @@ var _ = Describe("Durable prompt delivery", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return len(stored.Messages)
 		}).Should(Equal(4))
+		Eventually(func() string {
+			state := httptest.NewRecorder()
+			h.ServeHTTP(state, httptest.NewRequest(http.MethodGet, "/api/chat/sessions/"+thread.ID+"/chat", nil))
+			return state.Body.String()
+		}).Should(ContainSubstring(`"status":"idle"`))
 		Expect(provider.specs).To(HaveLen(2))
 	})
 	It("retries a failed provider start after restart and repairs accepted history without resending", func(ctx SpecContext) {
@@ -84,12 +90,11 @@ var _ = Describe("Durable prompt delivery", func() {
 			return h
 		}
 		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) {
-			ch := make(chan api.Event, 1)
-			event := api.Event{Kind: api.EventResult, Success: true, Model: "test-model"}
 			if len(provider.specs) == 2 {
-				event = api.Event{Kind: api.EventError, Error: "startup rejected"}
+				return nil, errors.New("startup rejected")
 			}
-			ch <- event
+			ch := make(chan api.Event, 1)
+			ch <- api.Event{Kind: api.EventResult, Success: true, Model: "test-model"}
 			close(ch)
 			return ch, nil
 		}
@@ -162,8 +167,8 @@ var _ = Describe("Durable prompt delivery", func() {
 		call("remove", "queue", until)
 		reopened, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(reopened.Close()).To(Succeed())
-		Expect(db.Transaction(ctx, func(tx *database.DB) error {
+		DeferCleanup(reopened.Close)
+		Expect(reopened.Transaction(ctx, func(tx *database.DB) error {
 			if err := tx.Gorm().Exec("SET TRANSACTION READ ONLY").Error; err != nil {
 				return err
 			}
@@ -173,6 +178,17 @@ var _ = Describe("Durable prompt delivery", func() {
 		})).To(Succeed())
 		Expect(call("", "", time.Time{})).To(ContainSubstring("remove"))
 		call("remove", "cancel", until)
+		call("unknown", "queue", until)
+		attempts, err := db.PendingPrompts(ctx, uuid.MustParse(thread.ID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attempts).To(HaveLen(1))
+		claim, err := db.ClaimPrompt(ctx, attempts[0])
+		Expect(err).NotTo(HaveOccurred())
+		attempts[0].State = "unresolved"
+		Expect(claim.Commit(attempts[0])).To(Succeed())
+		Expect(call("", "", time.Time{})).To(ContainSubstring(`"unresolved":["unknown"]`))
+		_, err = db.ClaimPrompt(ctx, attempts[0])
+		Expect(err).To(MatchError(database.ErrTurnRequestConflict))
 		call("short", "queue", time.Now().Add(250*time.Millisecond))
 		Eventually(func() string { return call("", "", time.Time{}) }).ShouldNot(ContainSubstring("short"))
 		requests, err := db.ListTurnRequests(ctx, database.TurnRequestFilter{SessionID: uuid.MustParse(thread.ID)})
@@ -197,10 +213,10 @@ var _ = Describe("Durable prompt delivery", func() {
 		Expect(err).NotTo(HaveOccurred())
 		row.State = database.PromptAccepted
 		Expect(owner.Commit(row)).To(Succeed())
-		Expect(db.ChangePrompt(ctx, row)).To(MatchError(database.ErrTurnRequestConflict))
+		Expect(db.ChangePrompt(ctx, row, database.TurnRequestStatePending)).To(MatchError(database.ErrTurnRequestConflict))
 		row.Version++
 		row.State = database.TurnRequestStateDelivered
-		Expect(db.ChangePrompt(ctx, row)).To(Succeed())
+		Expect(db.ChangePrompt(ctx, row, database.PromptAccepted)).To(Succeed())
 		Expect(call("", "", time.Time{})).NotTo(ContainSubstring("deliver"))
 	})
 })

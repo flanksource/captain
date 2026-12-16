@@ -136,6 +136,8 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 type chatOutcome struct {
 	alreadyRecorded bool
 	expiresAt       *time.Time
+	onDispatch      func(UIMessage) error
+	streamStarted   bool
 	onAccepted      func(UIMessage) error
 	success         bool
 }
@@ -321,6 +323,9 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 		defer s.unregisterActiveTurn(chat.ThreadID, active)
 	}
 	if deadline != nil {
+		if err := out.onDispatch(chat.Messages[len(chat.Messages)-1]); err != nil {
+			return err
+		}
 		if !deadline.Stop() || !time.Now().Before(*out.expiresAt) {
 			return context.DeadlineExceeded
 		}
@@ -331,6 +336,7 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	if err != nil {
 		return RequestError(http.StatusBadGateway, err.Error())
 	}
+	out.streamStarted = true
 	runtime := func() api.Model { return providerRuntime(provider, config.Model) }
 	terminalMetadata := terminalMetadataContext{
 		CaptainSessionID:  config.CaptainSessionID,
@@ -494,6 +500,11 @@ func bindAuthoritativeHistory(request *ChatRequest, thread *Thread) error {
 		request.Messages = append(append([]UIMessage(nil), thread.Messages...), incoming)
 	case "regenerate-message":
 		request.Messages = append([]UIMessage(nil), thread.Messages[:len(thread.Messages)-1]...)
+		for _, part := range thread.Messages[len(thread.Messages)-1].Parts {
+			if part.Type == "data-abandoned-tools" {
+				request.abandonmentMarkers = append(request.abandonmentMarkers, part)
+			}
+		}
 	}
 	return nil
 }

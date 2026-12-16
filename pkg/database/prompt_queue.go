@@ -16,6 +16,7 @@ import (
 const (
 	TurnRequestStateDelivered TurnRequestState = "delivered"
 	PromptAccepted            TurnRequestState = "accepted"
+	PromptUnresolved          TurnRequestState = "unresolved"
 	promptTable                                = "captain_queued_prompts"
 	promptColumns                              = "id, session_id, turn_id, state, idempotency_key, request, expires_at, created_at, version"
 )
@@ -68,16 +69,22 @@ func (db *DB) PendingPrompts(ctx context.Context, sessionID uuid.UUID) ([]TurnRe
 	return result, nil
 }
 
-// ExpirePrompts runs only on writes. A delivery owner holds the row lock until
-// provider startup finishes, even if the deadline passes during that call.
+func (db *DB) UnresolvedPrompts(ctx context.Context, sessionID uuid.UUID) ([]string, error) {
+	var ids []string
+	err := db.gorm.WithContext(ctx).Raw(`SELECT request->'messages'->0->>'id'
+		FROM captain_queued_prompts WHERE session_id=? AND state='unresolved' ORDER BY created_at,id`, sessionID).Scan(&ids).Error
+	return ids, err
+}
+
+// ExpirePrompts skips locked setup and never expires unresolved sends.
 func (db *DB) ExpirePrompts(ctx context.Context, sessionID uuid.UUID) error {
 	return db.gorm.WithContext(ctx).Exec(`UPDATE captain_queued_prompts SET state='expired', version=version+1
 		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE session_id=? AND state='pending'
 			AND expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED)`, sessionID).Error
 }
 
-// A claim lives only as long as its database transaction. Disconnect rolls
-// back the lock without leaving a committed owner for another worker to clear.
+// Setup holds a transaction lock. Commit PromptUnresolved before dispatch so
+// losing the worker after a provider call cannot make the prompt retryable.
 type PromptClaim struct {
 	tx *gorm.DB
 	id uuid.UUID
@@ -106,21 +113,17 @@ func (c *PromptClaim) Commit(entry TurnRequest) error {
 	if entry.ID != c.id {
 		return errors.Join(ErrTurnRequestConflict, c.Release())
 	}
-	if err := changePrompt(c.tx, entry); err != nil {
+	if err := changePrompt(c.tx, entry, TurnRequestStatePending); err != nil {
 		return errors.Join(err, c.Release())
 	}
 	return c.tx.Commit().Error
 }
 
-func (db *DB) ChangePrompt(ctx context.Context, entry TurnRequest) error {
-	return changePrompt(db.gorm.WithContext(ctx), entry)
+func (db *DB) ChangePrompt(ctx context.Context, entry TurnRequest, from TurnRequestState) error {
+	return changePrompt(db.gorm.WithContext(ctx), entry, from)
 }
 
-func changePrompt(tx *gorm.DB, entry TurnRequest) error {
-	from := TurnRequestStatePending
-	if entry.State == TurnRequestStateDelivered {
-		from = PromptAccepted
-	}
+func changePrompt(tx *gorm.DB, entry TurnRequest, from TurnRequestState) error {
 	result := tx.Exec(`UPDATE captain_queued_prompts SET state=?, turn_id=?, version=version+1
 		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE id=? AND session_id=? AND version=? AND state=?
 		FOR UPDATE SKIP LOCKED)`, entry.State, entry.TurnID, entry.ID, entry.SessionID, entry.Version, from)

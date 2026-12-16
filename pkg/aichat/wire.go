@@ -35,6 +35,8 @@ type ChatRequest struct {
 
 	ThreadID          string `json:"threadId,omitempty"`
 	ProviderSessionID string `json:"providerSessionId,omitempty"`
+
+	abandonmentMarkers []UIPart
 }
 
 func (r *ChatRequest) UnmarshalJSON(data []byte) error {

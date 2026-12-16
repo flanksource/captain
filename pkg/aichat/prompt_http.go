@@ -2,6 +2,7 @@ package aichat
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -102,6 +103,23 @@ func (s *Service) handleChatState(w http.ResponseWriter, r *http.Request) {
 	}
 	runID, caps := active.deliveryCapabilities()
 	state := map[string]any{"revision": revision, "status": status, "queued": queued, "turnId": turnID, "error": q.failure, "capabilities": caps}
+	var unresolved []string
+	if q.db != nil {
+		unresolved, err = q.db.UnresolvedPrompts(r.Context(), q.session)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	} else {
+		for _, row := range q.memory {
+			if row.State == database.PromptUnresolved {
+				unresolved = append(unresolved, strings.TrimPrefix(row.IdempotencyKey, "prompt:"))
+			}
+		}
+	}
+	if len(unresolved) > 0 {
+		state["unresolved"] = unresolved
+	}
 	if err := writeJSON(w, 200, map[string]any{"runId": runID, "capabilities": caps, "state": state}); err != nil {
 		serviceLog.Errorf("chat state: %v", err)
 	}
@@ -156,8 +174,8 @@ func (q *promptQueue) submit(ctx context.Context, store ThreadStore, id string, 
 		msg.Parts = append(msg.Parts, UIPart{Type: "text", Text: text})
 	}
 	for _, file := range input.Files {
-		if file.Type != "file" {
-			return RequestError(400, "expected file part")
+		if file.Type != "file" || !validFileReference(file) {
+			return RequestError(400, "expected an uploaded or inline file")
 		}
 		msg.Parts = append(msg.Parts, file)
 	}
@@ -208,4 +226,19 @@ func (q *promptQueue) submit(ctx context.Context, store ThreadStore, id string, 
 	req.Context, req.ContextItems = input.Context, input.ContextItems
 	req.Messages = []UIMessage{msg}
 	return q.enqueue(ctx, req, chat.Deadline(time.Now(), input.ExpiresAt, chat.Queue))
+}
+
+func validFileReference(file UIPart) bool {
+	if strings.TrimSpace(file.AttachmentID) != "" {
+		return true
+	}
+	if _, id, ok := strings.Cut(file.URL, "/api/attachments/"); ok {
+		return strings.TrimSpace(id) != ""
+	}
+	header, encoded, ok := strings.Cut(file.URL, ",")
+	if !ok || !strings.HasPrefix(header, "data:") || !strings.HasSuffix(header, ";base64") || len(header) <= len("data:;base64") {
+		return false
+	}
+	_, err := base64.StdEncoding.DecodeString(encoded)
+	return err == nil && encoded != ""
 }
