@@ -201,6 +201,7 @@ var _ = Describe("Deliver to a session without captain-hook", func() {
 	var store state.Store
 
 	BeforeEach(func() {
+		GinkgoT().Setenv(EnvCodexHome, GinkgoT().TempDir())
 		store = state.Store{Dir: filepath.Join(GinkgoT().TempDir(), "session")}
 	})
 
@@ -217,7 +218,8 @@ var _ = Describe("Deliver to a session without captain-hook", func() {
 		result, err := deliverer.Deliver(ctx, Target{Source: "codex", SessionID: codexThreadID, Environment: map[string]string{EnvCodexHome: codexHome}, Surface: cmuxSurface}, threadText)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(Result{Channel: ChannelCodexQueue, Status: StatusQueued}))
+		Expect(result).To(Equal(Result{Channel: ChannelCodexQueue, Status: StatusQueued,
+			Attempts: []Attempt{{Channel: ChannelCodexSteer, Error: "no steerable Codex daemon turn"}}}))
 		Expect(home).To(Equal(codexHome))
 		Expect(args).To(Equal([]string{"queue", "--thread", codexThreadID, "--message=" + threadText}))
 	})
@@ -232,8 +234,9 @@ var _ = Describe("Deliver to a session without captain-hook", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Channel).To(Equal(ChannelCmuxMessage))
-		Expect(result.Attempts).To(HaveLen(1))
-		Expect(result.Attempts[0].Channel).To(Equal(ChannelCodexQueue))
+		Expect(result.Attempts).To(HaveLen(2))
+		Expect(result.Attempts[0].Channel).To(Equal(ChannelCodexSteer))
+		Expect(result.Attempts[1].Channel).To(Equal(ChannelCodexQueue))
 	})
 
 	It("hands the message to cmux's agent inbox for the surface instead of typing into its prompt", func() {

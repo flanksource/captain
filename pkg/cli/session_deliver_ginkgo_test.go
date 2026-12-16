@@ -362,7 +362,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			})
 			Expect(err).NotTo(HaveOccurred())
 			const pid = codexPID
-			envByPID[pid] = map[string]string{"CODEX_THREAD_ID": thread.ProviderSessionID}
+			envByPID[pid] = map[string]string{"CODEX_THREAD_ID": thread.ProviderSessionID, deliver.EnvCodexHome: GinkgoT().TempDir()}
 			process := agentProcess{PID: pid, Source: "codex", Environment: envByPID[pid]}
 			if inCmux {
 				process.Surface = &CmuxSurface{SurfaceID: "surface-codex"}

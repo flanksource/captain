@@ -23,6 +23,7 @@ const (
 	ChannelControl     Channel = "captain-control"
 	ChannelHookContext Channel = "hook-context"
 	ChannelWaiter      Channel = "waiter"
+	ChannelCodexSteer  Channel = "codex-steer"
 	ChannelCodexQueue  Channel = "codex-queue"
 	ChannelCmuxMessage Channel = "cmux-message"
 	// ChannelInbox is a message left queued in captain's inbox for the agent's
