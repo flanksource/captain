@@ -46,7 +46,7 @@ func handleProviderToken(testOnly bool) http.Handler {
 			http.Error(w, "provider must be one of: "+ai.ProviderList(), http.StatusBadRequest)
 			return
 		}
-		if caps, ok := provider.Caps(ai.ModeAPI); !ok || caps.Keyless {
+		if provider.VaultMode() == "" {
 			http.Error(w, provider.Name+" does not use an API key", http.StatusBadRequest)
 			return
 		}
@@ -61,7 +61,7 @@ func handleProviderToken(testOnly bool) http.Handler {
 				http.Error(w, "token cannot be empty", http.StatusBadRequest)
 				return
 			}
-			resolved, err := ai.ResolveAPIKey(provider, ai.ModeAPI)
+			resolved, err := ai.ResolveAPIKey(provider, provider.VaultMode())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return

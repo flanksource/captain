@@ -97,6 +97,21 @@ var (
 		families:      []string{"deepseek"},
 	}
 
+	SubQ = &Provider{
+		Name:          "subq",
+		AgentName:     "subq",
+		CatalogPrefix: "subq",
+		PricingPrefix: "subq",
+		EnvVars:       []string{"SUBQ_API_KEY"},
+		DefaultMode:   ModeCLI,
+		modes:         map[RuntimeMode]ModeCapabilities{ModeCLI: Anthropic.modes[ModeCLI]},
+		claimPrefixes: []string{"subq"},
+		identityTrim:  []string{"subq-"},
+		families:      []string{"savant"},
+		emptyTokens:   []string{"subq"},
+		emptyFamily:   "savant",
+	}
+
 	Jev = &Provider{
 		Name:          "jev",
 		AgentName:     "jev",
@@ -136,7 +151,7 @@ var (
 // contract, not an accident. The claim prefixes are disjoint today; the order
 // also fixes AllRuntimes ordering.
 func Providers() []*Provider {
-	return []*Provider{Anthropic, OpenAI, Google, DeepSeek, Jev, Bash}
+	return []*Provider{Anthropic, OpenAI, Google, DeepSeek, SubQ, Jev, Bash}
 }
 
 // ProviderByName resolves a provider by Name, AgentName, CatalogPrefix, or

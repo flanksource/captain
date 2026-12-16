@@ -213,6 +213,7 @@ func RuntimeSchemaFor(p *ModelProvider, mode RuntimeMode) map[string]any {
 // transports bind arguments; the API mode has none.
 var runtimeArgumentMatrix = map[Runtime][]runtimeArgumentBinding{
 	RuntimeOf(Anthropic, ModeCLI):   claudeCLIArguments,
+	RuntimeOf(SubQ, ModeCLI):        claudeCLIArguments,
 	RuntimeOf(Anthropic, ModeAgent): claudeAgentArguments,
 	RuntimeOf(Anthropic, ModeCmux):  claudeCmuxArguments,
 	RuntimeOf(OpenAI, ModeCLI):      codexCLIArguments,

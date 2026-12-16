@@ -98,7 +98,7 @@ func ProviderConfigurationPaths() map[string]rpc.OpenAPIPath {
 func providerParameter(token bool) rpc.OpenAPIParameter {
 	var names []any
 	for _, p := range api.Providers() {
-		if caps, ok := p.Caps(api.ModeAPI); token && (!ok || caps.Keyless) {
+		if token && p.VaultMode() == "" {
 			continue
 		}
 		names = append(names, p.Name)

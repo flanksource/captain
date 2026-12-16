@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"net/http"
 	"strconv"
 	"strings"
@@ -87,6 +88,7 @@ type sessionReadResponse struct {
 func SessionHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{id}", sessionRead(captainDB))
+	mux.HandleFunc("PATCH /{id}", handleRenameSession)
 	mux.HandleFunc("POST /{id}/tokens", handleSessionTokens)
 	mux.Handle("POST /{id}/message", handleSessionMessage(promptChats))
 	mux.HandleFunc("POST /{id}/deliver", handleSessionDeliver)
@@ -382,4 +384,45 @@ func writeSessionFrame(w http.ResponseWriter, event sessionquery.FollowEvent) er
 		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
 	}
 	return err
+}
+
+func handleRenameSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if activeDatabaseContextName(ctx) != defaultDatabaseContextName {
+		writeSessionError(w, http.StatusForbidden, "database context is read-only", nil)
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeSessionError(w, 400, "invalid Captain session ID", nil)
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeSessionError(w, 400, err.Error(), nil)
+		return
+	}
+	db, err := captainDB(ctx)
+	if err != nil {
+		writeSessionError(w, 500, err.Error(), nil)
+		return
+	}
+	row, err := db.SetSessionTitle(ctx, database.SetSessionTitleInput{ID: id, Title: body.Title, Source: database.SessionTitleUser})
+	if err != nil {
+		writeSessionError(w, sessionErrorStatus(err), err.Error(), nil)
+		return
+	}
+	if cache := SessionCacheFromContext(ctx); cache != nil {
+		if err := cache.Refresh(ctx, id); err != nil {
+			writeSessionError(w, 500, err.Error(), nil)
+			return
+		}
+		if err := cache.Touch(ctx, id); err != nil {
+			writeSessionError(w, 500, err.Error(), nil)
+			return
+		}
+	}
+	writeChatJSON(w, 200, map[string]string{"id": id.String(), "title": row.Title})
 }

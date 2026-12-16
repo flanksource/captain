@@ -161,28 +161,29 @@ func registryCatalogModels() []Model {
 // and leaves filtering to Catalog().
 func agentCatalogModels() []Model {
 	out := make([]Model, 0)
-	for _, provider := range []*registry.Provider{registry.Anthropic, registry.OpenAI} {
-		if _, known := provider.Caps(registry.ModeAgent); !known {
+	for _, provider := range registry.Providers() {
+		mode := provider.DefaultMode
+		if mode.Kind() != "cli" {
 			continue
 		}
 		for _, m := range provider.Models() {
 			if !m.Preferred {
 				continue
 			}
-			if known, available := provider.Availability(registry.ModeAgent, m.ID); !known || !available {
+			if known, available := provider.Availability(mode, m.ID); !known || !available {
 				continue
 			}
 			out = append(out, Model{
 				ID:               m.ID,
 				Provider:         provider,
-				Mode:             registry.ModeAgent,
+				Mode:             mode,
 				Label:            m.Label,
 				Reasoning:        m.Reasoning,
 				Temperature:      m.Temperature,
 				AdaptiveThinking: m.AdaptiveThinking && provider == registry.Anthropic,
 				ContextWindow:    m.ContextWindow,
 				ReleaseDate:      m.ReleaseDate,
-				InputMediaTypes:  clampInputMediaTypes(provider, registry.ModeAgent, m.InputMediaTypes),
+				InputMediaTypes:  clampInputMediaTypes(provider, mode, m.InputMediaTypes),
 				SupportedEfforts: m.SupportedEfforts,
 				DefaultEffort:    m.DefaultEffort,
 				Priority:         m.Priority,

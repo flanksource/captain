@@ -62,7 +62,7 @@ func cachedSessionRecords(ctx context.Context, db *database.DB, q sessionRecordQ
 	shown := after[:min(limit, len(after))]
 	page = sessionRecordPage{Records: make([]SessionRecord, len(shown)), Total: len(rows)}
 	for i, row := range shown {
-		page.Records[i] = recordFromOverview(overviewFromSummary(row.SessionListSummary))
+		page.Records[i] = q.record(row.SessionListSummary)
 	}
 	if len(after) > limit {
 		last := shown[len(shown)-1]
@@ -87,14 +87,8 @@ func olderThanWindow(q sessionRecordQuery, start time.Time) database.SessionList
 	if q.ActivityBefore != nil && q.ActivityBefore.Before(start) {
 		before = *q.ActivityBefore
 	}
-	filter := database.SessionListFilter{
-		ProjectRoot: q.ProjectRoot, Query: q.Query, RootsOnly: true, LiveOnly: q.LiveOnly,
-		ActivityFrom: q.ActivityFrom, ActivityBefore: &before,
-	}
-	if q.Source != "" && q.Source != "all" {
-		filter.Source = q.Source
-	}
-	return filter
+	q.ActivityBefore = &before
+	return q.filter()
 }
 
 // sessionRowMatcher is the session list query's WHERE clause over a cached
@@ -120,7 +114,7 @@ func sessionRowMatcher(q sessionRecordQuery) (func(database.SessionCacheRow) boo
 			return false
 		case root != "" && (row.CWD == nil || (*row.CWD != root && !strings.HasPrefix(*row.CWD, root+"/"))):
 			return false
-		case q.LiveOnly && !row.Live:
+		case q.LiveOnly && !row.Live && q.daemonHome(row.SessionListSummary) == "":
 			return false
 		case q.ActivityFrom != nil && row.Activity.Before(*q.ActivityFrom):
 			return false

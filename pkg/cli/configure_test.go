@@ -428,6 +428,7 @@ func TestRuntimeLabel_DerivesFromIDs(t *testing.T) {
 		"codex/cli":    "Codex CLI",
 		"codex/agent":  "Codex Agent",
 		"deepseek/api": "DeepSeek API",
+		"subq/cli":     "SubQ CLI",
 		"gemini/cli":   "Gemini CLI",
 	}
 	for input, want := range cases {
