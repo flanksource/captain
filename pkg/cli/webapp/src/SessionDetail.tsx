@@ -22,6 +22,7 @@ import {
   type ApprovalResolveAction,
 } from "./sessionApprovals";
 import { sizeSessionTokens } from "./sessionTokens";
+import type { SessionHistoryProps } from "./hooks/useSessionHistory";
 import {
   mergeSessionMessages,
   useSessionChat,
@@ -30,12 +31,14 @@ import {
 const SESSIONS_API = "/api/v1/sessions";
 
 export function SessionDetail({
+  history,
   result,
   loading,
   error,
   onRefresh,
 }: {
   result?: SessionGetResult;
+  history?: SessionHistoryProps;
   loading: boolean;
   error: unknown;
   onRefresh: () => Promise<unknown>;
@@ -70,7 +73,7 @@ export function SessionDetail({
         <div className="min-h-80 flex-1">
           <SessionInspector
             session={collection}
-            transcriptProps={{ defaultExpanded: false, sizeTokens: sizeSessionTokens }}
+            transcriptProps={{ ...history, defaultExpanded: false, sizeTokens: sizeSessionTokens }}
             onResolveApproval={onResolveApproval}
           />
         </div>
@@ -83,6 +86,7 @@ export function SessionDetail({
         <SessionGetItemDetail
           key={item.captainId}
           item={item}
+          history={history}
           single={result.sessions.length === 1}
           onRefresh={onRefresh}
           onResolveApproval={onResolveApproval}
@@ -93,12 +97,14 @@ export function SessionDetail({
 }
 
 function SessionGetItemDetail({
+  history,
   item,
   single,
   onRefresh,
   onResolveApproval,
 }: {
   item: SessionGetItem;
+  history: SessionHistoryProps | undefined;
   single: boolean;
   onRefresh: () => Promise<unknown>;
   onResolveApproval: (
@@ -148,6 +154,7 @@ function SessionGetItemDetail({
   const { send } = chat;
   const transcriptProps = useMemo(
     () => ({
+      ...history,
       defaultExpanded: false,
       sizeTokens: sizeSessionTokens,
       ...(awaitingInput
@@ -158,7 +165,7 @@ function SessionGetItemDetail({
           }
         : {}),
     }),
-    [awaitingInput, send],
+    [awaitingInput, history, send],
   );
   const composerToolbar = useMemo(() => {
     const metadata = detail ? getSessionMetadata(detail) : undefined;

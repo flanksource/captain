@@ -220,7 +220,7 @@ function TopologyInspector({
         </dl>
         {runtime.modelError && <p className="mt-density-3 text-xs text-amber-700 dark:text-amber-300">{runtime.modelError}</p>}
       </section>
-      {runtime.type === "api" && !runtime.keylessAPI && (
+      {runtime.vaultToken && (
         <WhoamiProviderToken key={runtime.key} runtime={runtime} onRefresh={onRefresh} />
       )}
       <GlobalPolicy axes={axes} controller={controller} />
