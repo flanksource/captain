@@ -295,6 +295,11 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 		defer backfillWG.Done()
 		m.syncAmpThreads(runCtx, ingestor)
 	}()
+	backfillWG.Add(1)
+	go func() {
+		defer backfillWG.Done()
+		m.followCodexTitles(runCtx)
+	}()
 	defer func() {
 		cancel()
 		backfillWG.Wait()

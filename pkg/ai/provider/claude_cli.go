@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/observation"
+	"github.com/flanksource/captain/pkg/ai/provider/clauderouter"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
 )
@@ -21,6 +22,7 @@ type ClaudeCLI struct {
 	model   string
 	sandbox *api.SandboxConfig
 	cfg     ai.Config
+	route   *clauderouter.Config
 }
 
 func NewClaudeCLI(cfg ai.Config) *ClaudeCLI {
@@ -31,8 +33,13 @@ func NewClaudeCLI(cfg ai.Config) *ClaudeCLI {
 	return &ClaudeCLI{model: model, sandbox: cfg.ResolvedSandbox(), cfg: cfg}
 }
 
-func (c *ClaudeCLI) GetModel() string          { return c.model }
-func (c *ClaudeCLI) GetRuntime() ai.Runtime    { return ai.RuntimeOf(ai.Anthropic, ai.ModeCLI) }
+func (c *ClaudeCLI) GetModel() string { return c.model }
+func (c *ClaudeCLI) GetRuntime() ai.Runtime {
+	if c.route != nil {
+		return ai.RuntimeOf(c.cfg.Model.Provider, ai.ModeCLI)
+	}
+	return ai.RuntimeOf(ai.Anthropic, ai.ModeCLI)
+}
 func (c *ClaudeCLI) SupportsCallerTools() bool { return true }
 
 var _ api.ToolCapableProvider = (*ClaudeCLI)(nil)
@@ -43,7 +50,7 @@ func (c *ClaudeCLI) Execute(ctx context.Context, req ai.Request) (*ai.Response, 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := CoalesceStreamForRuntime(ctx, ai.RuntimeOf(ai.Anthropic, ai.ModeCLI), c.model, events, start)
+	resp, err := CoalesceStreamForRuntime(ctx, c.GetRuntime(), c.model, events, start)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +75,13 @@ func (c *ClaudeCLI) ExecuteStream(ctx context.Context, req ai.Request) (<-chan a
 		return nil, fmt.Errorf("claude-cli: %w", err)
 	}
 	args, removeArgFiles, err := buildClaudeCLIArgsWithMCP(c.model, req, capture.MCPConfigs, callerTools)
+	var router *clauderouter.Server
 	cleanup := func() {
+		if router != nil {
+			if err := router.Close(); err != nil {
+				log.Warnf("close Claude router: %v", err)
+			}
+		}
 		removeArgFiles()
 		if err := callerTools.Close(); err != nil {
 			log.Warnf("claude-cli: close caller tools: %v", err)
@@ -78,7 +91,20 @@ func (c *ClaudeCLI) ExecuteStream(ctx context.Context, req ai.Request) (<-chan a
 		cleanup()
 		return nil, err
 	}
-	cmd, stdout, stderrBuf, closeSandbox, err := startCLIStream(ctx, claudeCLICommand, args, []byte(composePrompt(req)), &req, c.sandbox)
+	var env []func([]string) []string
+	if c.route != nil {
+		cfg := *c.route
+		if req.Effort != "" {
+			cfg.Effort = string(req.Effort)
+		}
+		router, err = clauderouter.Start(ctx, cfg)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		env = append(env, router.Environment)
+	}
+	cmd, stdout, stderrBuf, closeSandbox, err := startCLIStream(ctx, claudeCLICommand, args, []byte(composePrompt(req)), &req, c.sandbox, env...)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -92,6 +118,13 @@ func (c *ClaudeCLI) ExecuteStream(ctx context.Context, req ai.Request) (<-chan a
 		iterator := claude.NewStreamJSONIterator(stdout)
 		for iterator.Next() {
 			for _, ev := range claudeEntryEvents(iterator.Entry(), c.model) {
+				if c.route != nil {
+					ev.Model = c.model
+					if ev.Kind == ai.EventResult && ev.Usage != nil {
+						ev.CostUSD = ai.PriceUsage(c.cfg.Model.Provider, c.model, *ev.Usage, 0).Total()
+						ev.Input["total_cost_usd"] = ev.CostUSD
+					}
+				}
 				emit(ctx, out, ev)
 			}
 		}
@@ -312,6 +345,9 @@ func claudeResultEvent(entry claude.HistoryEntry, block claude.ContentBlock, inp
 		if session, _ := input["session_id"].(string); session != "" {
 			ev.SessionID = session
 		}
+	}
+	if ev.SessionID != "" && input != nil {
+		input["session_id"] = ev.SessionID
 	}
 	if errText := firstString(input, "error", "result"); !ev.Success && errText != "" {
 		ev.Error = errText

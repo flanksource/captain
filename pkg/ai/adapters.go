@@ -20,7 +20,7 @@ import (
 // server's model menu) without importing pkg/cli.
 type WhoamiOptions struct {
 	Mode            string `flag:"mode" help:"Show only this runtime mode: api|agent|cli|cmux"`
-	Provider        string `flag:"provider" help:"Show only this provider: anthropic|openai|google|deepseek|jev|bash" short:"p"`
+	Provider        string `flag:"provider" help:"Show only this provider: anthropic|openai|google|deepseek|subq|jev|bash" short:"p"`
 	Models          bool   `flag:"models" help:"List models from provider APIs or installed CLI catalogs" default:"true" short:"m"`
 	Limit           int    `flag:"limit" help:"Max sample model IDs to show per adapter in pretty output after per-prefix filtering (0 = all)" default:"0" short:"l"`
 	IncludeDisabled bool   `flag:"disabled" help:"Include disabled models" default:"false"`
@@ -39,6 +39,7 @@ type AdapterStatus struct {
 	Provider          string   `json:"provider"`
 	Mode              string   `json:"mode"`
 	Authenticated     bool     `json:"authenticated"`
+	VaultToken        bool     `json:"vaultToken,omitempty"`
 	AuthMethod        string   `json:"authMethod,omitempty"`
 	AuthDetail        string   `json:"authDetail,omitempty"`
 	Binary            string   `json:"binary,omitempty"`
@@ -208,9 +209,12 @@ func OSAuthProbe() AuthProbe {
 		ExecutableIdentity:   hostMetadataIdentity,
 		Home:                 home,
 	}
-	probe.APICredentials = make(map[string]api.ResolvedAPIKey, len(apiProviders))
-	for _, p := range apiProviders {
-		resolved, err := ResolveAPIKey(p, ModeAPI)
+	probe.APICredentials = make(map[string]api.ResolvedAPIKey)
+	for _, p := range api.Providers() {
+		if p.VaultMode() == "" {
+			continue
+		}
+		resolved, err := ResolveAPIKey(p, p.VaultMode())
 		if err != nil {
 			probe.ProbeError = err
 			break
@@ -301,9 +305,12 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 	} else if probe.APICredentials != nil {
 		probe.credentials = NewCredentialSnapshot(probe.APICredentials)
 	} else {
-		resolved := make(map[string]api.ResolvedAPIKey, len(apiProviders))
-		for _, p := range apiProviders {
-			for _, name := range AuthEnvVars(p, ModeAPI) {
+		resolved := make(map[string]api.ResolvedAPIKey)
+		for _, p := range api.Providers() {
+			if p.VaultMode() == "" {
+				continue
+			}
+			for _, name := range AuthEnvVars(p, p.VaultMode()) {
 				if token := getenv(name); strings.TrimSpace(token) != "" {
 					resolved[p.Name] = api.ResolvedAPIKey{Token: token, Source: credentials.SourceEnvironment, Detail: name}
 					break
@@ -397,8 +404,11 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 	}
 	probe.RuntimeStatuses = runtimes
 
-	credentialState := make(map[string]frozenCredentialState, len(apiProviders))
-	for _, p := range apiProviders {
+	credentialState := make(map[string]frozenCredentialState)
+	for _, p := range api.Providers() {
+		if p.VaultMode() == "" {
+			continue
+		}
 		resolved := probe.credentials.APIKey(p)
 		credentialState[p.Name] = frozenCredentialState{Token: resolved.Token, Source: resolved.Source, Detail: resolved.Detail}
 	}
@@ -478,14 +488,15 @@ func resolveAdapter(runtime Runtime, p AuthProbe) AdapterStatus {
 func resolveAdapterFrozen(runtime Runtime, p AuthProbe) AdapterStatus {
 	provider, _ := api.ProviderByName(runtime.Provider)
 	st := AdapterStatus{
-		Type:     runtime.Mode.Kind(),
-		Provider: runtime.Provider,
-		Mode:     string(runtime.Mode),
+		Type:       runtime.Mode.Kind(),
+		Provider:   runtime.Provider,
+		Mode:       string(runtime.Mode),
+		VaultToken: provider != nil && provider.VaultMode() == runtime.Mode,
 	}
 
 	if !st.RequiresAuthentication() {
 		st.AuthMethod = "Not required"
-	} else if runtime.Mode.Kind() == "api" {
+	} else if st.VaultToken {
 		if resolved := p.credentials.APIKey(provider); strings.TrimSpace(resolved.Token) != "" {
 			st.Authenticated = true
 			st.AuthDetail = MaskKey(resolved.Token)

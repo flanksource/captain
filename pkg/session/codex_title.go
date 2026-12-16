@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,4 +93,10 @@ func codexThreadNames(path string) (map[string]string, error) {
 	}
 	codexTitles.file, codexTitles.names = info, names
 	return names, nil
+}
+
+// CodexThreadNames returns a private snapshot of the latest name for each thread.
+func CodexThreadNames(home string) (map[string]string, error) {
+	names, err := codexThreadNames(filepath.Join(home, "session_index.jsonl"))
+	return maps.Clone(names), err
 }

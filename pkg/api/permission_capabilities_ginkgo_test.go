@@ -241,7 +241,7 @@ var _ = Describe("PermissionCapabilities", func() {
 			for _, runtime := range api.AllRuntimes() {
 				caps := api.PermissionCapabilitiesFor(runtime)
 				want := api.SupportUnsupported
-				if runtime == (api.Runtime{Provider: "anthropic", Mode: api.ModeCLI}) {
+				if runtime.Mode == api.ModeCLI && (runtime.Provider == "anthropic" || runtime.Provider == "subq") {
 					want = api.SupportNative
 				}
 				Expect(caps.ResourceSupport(api.ResourceKindSkills, api.ResourceEnabled).Kind).

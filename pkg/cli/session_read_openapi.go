@@ -7,6 +7,13 @@ import (
 )
 
 func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
+	spec.Paths["/api/captain/cache/session-picker"] = rpc.OpenAPIPath{"get": {
+		Tags: []string{"Sessions"}, OperationID: "residentSessionPicker",
+		Summary: "List compact session rows currently resident in L0, without loading history",
+		Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{
+			Type: "array", Items: rpc.SchemaForStruct(SessionRecord{}),
+		})},
+	}}
 	var parameters []rpc.OpenAPIParameter
 	for _, name := range []string{"view", "source", "project", "q", "from", "before", "cursor", "limit", "all", "live"} {
 		typ := "string"
@@ -30,20 +37,18 @@ func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
 	list := &rpc.OpenAPISchema{OneOf: []*rpc.OpenAPISchema{rpc.SchemaForStruct(SessionListResult{}), {Type: "array", Items: rpc.SchemaForStruct(aichat.Thread{})}}}
 	spec.Paths["/api/v1/sessions"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "listSessions", Summary: "List sessions using summary, picker or chat projections", Parameters: parameters, Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(list)}}}
 	spec.Paths["/api/v1/sessions/changes"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "sessionChanges", Summary: "Follow session invalidations", Responses: map[string]rpc.OpenAPIResponse{"200": {Description: "Session changes", Content: map[string]rpc.OpenAPIMediaType{"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}}}}}}}
-	spec.Paths["/api/captain/cache/session-picker"] = rpc.OpenAPIPath{"get": {
-		Tags: []string{"Sessions"}, OperationID: "residentSessionPicker",
-		Summary: "List compact session rows currently resident in L0, without loading history",
-		Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{
-			Type: "array", Items: rpc.SchemaForStruct(SessionRecord{}),
-		})},
-	}}
 	schema := rpc.SchemaForStruct(sessionReadResponse{})
 	resume := rpc.SchemaForStruct(sessionResumeResponse{})
 	resume.Properties["view"].Enum = []any{"resume"}
 	schema.Required = append(schema.Required, "detailSource")
 	schema.Properties["detailAvailable"].Description = "Whether transcript or prompt content is available. False preserves session metadata and other facets."
 	schema.Properties["detailSource"].Description = "Source provenance for messages, prompt, turns, usage and approvals."
-	spec.Paths["/api/v1/sessions/{id}"] = rpc.OpenAPIPath{"get": {
+	spec.Paths["/api/v1/sessions/{id}"] = rpc.OpenAPIPath{"patch": {
+		Tags: []string{"Sessions"}, OperationID: "renameSession", Summary: "Rename a session by Captain UUID",
+		Parameters:  []rpc.OpenAPIParameter{{Name: "id", In: "path", Required: true, Schema: &rpc.OpenAPISchema{Type: "string", Format: "uuid"}}},
+		RequestBody: &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{"application/json": {Schema: &rpc.OpenAPISchema{Type: "object", Required: []string{"title"}, Properties: map[string]*rpc.OpenAPISchema{"title": {Type: "string"}}}}}},
+		Responses:   map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{"title": {Type: "string"}, "id": {Type: "string"}}}), "400": {Description: "Invalid title or UUID"}, "403": {Description: "Read-only context"}, "404": {Description: "Session not found"}},
+	}, "get": {
 		Tags: []string{"Sessions"}, Summary: "Get a unified session and its transcript availability", OperationID: "getSession",
 		Parameters: []rpc.OpenAPIParameter{
 			{Name: "id", In: "path", Required: true, Description: "Captain session UUID or provider session ID. The response id is the canonical Captain UUID.", Schema: &rpc.OpenAPISchema{Type: "string"}},

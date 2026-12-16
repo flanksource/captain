@@ -92,6 +92,8 @@ type SessionListFilter struct {
 	ExcludeSubagents     bool
 	ExcludeInactiveEmpty bool
 	LiveOnly             bool
+	LoadedCodexIDs       []string
+	CodexHost            string
 	ActivityFrom         *time.Time
 	ActivityBefore       *time.Time
 	Limit                int
@@ -142,6 +144,9 @@ func (db *DB) ListSessionSummaries(ctx context.Context, filter SessionListFilter
 			return SessionListPage{}, err
 		}
 	}
+	for i := range page.Rows {
+		page.Rows[i].resolveTitle()
+	}
 	return page, nil
 }
 
@@ -158,6 +163,8 @@ func sessionListArgs(filter SessionListFilter, cursor *sessionListCursor, limit 
 		sql.Named("exclude_subagents", filter.ExcludeSubagents),
 		sql.Named("exclude_inactive_empty", filter.ExcludeInactiveEmpty),
 		sql.Named("live_only", filter.LiveOnly),
+		sql.Named("codex_host", filter.CodexHost),
+		sql.Named("loaded_codex_ids", strings.Join(filter.LoadedCodexIDs, ",")),
 		sql.Named("activity_from", filter.ActivityFrom),
 		sql.Named("activity_before", filter.ActivityBefore),
 		sql.Named("cursor_activity", cursorActivity(cursor)),
@@ -253,7 +260,9 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (@project_root = '' OR o.cwd = @project_root OR o.cwd LIKE @project_prefix ESCAPE '\')
   AND (NOT @roots_only OR o.parent_session_id IS NULL)
   AND (NOT @exclude_subagents OR o.parent_relation IS DISTINCT FROM 'agent')
-  AND (NOT @live_only OR ` + liveSessionPredicate + `)
+  AND (NOT @live_only OR ` + liveSessionPredicate + ` OR
+    (o.source = 'codex' AND o.host_id = @codex_host AND
+      o.provider_session_id = ANY(string_to_array(@loaded_codex_ids, ','))))
   AND (NOT @exclude_inactive_empty OR
     o.process_active OR o.activity_state IN ('ask', 'approval') OR
     NULLIF(btrim(o.path), '') IS NOT NULL OR NULLIF(btrim(o.initial_prompt), '') IS NOT NULL OR

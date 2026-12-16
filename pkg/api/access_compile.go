@@ -47,7 +47,7 @@ func RuntimeAccessDialect(runtime Runtime) AccessDialect {
 	if !ok || runtime.Mode.Kind() != "cli" {
 		return ""
 	}
-	return agentAccessDialects[p.AgentName]
+	return agentAccessDialects[harnessName(p, runtime.Mode)]
 }
 
 type accessCompiler func(runtime Runtime, spec *Spec, state *AccessState, report *AccessReport) error

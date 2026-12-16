@@ -462,9 +462,19 @@ var (
 	geminiBuiltinTools = agentToolNames(agentTools["gemini"])
 )
 
+var claudeCLICapabilities = PermissionCapabilities{
+	Modes:        claudeModes("--permission-mode ", false),
+	ToolPolicies: toolPolicies(claudeAgentTools(), callerTools(), noToolFilter()),
+	// --strict-mcp-config disables ambient MCP and --plugin-dir carries permissions.skills.
+	Resources: resources(true, true),
+	Tools:     claudeBuiltinTools,
+	Access:    claudeAccess(),
+}
+
 // permissionCapabilities is the matrix. One row per provider×mode runtime; every
 // runtime in AllRuntimes must appear, which TestPermissionCapabilitiesCoverEveryRuntime
 // enforces so that adding one forces a decision here.
+
 var permissionCapabilities = map[Runtime]PermissionCapabilities{
 	// --- The api mode: genkit reads Permissions.Tools only to refuse an
 	// unenforceable policy, and has no provider-native approval posture. Caller
@@ -507,16 +517,8 @@ var permissionCapabilities = map[Runtime]PermissionCapabilities{
 	},
 
 	// --- claude transports: the enum's native home.
-	RuntimeOf(Anthropic, ModeCLI): {
-		Modes:        claudeModes("--permission-mode ", false),
-		ToolPolicies: toolPolicies(claudeAgentTools(), callerTools(), noToolFilter()),
-		// --mcp-config {} --strict-mcp-config genuinely disables ambient MCP;
-		// --plugin-dir carries permissions.skills. This is the only runtime that
-		// loads skills.
-		Resources: resources(true, true),
-		Tools:     claudeBuiltinTools,
-		Access:    claudeAccess(),
-	},
+	RuntimeOf(Anthropic, ModeCLI): claudeCLICapabilities,
+	RuntimeOf(SubQ, ModeCLI):      claudeCLICapabilities,
 	RuntimeOf(Anthropic, ModeAgent): {
 		Modes:        claudeModes("permissionMode=", true),
 		ToolPolicies: toolPolicies(claudeAgentTools(), callerTools(), noToolFilter()),
