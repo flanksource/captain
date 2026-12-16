@@ -37,10 +37,10 @@ func (c *chatSession) changeQueued(ctx context.Context, req ChatMessageRequest) 
 		}
 		steering := chat.Steering{Provider: provider, Input: c.followUpRequest(c.rendered.Input, msg.Text), ExpiresAt: until}
 		if err := steering.Send(target); err != nil {
-			if turnCtx.Err() == nil && !errors.Is(err, api.ErrNoActiveTurn) && !errors.Is(err, context.DeadlineExceeded) {
-				return ChatMessageResponse{}, err
+			deliveryErr = err
+			if turnCtx.Err() != nil || errors.Is(err, api.ErrNoActiveTurn) || errors.Is(err, context.DeadlineExceeded) {
+				deliveryErr = newChatError(409, "steering expired or turn ended")
 			}
-			deliveryErr = newChatError(409, "steering expired or turn ended")
 		} else {
 			response.Status = "steered"
 		}

@@ -18,6 +18,62 @@ import (
 )
 
 var _ = Describe("Durable prompt delivery", func() {
+	It("records automatic steering once and retains the original expiry on a refused steer", func(ctx SpecContext) {
+		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_automatic_steer"})
+		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		store, err := aichat.NewDatabaseThreadStore(db)
+		Expect(err).NotTo(HaveOccurred())
+		thread, err := store.Create(ctx, "Steering")
+		Expect(err).NotTo(HaveOccurred())
+		authority, err := aichat.NewDatabaseExecutionAuthority(db)
+		Expect(err).NotTo(HaveOccurred())
+		events := make(chan api.Event, 1)
+		provider := &steeringChatProvider{&fakeStreamingProvider{}, make(chan string, 2)}
+		provider.execute = func(context.Context, api.Spec) (<-chan api.Event, error) { return events, nil }
+		handler := aichat.NewService(aichat.ServiceOptions{
+			Resolver: &fakeResolver{provider: provider}, Threads: aichat.FixedThreadStore(store), Authority: authority,
+		}).Handler()
+		req := requestJSON(http.MethodPost, "/api/chat", aichat.ChatRequest{
+			ID: thread.ID, ThreadID: thread.ID, Trigger: "submit-message", Runtime: &api.Model{Name: "openai/test-model", Mode: api.ModeAPI},
+			Messages: []aichat.UIMessage{{ID: "first", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "Review"}}}},
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+		}()
+		DeferCleanup(func() {
+			close(events)
+			Eventually(done, 10*time.Second).Should(BeClosed())
+		})
+		path := "/api/chat/sessions/" + thread.ID
+		Eventually(func() string {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, httptest.NewRequest(http.MethodGet, path+"/chat", nil))
+			return out.Body.String()
+		}, 10*time.Second).Should(ContainSubstring(`"steer":true`))
+		until := time.Now().Add(10 * time.Minute).Truncate(time.Second)
+		send := func(id string) string {
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, requestJSON(http.MethodPost, path+"/message", map[string]any{"messageId": id, "text": id, "expiresAt": until}))
+			Expect(out.Code).To(Equal(202), out.Body.String())
+			return out.Body.String()
+		}
+		Expect(send("automatic")).To(ContainSubstring(`"status":"steered"`))
+		Expect(send("between")).To(ContainSubstring(`"status":"queued"`))
+		rows, err := db.PendingPrompts(ctx, uuid.MustParse(thread.ID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].IdempotencyKey).To(Equal("prompt:between"))
+		Expect(*rows[0].ExpiresAt).To(BeTemporally("==", until))
+		Expect(rows[0].TurnID).To(BeNil())
+		stored, err := store.Get(ctx, thread.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stored.Messages).To(ContainElement(HaveField("ID", "automatic")))
+	})
+
 	It("resumes a migrated pre-start claim without duplicating its recorded input", func(ctx SpecContext) {
 		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_prompt_upgrade"})
 		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())

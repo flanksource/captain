@@ -330,8 +330,8 @@ func chatMessageRequestSchema() *rpc.OpenAPISchema {
 		Type: "object", Description: "Supply text for new messages. Steer and cancel reference an existing queued message by messageId.",
 		Properties: map[string]*rpc.OpenAPISchema{
 			"text": {Type: "string"}, "messageId": {Type: "string"},
-			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}},
-			"expectedTurnId": {Type: "string", Description: "Required for steering the running turn."},
+			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}, Description: "Omit to steer a running turn when available and otherwise queue the follow-up."},
+			"expectedTurnId": {Type: "string", Description: "Required for explicit steering. Automatic delivery queues if this turn has ended."},
 			"expiresAt":      {Type: "string", Format: "date-time"},
 			"model":          {Type: "string", Description: liveSettingDescription("model")}, "mode": {Type: "string"},
 			"permissionMode": liveSettingSchema(permissionModeSchema(), "permission mode"),
@@ -402,7 +402,7 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 		{
 			Type: "object", Required: []string{"channel", "messageId", "status", "capabilities"},
 			Properties: map[string]*rpc.OpenAPISchema{
-				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
+				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
 				"messageId":    {Type: "string"},
 				"status":       {Type: "string", Enum: []any{string(deliver.StatusSent), string(deliver.StatusDelivered), string(deliver.StatusQueued)}},
 				"capabilities": chatCapabilitiesSchema(),
@@ -413,7 +413,7 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 
 func sessionMessagesSchema() *rpc.OpenAPISchema {
 	channels := []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelHookContext),
-		string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
+		string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
 	message := &rpc.OpenAPISchema{
 		Type: "object", Required: []string{"id", "from", "text", "createdAt", "state"},
 		Properties: map[string]*rpc.OpenAPISchema{

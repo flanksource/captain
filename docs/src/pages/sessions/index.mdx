@@ -46,7 +46,7 @@ For a chat session, read `GET /api/v1/sessions/{id}/chat?view=chat` for `state.q
 curl -X POST "$BASE/api/v1/sessions/$SESSION/message?view=chat" -H 'Content-Type: application/json' -d '{"delivery":"queue","messageId":"review-1","text":"Check the tests"}'
 ```
 
-Use a unique `messageId` per message. To remove it, send `{"delivery":"cancel","messageId":"review-1"}`. To steer, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
+Use a unique `messageId` per message. Omit `delivery` to steer when available and otherwise queue the follow-up. To remove a queued message, send `{"delivery":"cancel","messageId":"review-1"}`. To steer it explicitly, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
 
 Retries with the same ID, text, files and context keep the original settings and deadline while the prompt is pending. If setup fails or the provider rejects startup before returning a stream, the prompt remains queued for the next successful turn. After provider output or a successful steering acknowledgment, Captain records acceptance before updating the transcript. A later turn can finish that write without sending the prompt again.
 
@@ -114,7 +114,7 @@ Browser rows sum CPU/memory over the agent-browser daemon's process tree; age co
 
 - UserPromptSubmit and SessionStart hand queued messages to the model as `additionalContext`.
 - An `asyncRewake` waiter armed on Stop, StopFailure and SessionStart wakes an idle session when a message arrives.
-- `captain sessions deliver` and `POST /api/v1/sessions/{id}/deliver` queue the message, then push it over the recorded messaging socket, leave it for an armed waiter, use the codex queue or the cmux pane, or leave it for the next prompt. The result lists each channel passed over and why.
+- `captain sessions deliver`, `POST /api/v1/sessions/{id}/deliver` and live Gavel comments try the Captain control socket or the Codex daemon’s active turn first. When steering is unavailable, Captain tries the recorded messaging socket, an armed waiter, the Codex queue, cmux or the hook inbox. The result reports the channel and status. If a send may already have succeeded, Captain reports the error and stops delivery.
 - `GET /api/v1/sessions/{id}/messages` reports each message as queued, delivered or read. Read is recorded when a hook hands the message to the model, or when transcript ingest finds its `<captain-message id="…">` frame.
 - `PUT /api/v1/sessions/{id}/metadata/{owner}` lets a host such as gavel keep its links on the session.
 

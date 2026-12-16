@@ -8,11 +8,29 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/flanksource/captain/pkg/codexhome"
 )
 
 const codexQueueTimeout = 30 * time.Second
 
 var errCodexQueueUnavailable = errors.New("codex queue unavailable")
+
+func (r *delivery) viaCodexSteer(ctx context.Context, text string) (bool, error) {
+	if r.target.Source != "codex" || r.target.SessionID == "" || (r.session != nil && r.session.Control.Live()) {
+		return false, nil
+	}
+	target := r.codexTarget()
+	unavailable := errors.New("no steerable Codex daemon turn")
+	return r.send(ChannelCodexSteer, StatusSent, func() error {
+		steer := codexhome.Steering{Home: target.Environment[EnvCodexHome], ThreadID: target.SessionID, Text: r.payload(text)}
+		sent, err := steer.Send(ctx)
+		if err == nil && !sent {
+			return unavailable
+		}
+		return err
+	}, unavailable)
+}
 
 func (d Deliverer) queueCodex(ctx context.Context, target Target, text string) error {
 	run := d.Codex

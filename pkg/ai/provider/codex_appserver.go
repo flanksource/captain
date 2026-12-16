@@ -527,6 +527,9 @@ func (c *CodexAppServer) Steer(ctx context.Context, req api.Spec) error {
 		return fmt.Errorf("codex app-server: not started")
 	}
 	if _, err := rpc.Call(ctx, "turn/steer", map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": input}); err != nil {
+		if codexhome.SteeringUnavailable(err) {
+			return fmt.Errorf("%w: %w", api.ErrNoActiveTurn, err)
+		}
 		return fmt.Errorf("codex app-server steer failed: %w", err)
 	}
 	return nil
