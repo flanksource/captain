@@ -191,7 +191,7 @@ func runProviderTokenConfigure(ctx context.Context, provider *api.ModelProvider,
 	token := strings.TrimSpace(opts.Token.Value())
 	source := "candidate"
 	if token == "" && opts.Test {
-		resolved, err := ai.ResolveAPIKey(provider, api.ModeAPI)
+		resolved, err := ai.ResolveAPIKey(provider, provider.VaultMode())
 		if err != nil {
 			return ConfigureTokenResult{}, err
 		}

@@ -303,7 +303,7 @@ func ValidateResolvedSandbox(spec Spec) (string, error) {
 	}
 	if mode != ModeAPI {
 		switch provider {
-		case Anthropic:
+		case Anthropic, SubQ:
 			_, err = TranslateClaudeSandbox(RuntimeOf(provider, mode), *spec.Sandbox)
 		case OpenAI:
 			_, err = TranslateCodexSandbox(RuntimeOf(provider, mode), spec.Sandbox, spec.Permissions.Mode)

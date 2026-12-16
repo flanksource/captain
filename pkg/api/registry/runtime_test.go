@@ -101,6 +101,7 @@ func TestDefaultModeIsAgentWhereServed(t *testing.T) {
 		OpenAI:    ModeAgent,
 		Google:    ModeAPI,
 		DeepSeek:  ModeAPI,
+		SubQ:      ModeCLI,
 		Jev:       ModeAPI,
 		Bash:      ModeAPI,
 	}

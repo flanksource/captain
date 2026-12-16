@@ -86,10 +86,13 @@ func HandleExitError(exitCode int, stderr string) error {
 // (Setup.Env — what the child process runs with). Collapsing those early is
 // how a container ends up receiving either none of the declared variables or
 // the entire host environment.
-func startCLIStream(ctx context.Context, command string, args []string, stdinData []byte, req *ai.Request, sandbox *api.SandboxConfig) (*exec.Cmd, io.ReadCloser, *bytes.Buffer, func(), error) {
+func startCLIStream(ctx context.Context, command string, args []string, stdinData []byte, req *ai.Request, sandbox *api.SandboxConfig, environments ...func([]string) []string) (*exec.Cmd, io.ReadCloser, *bytes.Buffer, func(), error) {
 	cmd, closeSandbox, err := newCLICommand(ctx, command, args, req, sandbox)
 	if err != nil {
 		return nil, nil, nil, nil, err
+	}
+	for _, environment := range environments {
+		cmd.Env = environment(cmd.Environ())
 	}
 	closeOnError := true
 	defer func() {

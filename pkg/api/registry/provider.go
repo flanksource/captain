@@ -136,6 +136,18 @@ type Provider struct {
 	classifyErr func(err error, base ErrorClass) ErrorClass
 }
 
+// VaultMode identifies the runtime whose provider token Captain manages.
+// SubQ runs locally but the embedded router authenticates upstream.
+func (p *Provider) VaultMode() RuntimeMode {
+	if p == SubQ {
+		return ModeCLI
+	}
+	if caps, ok := p.Caps(ModeAPI); ok && !caps.Keyless {
+		return ModeAPI
+	}
+	return ""
+}
+
 // SupportedEnvVars returns the auth environment variables for this provider, in
 // priority order.
 func (p *Provider) SupportedEnvVars() []string {

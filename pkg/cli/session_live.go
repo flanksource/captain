@@ -8,10 +8,13 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/flanksource/captain/pkg/database"
 )
 
 const defaultSessionLiveLimit = 25
+
+var loadedCodexThreads = codexhome.LoadedThreads
 
 type SessionDatabaseStatusWire struct {
 	Source              string     `json:"source,omitempty"`
@@ -49,6 +52,13 @@ func listLive(ctx context.Context, opts SessionListOptions) (SessionListResult, 
 	query := sessionRecordQuery{
 		Source: source, ProjectRoot: projectRoot, Query: opts.Query, LiveOnly: true,
 		Limit: limit, Cursor: opts.Cursor, ActivityFrom: activityFrom, ActivityBefore: activityBefore,
+	}
+	if source == "codex" || source == "all" {
+		query.LoadedCodex, err = loadedCodexThreads(ctx)
+		if err != nil {
+			return SessionListResult{}, err
+		}
+		query.CodexHost = captainHostID()
 	}
 	var page sessionRecordPage
 	if opts.Full {

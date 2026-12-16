@@ -20,6 +20,7 @@ type Metadata struct {
 	Approvals      ApprovalStats      `json:"approvals,omitempty"`
 	Plan           *Plan              `json:"plan,omitempty"`
 	PermissionMode api.PermissionMode `json:"permissionMode,omitempty"`
+	TitleSource    string             `json:"titleSource,omitempty"`
 	Name           string             `json:"name,omitempty"`
 }
 

@@ -238,6 +238,7 @@ var _ = Describe("Session cache", Ordered, func() {
 		}
 
 		It("serves compact resident picker rows without paging through history", func(ctx SpecContext) {
+			Expect(cache.Touch(ctx, ids[0])).To(Succeed())
 			code, body := status(ctx, cached, "/session-picker")
 			Expect(code).To(Equal(http.StatusOK), body)
 			var records []SessionRecord
@@ -270,5 +271,27 @@ var _ = Describe("Session cache", Ordered, func() {
 			Entry("rows without a cache", false, "/session-rows"),
 			Entry("changes without a cache", false, "/session-rows/changes"),
 		)
+	})
+	It("renames a non-chat session and immediately serves the new title from the cache", func(ctx SpecContext) {
+		id := ids[1]
+		req := httptest.NewRequest(http.MethodPatch, "/"+id.String(), strings.NewReader(`{"title":"  Review   dashboard UX "}`)).WithContext(WithSessionCache(ctx, cache))
+		response := httptest.NewRecorder()
+		SessionHandler().ServeHTTP(response, req)
+		Expect(response.Code).To(Equal(200), response.Body.String())
+		events, err := cache.Changes().Read(ctx, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).NotTo(BeEmpty())
+		Expect(events[len(events)-1].Change.Data).NotTo(BeNil())
+		Expect(string(*events[len(events)-1].Change.Data)).To(MatchJSON(`{"title":"Review dashboard UX"}`))
+		row, err := cache.Row(ctx, id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(row.Title).To(HaveValue(Equal("Review dashboard UX")))
+		page, err := RunSessionList(req.Context(), SessionListOptions{All: true, Query: "Review dashboard UX", View: "picker"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Sessions).To(ContainElement(HaveField("Title", "Review dashboard UX")))
+		detail, err := runSessionGet(req.Context(), db, SessionGetOptions{ID: id.String(), Primary: true, readPage: true, Tail: 100})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(detail.Sessions[0].Detail.Title).To(Equal("Review dashboard UX"))
+		Expect(detail.Sessions[0].Summary.Title).To(Equal("Review dashboard UX"))
 	})
 })
