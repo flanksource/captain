@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -30,7 +31,7 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 	defer cancel()
 	ctx = ai.ContextWithLogger(ctx, t)
 
-	rec, err := promptRecording(ctx, promptRecordingInput{Rendered: rendered, RunID: runID, Binding: binding})
+	rec, err := promptRecording(ctx, promptRecordingInput{Rendered: rendered, RunID: rendered.admissionKey(runID), Binding: binding})
 	if err != nil {
 		return failRun(t, stream, err)
 	}
@@ -62,6 +63,14 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 			stream.observer(iteration, event)
 		}
 	}
+	var answered atomic.Bool
+	observed := onEvent
+	onEvent = func(iteration int, event ai.Event) {
+		if isAnswer(event.Kind) {
+			answered.Store(true)
+		}
+		observed(iteration, event)
+	}
 	result, err := promptrun.Run(ctx, promptrun.Input{
 		Resolved: promptResolution(rendered, req),
 		Config:   rendered.Config,
@@ -71,6 +80,13 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 		NoStream: noStream,
 		Record:   rec,
 	})
+	if rendered.replaceable(ctx, stream, answered.Load(), err) {
+		fallback, fallbackErr := startResumeFallback(t, stream, rendered, err)
+		if fallbackErr != nil {
+			return failRun(t, stream, fallbackErr)
+		}
+		return runPromptWorkflow(t, fallback, timeout, runID, stream, binding, noStream)
+	}
 	stream.setRunMetadata(result.SessionID, firstNonEmpty(result.Model, rendered.Model))
 	if result.Response != nil && result.Response.Context != nil {
 		stream.setSessionContext(*result.Response.Context)

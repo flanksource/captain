@@ -62,7 +62,9 @@ func listLive(ctx context.Context, opts SessionListOptions) (SessionListResult, 
 	}
 	var page sessionRecordPage
 	if opts.Full {
-		page, err = dbAllSessionRecords(ctx, db, query)
+		if page, err = dbAllSessionRecords(ctx, db, query); err == nil {
+			page, err = withRunningProcesses(ctx, page, query)
+		}
 	} else {
 		page, err = dbSessionRecords(ctx, db, query)
 	}

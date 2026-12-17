@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/flanksource/captain/pkg/api/registry"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
@@ -23,6 +24,16 @@ func containAll(parts ...string) types.GomegaMatcher {
 }
 
 var _ = Describe("SubQ router", func() {
+	It("sends Savant's native high effort for a medium selector", func() {
+		model, err := registry.ResolveModel(registry.Model{Name: "cli:subq:medium"})
+		Expect(err).NotTo(HaveOccurred())
+		var req request
+		Expect(json.Unmarshal([]byte(`{"messages":[{"role":"user","content":"answer"}]}`), &req)).To(Succeed())
+		body, err := translate(req, Config{Model: model.Name, Effort: string(model.Effort)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(body).To(MatchJSON(`{"model":"subq-savant-latest","stream":false,"messages":[{"role":"user","content":"answer"}],"reasoning_effort":"high"}`))
+	})
+
 	It("preserves tool correlation, errors and images while pinning the upstream model", func() {
 		var req request
 		Expect(json.Unmarshal([]byte(`{"model":"haiku","system":[{"type":"text","text":"instructions"}],"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"read1","name":"Read","input":{"path":"test"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"read1","is_error":true,"content":"missing"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"YQ=="}}]}],"tools":[{"name":"Read","input_schema":{"type":"object"}}]}`), &req)).To(Succeed())

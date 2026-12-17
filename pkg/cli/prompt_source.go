@@ -371,6 +371,7 @@ func actionFlagsToOptions(f map[string]string) (AIPromptOptions, error) {
 	}
 	o.MaxTurns = turns
 	o.Resume = f["resume"]
+	o.ResumeFallback = f["resume-fallback"]
 	o.Edit = flagBool(f["edit"])
 	o.AllowedTools = flagSlice(f["allowed-tools"])
 	o.DisallowedTools = flagSlice(f["disallowed-tools"])
