@@ -232,6 +232,9 @@ func runtimeCommonPaths(p *ModelProvider, mode RuntimeMode) []string {
 	if p != Jev {
 		paths = append(paths, "temperature")
 	}
+	if appliesRequestTimeout(RuntimeOf(p, mode)) {
+		paths = append(paths, "budget.requestTimeout")
+	}
 	if p != nil {
 		if caps, found := p.Caps(mode); found {
 			if caps.Resume {

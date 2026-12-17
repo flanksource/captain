@@ -150,6 +150,9 @@
         },
         "timeout": {
           "type": "string"
+        },
+        "requestTimeout": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
