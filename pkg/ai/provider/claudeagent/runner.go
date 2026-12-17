@@ -29,6 +29,9 @@ var messagesTS string
 //go:embed bash_guard.ts
 var bashGuardTS string
 
+//go:embed query_env.ts
+var queryEnvTS string
+
 //go:embed package.json
 var agentPackageJSON string
 
@@ -53,6 +56,7 @@ func prepareAgentDir() (string, error) {
 		{"elicitation.ts", elicitationTS},
 		{"messages.ts", messagesTS},
 		{"bash_guard.ts", bashGuardTS},
+		{"query_env.ts", queryEnvTS},
 		{"package.json", agentPackageJSON},
 	}
 	for _, source := range sources {
