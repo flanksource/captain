@@ -82,6 +82,9 @@ func (j Job) Input(dir string) promptrun.Input {
 		Verify:            verify.Options{Timeout: j.VerifyTimeout},
 		Timeout:           j.Timeout,
 		Repo:              dir,
+		// The caller transcribes a whole API-mode run from the turns relayed to it; the
+		// environment writes the API-mode calls it can't, for its transcripts to ship.
+		TranscribeAPICalls: true,
 	}
 }
 

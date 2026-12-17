@@ -112,10 +112,16 @@ type offeredTool struct {
 // run rejected outright never gets past. Only a run whose events the recorder
 // sees can be transcribed.
 func (r *Recorder) transcribeAPIRun() {
-	if r.knownSessID != "" || r.verifyOnly || TranscriptSource(r.runtime) != api.TranscriptSourceAPI {
+	if !recorderTranscribes(r.runtime, r.verifyOnly, r.knownSessID) {
 		return
 	}
 	r.knownSessID = uuid.NewSHA1(r.runID, []byte(api.TranscriptSourceAPI)).String()
+}
+
+// recorderTranscribes reports whether a recorder writes a run's transcript from the turns it
+// observes: an API-mode run that generates and names no provider session of its own.
+func recorderTranscribes(runtime api.Runtime, verifyOnly bool, providerSessionID string) bool {
+	return strings.TrimSpace(providerSessionID) == "" && !verifyOnly && TranscriptSource(runtime) == api.TranscriptSourceAPI
 }
 
 // Start marks the run running with the spec that actually runs — the one setup
