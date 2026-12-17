@@ -38,6 +38,7 @@ func Hooks(ctx context.Context, in Input, provider ai.Provider) ([]any, error) {
 	if opts.Provider == nil {
 		opts.Provider = provider
 	}
+	opts.Provider = in.apiCalls.judge(opts.Provider)
 	if opts.RunSpec == nil {
 		// A verifier that runs an agent of its own inherits the run's model,
 		// permissions and budget from here. It is the resolved request — the same

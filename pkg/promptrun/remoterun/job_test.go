@@ -66,6 +66,7 @@ func TestAJobRebuildsThePromptRunInTheEnvironmentsCheckout(t *testing.T) {
 	assert.Equal(t, 5*time.Minute, relocated.Verify.Timeout)
 	assert.Equal(t, 30*time.Minute, relocated.Timeout)
 	assert.Nil(t, relocated.Record, "the environment records nothing")
+	assert.True(t, relocated.TranscribeAPICalls, "it writes the API-mode calls the caller doesn't transcribe, and ships them")
 	assert.Empty(t, relocated.Config.Tools, "Execute gives the run its tools, which call the caller")
 }
 

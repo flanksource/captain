@@ -91,7 +91,8 @@ type Input struct {
 	OnEnvironmentEvent func(EnvironmentEvent)
 	// OnTranscript receives a whole run's transcript files as its agent writes
 	// them in its environment, each whole as it is now: source is the agent
-	// (claude, codex) and name the file's path under that agent's transcript
+	// (claude, codex), or api for the API-mode calls captain transcribes there
+	// (TranscribeAPICalls), and name the file's path under that transcript
 	// directory. nil leaves them to the sandbox, which keeps them where the
 	// agent would here. A local run's transcripts are already here.
 	OnTranscript func(source, name string, data []byte)
@@ -113,6 +114,14 @@ type Input struct {
 	// run's provider when nil, and RunSpec from the resolved request; Progress
 	// receives in-flight snapshots.
 	Verify verify.Options
+	// TranscribeAPICalls has a run with no Record write the transcript of each
+	// API-mode model call no recorder transcribes, under captain's API transcript
+	// root (history.APITranscriptRoot), one session each: an agent or CLI run's
+	// API-mode fallback, and the verification prompts an API-mode model judges.
+	// A whole API-mode run's own turns are left to the caller, whose recorder
+	// transcribes them from OnEvent. A whole run's environment sets it, and
+	// ships what it writes as its transcripts.
+	TranscribeAPICalls bool
 	// OnEvent taps the live event stream: the model's events and the hooks'. It
 	// takes the runner's own signature — a renderer needs the turn an event
 	// belongs to, and a single-turn caller ignores it.
@@ -151,6 +160,9 @@ type Input struct {
 	// recorder is the recorded run's own recorder, set once it is admitted, so a
 	// child prompt a hook starts is filed under it.
 	recorder *Recorder
+	// apiCalls transcribes the API-mode calls of a run that TranscribeAPICalls,
+	// set once its provider is built and shared with its child prompts.
+	apiCalls *apiCalls
 }
 
 type ApprovalOptions struct {
@@ -234,6 +246,9 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 		return Result{}, false, err
 	}
 	defer release()
+	if in.TranscribeAPICalls && rec == nil && in.apiCalls == nil {
+		in.apiCalls = newAPICalls(in, executingRuntime(provider, admission.model))
+	}
 
 	hooks, err := runHooks(ctx, &in, provider, admission.model, rec)
 	if err != nil {
@@ -245,11 +260,13 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 	}
 
 	var identity runIdentity
+	conversation := in.apiCalls.conversation(provider)
 	runner := &agent.Runner[string]{
 		Provider: streamer, Request: in.Resolved.Spec, Hooks: hooks,
 		MaxIterations: maxIterations(in), Repo: repoOf(in), Cwd: in.Resolved.Spec.Cwd(), Scope: scopeOf(in),
 		OnEvent: func(iter int, ev ai.Event) {
 			identity.observe(ev)
+			conversation.observe(ev)
 			if rec != nil {
 				rec.Observe(iter, ev)
 			}
@@ -259,6 +276,7 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 		},
 	}
 	out, runErr := runner.Run(ctx)
+	conversation.close(runErr)
 	result, resultErr := newResult(out, identity, time.Since(start))
 	if ctx.Err() == nil && runErr == nil {
 		runErr = resultErr
