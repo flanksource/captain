@@ -162,11 +162,10 @@ func isEphemeralClaudeTranscript(projectsDir, path string) bool {
 }
 
 func normalizedDirectoryExists(root, target string) bool {
-	normalizedRoot := claude.NormalizePath(root)
-	if normalizedRoot == target {
+	if claude.NormalizePath(root) == target {
 		return true
 	}
-	if !strings.HasPrefix(target, normalizedRoot+"-") {
+	if !claude.ProjectDirUnder(target, root) {
 		return false
 	}
 	entries, err := os.ReadDir(root)

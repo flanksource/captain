@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai/history"
+	"github.com/flanksource/captain/pkg/claude"
 )
 
 func TestSessionLogPath(t *testing.T) {
@@ -17,7 +18,7 @@ func TestSessionLogPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SessionLogPath() error = %v", err)
 	}
-	wantSuffix := filepath.Join(history.NormalizePath("/tmp/work"), "abc-123.jsonl")
+	wantSuffix := filepath.Join(claude.NormalizePath("/tmp/work"), "abc-123.jsonl")
 	if !strings.HasSuffix(got, wantSuffix) {
 		t.Fatalf("SessionLogPath() = %q, want suffix %q", got, wantSuffix)
 	}
