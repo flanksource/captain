@@ -48,6 +48,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "readline";
 import { preToolUseGuards } from "./bash_guard.js";
+import { queryEnv } from "./query_env.js";
 import { elicitHost } from "./elicitation.js";
 import { handleMessage } from "./messages.js";
 import {
@@ -113,6 +114,9 @@ interface InitializeParams {
   // guardGitCommits blocks the agent's own git add/commit; captain sets it only
   // when it (or its host) owns the run's commits.
   guardGitCommits?: boolean;
+  // env holds variables Claude Code starts with on top of the bridge's own,
+  // such as API_TIMEOUT_MS from the run's budget.requestTimeout.
+  env?: Record<string, string>;
 }
 
 // HostDecision is the can_use_tool reply shape from the Go host. interrupt
@@ -158,6 +162,7 @@ function buildOptions(params: InitializeParams): Options {
     effort: params.effort,
     maxTurns: params.maxTurns || undefined,
     maxBudgetUsd: params.maxBudgetUsd || undefined,
+    env: queryEnv(params.env, process.env),
     permissionMode,
     permissionPrompts: brokered ? "host" : "none",
     // Stream text and thinking as they are produced. Without it the SDK reports

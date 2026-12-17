@@ -519,6 +519,10 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 	if maxBudget == 0 {
 		maxBudget = p.cfg.Budget.Cost
 	}
+	env, err := api.ClaudeRequestTimeoutEnv(req.Budget)
+	if err != nil {
+		return initializeParams{}, err
+	}
 
 	return initializeParams{
 		Cwd:                req.Cwd(),
@@ -542,6 +546,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		StrictMCPConfig:    req.Permissions.MCP.Disabled,
 		CallerToolUseIDKey: callerToolUseIDKey(p.callerTools),
 		GuardGitCommits:    req.Workflow != nil && len(req.Workflow.Commits) > 0,
+		Env:                env,
 	}, nil
 }
 

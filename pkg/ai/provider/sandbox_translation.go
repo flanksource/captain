@@ -48,6 +48,13 @@ func claudeSettingsDocument(req ai.Request, monitorBinary string) ([]byte, error
 		}
 		settings["sandbox"] = sandbox
 	}
+	if env, err := api.ClaudeRequestTimeoutEnv(req.Budget); err != nil {
+		return nil, err
+	} else if len(env) > 0 {
+		// Claude Code applies its settings' env to itself, which reaches it
+		// inside any sandbox the CLI runs in, as a process variable would not.
+		settings["env"] = env
+	}
 	if monitorBinary != "" {
 		monitor, err := claudeMonitorSettings(monitorBinary)
 		if err != nil {

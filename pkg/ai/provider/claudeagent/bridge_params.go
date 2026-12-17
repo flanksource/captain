@@ -14,7 +14,8 @@ import (
 // subagent tool notifications. Version 4 made the git add/commit guard
 // conditional on initialize's guardGitCommits. Version 5 stamps each prompt's
 // uuid and reports the prompts a result consumed (user_message_uuids).
-const bridgeProtocolVersion = 5
+// Version 6 starts Claude Code with initialize's env on top of the bridge's.
+const bridgeProtocolVersion = 6
 
 // initializeReply is agent.ts's answer to initialize.
 type initializeReply struct {
@@ -68,4 +69,7 @@ type initializeParams struct {
 	// is also the declaration a host owning commits (promptrun CallerOwnsCommits)
 	// keeps on the request. Otherwise git falls through to the permission rules.
 	GuardGitCommits bool `json:"guardGitCommits"`
+	// Env holds variables Claude Code starts with on top of the bridge's own
+	// environment: API_TIMEOUT_MS from budget.requestTimeout.
+	Env map[string]string `json:"env,omitempty"`
 }
