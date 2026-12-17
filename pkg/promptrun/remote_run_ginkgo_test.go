@@ -184,10 +184,12 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 		Expect(transcript.Source).To(Equal(api.TranscriptSourceAPI))
 		path, err := history.APITranscriptPath(transcript.ProviderSessionID)
 		Expect(err).NotTo(HaveOccurred())
-		input, err := monitor.BuildIngestInput(ctx, db, "remote-api-test", api.TranscriptSourceAPI, path)
+		input, err := monitor.BuildIngestInput(ctx, db, transcript.HostID, api.TranscriptSourceAPI, path)
 		Expect(err).NotTo(HaveOccurred())
 		ingested, err := db.IngestTranscript(ctx, input)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(ingested.ID).To(Equal(transcript.ID), "the calls land on the transcript session the run bound, under its admission session")
+		Expect(ingested.ParentSessionID).To(HaveValue(Equal(run.SessionID)))
 
 		var calls []struct {
 			Model, Provider, Mode     string
