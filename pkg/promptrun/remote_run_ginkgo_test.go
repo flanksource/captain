@@ -10,8 +10,10 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/captain/pkg/monitor"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/google/uuid"
 )
@@ -155,6 +157,52 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(admission.CWD).To(Equal("/workspace/src"), "the run started where the runner says it did")
 		Expect(admission.ProviderSessionID).To(Equal(providerSessionID), "the relayed events are observed")
+	})
+
+	It("writes a recorded API-mode run's transcript from the turns the runner relays, which files their calls", func(ctx SpecContext) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		db := openRecordDB()
+		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			Expect(started(in.Resolved.Spec)).To(Succeed())
+			in.OnEvent(1, apiTurn(api.RoleUser, nil, api.Part{Type: api.PartText, Text: "Triage this TODO."}))
+			in.OnEvent(1, apiTurn(api.RoleAssistant, &ai.Usage{InputTokens: 2000, OutputTokens: 500},
+				api.Part{Type: api.PartText, Text: `{"summary":"done"}`}))
+			return promptrun.Result{Response: &api.Response{Text: `{"summary":"done"}`}, Passed: true}, nil
+		}
+		in := wholeRun()
+		in.Resolved.Spec.Model = api.Model{Name: apiModel, Provider: api.Anthropic, Mode: api.ModeAPI}
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+
+		result, err := promptrun.Run(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+
+		run, err := db.GetPromptRun(ctx, result.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.ExecutionSessionID).NotTo(BeNil(), "the host binds the transcript it writes for the run")
+		transcript, err := db.GetSession(ctx, *run.ExecutionSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(transcript.Source).To(Equal(api.TranscriptSourceAPI))
+		path, err := history.APITranscriptPath(transcript.ProviderSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		input, err := monitor.BuildIngestInput(ctx, db, "remote-api-test", api.TranscriptSourceAPI, path)
+		Expect(err).NotTo(HaveOccurred())
+		ingested, err := db.IngestTranscript(ctx, input)
+		Expect(err).NotTo(HaveOccurred())
+
+		var calls []struct {
+			Model, Provider, Mode     string
+			InputTokens, OutputTokens int64
+		}
+		Expect(db.Gorm().WithContext(ctx).Raw(`SELECT calls.model, calls.provider, calls.mode, calls.input_tokens, calls.output_tokens
+			FROM captain_model_calls calls JOIN captain_turns turns ON turns.id = calls.turn_id WHERE turns.session_id = ?`,
+			ingested.ID).Scan(&calls).Error).To(Succeed())
+		Expect(calls).To(ConsistOf(And(
+			HaveField("Model", apiModel), HaveField("Provider", "anthropic"), HaveField("Mode", string(api.ModeAPI)),
+			HaveField("InputTokens", BeEquivalentTo(2000)), HaveField("OutputTokens", BeEquivalentTo(500)),
+		)))
+		overview, err := db.GetSessionOverviewByIdentity(ctx, ingested.ID.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(overview.CostUSD).To(BeNumerically(">", 0), "the call is priced from its model")
 	})
 
 	It("files where a recorded run's environment ran, and the sandbox it was asked to run in", func(ctx SpecContext) {
