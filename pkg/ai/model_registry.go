@@ -59,11 +59,7 @@ func registryModelDef(m registry.KnownModel, p *ModelProvider, mode RuntimeMode)
 // Every caller applies it at read time. Baking it into a value built at package
 // init would freeze the empty opt-out set that exists before config load.
 func enabledEfforts(supported []api.Effort, defaultEffort api.Effort) ([]api.Effort, api.Effort) {
-	disabled := Disabled()
-	if disabled.Effort(defaultEffort) {
-		defaultEffort = api.EffortNone
-	}
-	return disabled.Efforts(append([]api.Effort(nil), supported...)), defaultEffort
+	return registry.EnabledModelEfforts(supported, defaultEffort)
 }
 
 // RegistryModelDef returns the registry metadata for an exact model on a
