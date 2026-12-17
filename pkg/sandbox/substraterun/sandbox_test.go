@@ -350,8 +350,12 @@ func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 	path, err := transcriptPath(home, "codex", "2026/11/04/rollout-1.jsonl")
 	require.NoError(t, err)
 	assert.Equal(t, "/home/me/.codex/sessions/2026/11/04/rollout-1.jsonl", path)
+	path, err = transcriptPath(home, "api", "0b4c4a8e-6a1b-4d0e-9a4c-2f3d0c1b2a3e.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, "/home/me/.captain/transcripts/api/0b4c4a8e-6a1b-4d0e-9a4c-2f3d0c1b2a3e.jsonl", path,
+		"an API-mode transcript the environment wrote is kept where captain writes its own")
 	for _, tc := range []struct{ source, name, want string }{
-		{"gemini", "a.jsonl", `transcript source "gemini" is not claude or codex`},
+		{"gemini", "a.jsonl", `transcript source "gemini" is not api, claude or codex`},
 		{"claude", "../../.ssh/authorized_keys.jsonl", `transcript name "../../.ssh/authorized_keys.jsonl" must be a relative .jsonl path inside claude's transcripts`},
 		{"claude", "/etc/passwd.jsonl", `transcript name "/etc/passwd.jsonl" must be a relative .jsonl path inside claude's transcripts`},
 		{"claude", "notes.txt", `transcript name "notes.txt" must be a relative .jsonl path inside claude's transcripts`},
@@ -359,6 +363,20 @@ func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 		_, err := transcriptPath(home, tc.source, tc.name)
 		assert.EqualError(t, err, tc.want)
 	}
+}
+
+func TestTheEnvironmentSendsTheAPIModeTranscriptsItWrote(t *testing.T) {
+	home := t.TempDir()
+	written := filepath.Join(home, ".captain", "transcripts", "api", "judge-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(written), 0o755))
+	require.NoError(t, os.WriteFile(written, []byte("{}\n"), 0o600))
+	var sent []remoterun.Transcript
+	sender := &transcriptSender{home: home, send: func(message remoterun.Message) error {
+		sent = append(sent, *message.Transcript)
+		return nil
+	}}
+	require.NoError(t, sender.sync())
+	assert.Equal(t, []remoterun.Transcript{{Source: "api", Name: "judge-1.jsonl", Data: []byte("{}\n")}}, sent)
 }
 
 // environmentLog is the environment's output that err points at, for a failed run's message.

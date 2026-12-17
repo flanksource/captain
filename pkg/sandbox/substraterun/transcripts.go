@@ -1,5 +1,6 @@
-// A whole run's transcripts: the environment sends the files its agent writes as they change,
-// and the caller keeps them where that agent would keep them on the caller's machine.
+// A whole run's transcripts: the environment sends the files its agent, and captain for the
+// API-mode calls it makes, write as they change, and the caller keeps them where they would be
+// kept on the caller's machine.
 package substraterun
 
 import (
@@ -18,8 +19,10 @@ import (
 	"github.com/flanksource/commons/logger"
 )
 
-// transcriptRoots are where each agent writes its transcripts, under the home directory.
+// transcriptRoots are where each agent writes its transcripts, under the home directory, and
+// where captain writes those of API-mode calls (history.APITranscriptRoot).
 var transcriptRoots = map[string]string{
+	"api":    filepath.Join(".captain", "transcripts", "api"),
 	"claude": filepath.Join(".claude", "projects"),
 	"codex":  filepath.Join(".codex", "sessions"),
 }
@@ -107,7 +110,7 @@ func (s *transcriptSender) every(ctx context.Context, interval time.Duration, lo
 func transcriptPath(home, source, name string) (string, error) {
 	root, ok := transcriptRoots[source]
 	if !ok {
-		return "", fmt.Errorf("transcript source %q is not claude or codex", source)
+		return "", fmt.Errorf("transcript source %q is not api, claude or codex", source)
 	}
 	// No ".." at all, even one that cleans away: the name is joined under the agent's directory.
 	if name == "" || filepath.IsAbs(name) || strings.Contains(name, "..") || filepath.Ext(name) != ".jsonl" {
