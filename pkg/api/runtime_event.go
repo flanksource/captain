@@ -139,8 +139,8 @@ type Event struct {
 	// from one runtime to another, and each keeps its own transcript. Zero when
 	// nothing stamped it.
 	Runtime Runtime
-	Error     string // when Kind == EventError
-	Reason    string // when Kind == EventInterrupted or EventVerifyFailed
+	Error   string // when Kind == EventError
+	Reason  string // when Kind == EventInterrupted or EventVerifyFailed
 
 	// Duration is how long the reported work took, when the event reports a
 	// completed unit of work rather than a fragment of one (EventVerified /
