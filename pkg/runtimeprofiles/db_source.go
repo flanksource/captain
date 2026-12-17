@@ -19,6 +19,10 @@ const DBSourceID = "db"
 type DBSourceOptions struct {
 	Read  func(context.Context) (*database.DB, error)
 	Write func(context.Context) (*database.DB, error)
+	// Namespace confines the source to the records a host keeps in it, such as
+	// an organization's: it reads only those and creates records there. Empty
+	// is captain's own namespace.
+	Namespace string
 }
 
 // NewDBSource exposes the captain_runtime_presets and captain_runtime_profiles
@@ -96,7 +100,7 @@ func (s dbPresets) List(ctx context.Context) ([]Preset, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.ListRuntimePresets(ctx)
+	rows, err := db.ListRuntimePresets(ctx, s.options.Namespace)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -116,7 +120,7 @@ func (s dbPresets) Get(ctx context.Context, key string) (Preset, error) {
 	if err != nil {
 		return Preset{}, err
 	}
-	row, err := db.GetRuntimePreset(ctx, id)
+	row, err := db.GetRuntimePreset(ctx, s.options.Namespace, id)
 	if err != nil {
 		return Preset{}, mapDBError(err)
 	}
@@ -128,7 +132,7 @@ func (s dbPresets) Create(ctx context.Context, in PresetInput) (Preset, error) {
 	if err != nil {
 		return Preset{}, err
 	}
-	row, err := db.CreateRuntimePreset(ctx, database.RuntimePresetInput(in))
+	row, err := db.CreateRuntimePreset(ctx, s.options.Namespace, database.RuntimePresetInput(in))
 	if err != nil {
 		return Preset{}, mapDBError(err)
 	}
@@ -144,7 +148,7 @@ func (s dbPresets) Update(ctx context.Context, key string, in PresetInput) (Pres
 	if err != nil {
 		return Preset{}, err
 	}
-	row, err := db.UpdateRuntimePreset(ctx, id, database.RuntimePresetInput(in))
+	row, err := db.UpdateRuntimePreset(ctx, s.options.Namespace, id, database.RuntimePresetInput(in))
 	if err != nil {
 		return Preset{}, mapDBError(err)
 	}
@@ -160,7 +164,7 @@ func (s dbPresets) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	return mapDBError(db.DeleteRuntimePreset(ctx, id))
+	return mapDBError(db.DeleteRuntimePreset(ctx, s.options.Namespace, id))
 }
 
 type dbProfiles struct{ *dbSource }
@@ -170,7 +174,7 @@ func (s dbProfiles) List(ctx context.Context) ([]Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.ListRuntimeProfiles(ctx)
+	rows, err := db.ListRuntimeProfiles(ctx, s.options.Namespace)
 	if err != nil {
 		return nil, mapDBError(err)
 	}
@@ -190,7 +194,7 @@ func (s dbProfiles) Get(ctx context.Context, key string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	row, err := db.GetRuntimeProfile(ctx, id)
+	row, err := db.GetRuntimeProfile(ctx, s.options.Namespace, id)
 	if err != nil {
 		return Profile{}, mapDBError(err)
 	}
@@ -202,7 +206,7 @@ func (s dbProfiles) Create(ctx context.Context, in ProfileInput) (Profile, error
 	if err != nil {
 		return Profile{}, err
 	}
-	row, err := db.CreateRuntimeProfile(ctx, database.RuntimeProfileInput(in))
+	row, err := db.CreateRuntimeProfile(ctx, s.options.Namespace, database.RuntimeProfileInput(in))
 	if err != nil {
 		return Profile{}, mapDBError(err)
 	}
@@ -218,7 +222,7 @@ func (s dbProfiles) Update(ctx context.Context, key string, in ProfileInput) (Pr
 	if err != nil {
 		return Profile{}, err
 	}
-	row, err := db.UpdateRuntimeProfile(ctx, id, database.RuntimeProfileInput(in))
+	row, err := db.UpdateRuntimeProfile(ctx, s.options.Namespace, id, database.RuntimeProfileInput(in))
 	if err != nil {
 		return Profile{}, mapDBError(err)
 	}
@@ -234,5 +238,5 @@ func (s dbProfiles) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	return mapDBError(db.DeleteRuntimeProfile(ctx, id))
+	return mapDBError(db.DeleteRuntimeProfile(ctx, s.options.Namespace, id))
 }
