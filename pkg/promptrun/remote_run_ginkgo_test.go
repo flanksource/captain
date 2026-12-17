@@ -4,6 +4,7 @@ package promptrun_test
 
 import (
 	"context"
+	"os"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -205,6 +206,61 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 		overview, err := db.GetSessionOverviewByIdentity(ctx, ingested.ID.String())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(overview.CostUSD).To(BeNumerically(">", 0), "the call is priced from its model")
+	})
+
+	It("leaves an API-mode run's Claude agent fallback, whose own transcript the environment ships, out of the API transcript", func(ctx SpecContext) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		db := openRecordDB()
+		served, agent := api.RuntimeOf(api.Anthropic, api.ModeAPI), api.RuntimeOf(api.Anthropic, api.ModeAgent)
+		stamped := func(runtime api.Runtime, ev ai.Event) ai.Event {
+			ev.Runtime = runtime
+			return ev
+		}
+		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			Expect(started(in.Resolved.Spec)).To(Succeed())
+			in.OnEvent(1, stamped(served, apiTurn(api.RoleUser, nil, api.Part{Type: api.PartText, Text: "Triage this TODO."})))
+			in.OnEvent(1, stamped(served, apiTurn(api.RoleAssistant, &ai.Usage{InputTokens: 2000, OutputTokens: 500},
+				api.Part{Type: api.PartText, Text: "Looking."})))
+			// The API model failed the next turn before answering, and the Claude agent took it.
+			in.OnEvent(2, ai.Event{Kind: ai.EventSystem, SessionID: "claude-fallback-session", Model: "claude-sonnet-5", Runtime: agent})
+			in.OnEvent(2, stamped(agent, ai.Event{Kind: ai.EventTurn, Model: "claude-sonnet-5", Usage: &ai.Usage{InputTokens: 700, OutputTokens: 70},
+				Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "Triaged."}}}}))
+			return promptrun.Result{Response: &api.Response{Text: "Triaged."}, Passed: true}, nil
+		}
+		in := wholeRun()
+		in.Resolved.Spec.Model = api.Model{Name: apiModel, Provider: api.Anthropic, Mode: api.ModeAPI}
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+
+		result, err := promptrun.Run(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+
+		run, err := db.GetPromptRun(ctx, result.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.ExecutionSessionID).NotTo(BeNil())
+		transcript, err := db.GetSession(ctx, *run.ExecutionSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		path, err := history.APITranscriptPath(transcript.ProviderSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		data, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(ContainSubstring("Looking."))
+		Expect(string(data)).NotTo(ContainSubstring("Triaged."), "the agent's turn is in the Claude transcript the environment ships")
+
+		input, err := monitor.BuildIngestInput(ctx, db, transcript.HostID, api.TranscriptSourceAPI, path)
+		Expect(err).NotTo(HaveOccurred())
+		ingested, err := db.IngestTranscript(ctx, input)
+		Expect(err).NotTo(HaveOccurred())
+		var calls []struct {
+			Model, Mode               string
+			InputTokens, OutputTokens int64
+		}
+		Expect(db.Gorm().WithContext(ctx).Raw(`SELECT calls.model, calls.mode, calls.input_tokens, calls.output_tokens
+			FROM captain_model_calls calls JOIN captain_turns turns ON turns.id = calls.turn_id WHERE turns.session_id = ?`,
+			ingested.ID).Scan(&calls).Error).To(Succeed())
+		Expect(calls).To(ConsistOf(And(
+			HaveField("Model", apiModel), HaveField("Mode", string(api.ModeAPI)),
+			HaveField("InputTokens", BeEquivalentTo(2000)), HaveField("OutputTokens", BeEquivalentTo(500)),
+		)), "only the API-mode call, so ingesting the Claude transcript counts the agent's call once")
 	})
 
 	It("files where a recorded run's environment ran, and the sandbox it was asked to run in", func(ctx SpecContext) {

@@ -58,9 +58,17 @@ type apiConversation struct {
 	unwritable bool
 }
 
-// observe writes ev when the provider streaming it serves the API mode.
+// observe writes ev when it was served in the API mode: by the runtime it names, or else the one
+// the provider streaming it serves.
 func (c *apiConversation) observe(ev ai.Event) {
-	if c == nil || c.unwritable || c.provider.GetRuntime().Mode != api.ModeAPI || (ev.Kind != ai.EventTurn && ev.Kind != ai.EventError) {
+	if c == nil || c.unwritable || (ev.Kind != ai.EventTurn && ev.Kind != ai.EventError) {
+		return
+	}
+	served := ev.Runtime
+	if served == (api.Runtime{}) {
+		served = c.provider.GetRuntime()
+	}
+	if served.Mode != api.ModeAPI {
 		return
 	}
 	if c.transcript == nil {

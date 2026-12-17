@@ -252,12 +252,19 @@ func (r *Recorder) openAPITranscript(transcript *database.Session) error {
 
 // writeAPITranscript appends what an API-mode run exchanged with its model.
 func (r *Recorder) writeAPITranscript(ev ai.Event) {
-	if r.apiLog == nil {
+	if r.apiLog == nil || r.servedOutsideAPIRun(ev) {
 		return
 	}
 	if err := r.apiLog.write(ev); err != nil {
 		r.keep(fmt.Errorf("promptrun: API transcript of run %s: %w", r.runID, err))
 	}
+}
+
+// servedOutsideAPIRun reports that ev, in an API-mode run, was served by an
+// agent or CLI fallback: its own transcript, under its own session, is that
+// fallback's record, so the run neither binds its session nor transcribes it.
+func (r *Recorder) servedOutsideAPIRun(ev ai.Event) bool {
+	return TranscriptSource(r.runtime) == api.TranscriptSourceAPI && ev.Runtime != (api.Runtime{}) && ev.Runtime.Mode != api.ModeAPI
 }
 
 // closeAPITranscript ends an API-mode run's transcript, with the run's error
@@ -394,7 +401,7 @@ func registerTranscript(ctx context.Context, db *database.DB, transcript *databa
 func (r *Recorder) Observe(iter int, ev ai.Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ev.Kind == ai.EventSystem && ev.SessionID != "" {
+	if ev.Kind == ai.EventSystem && ev.SessionID != "" && !r.servedOutsideAPIRun(ev) {
 		r.keep(r.bindTranscript(ev.SessionID))
 	}
 	r.writeAPITranscript(ev)
