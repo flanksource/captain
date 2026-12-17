@@ -24,7 +24,7 @@ func TestInstanceKeyDistinguishesBaseURL(t *testing.T) {
 }
 
 func TestPluginForAnthropicCarriesBaseURL(t *testing.T) {
-	plugin, err := pluginFor(ai.Anthropic, "k", mockBaseURL)
+	plugin, err := pluginFor(ai.Anthropic, "k", mockBaseURL, 0)
 	require.NoError(t, err)
 
 	got, ok := plugin.(*anthropic.Anthropic)
@@ -35,13 +35,13 @@ func TestPluginForAnthropicCarriesBaseURL(t *testing.T) {
 // openai.OpenAI has no BaseURL field, so the override has to travel as a client
 // request option instead.
 func TestPluginForOpenAICarriesBaseURLAsAnOption(t *testing.T) {
-	plugin, err := pluginFor(ai.OpenAI, "k", mockBaseURL)
+	plugin, err := pluginFor(ai.OpenAI, "k", mockBaseURL, 0)
 	require.NoError(t, err)
 	overridden, ok := plugin.(*openai.OpenAI)
 	require.True(t, ok)
 	assert.Len(t, overridden.Opts, 1, "the endpoint override is configured")
 
-	plugin, err = pluginFor(ai.OpenAI, "k", "")
+	plugin, err = pluginFor(ai.OpenAI, "k", "", 0)
 	require.NoError(t, err)
 	plain, ok := plugin.(*openai.OpenAI)
 	require.True(t, ok)
@@ -49,13 +49,13 @@ func TestPluginForOpenAICarriesBaseURLAsAnOption(t *testing.T) {
 }
 
 func TestPluginForDeepSeekOverridesItsHardcodedEndpoint(t *testing.T) {
-	plugin, err := pluginFor(ai.DeepSeek, "k", mockBaseURL)
+	plugin, err := pluginFor(ai.DeepSeek, "k", mockBaseURL, 0)
 	require.NoError(t, err)
 	overridden, ok := plugin.(*compat_oai.OpenAICompatible)
 	require.True(t, ok)
 	assert.Equal(t, mockBaseURL, overridden.BaseURL)
 
-	plugin, err = pluginFor(ai.DeepSeek, "k", "")
+	plugin, err = pluginFor(ai.DeepSeek, "k", "", 0)
 	require.NoError(t, err)
 	plain, ok := plugin.(*compat_oai.OpenAICompatible)
 	require.True(t, ok)
@@ -65,14 +65,14 @@ func TestPluginForDeepSeekOverridesItsHardcodedEndpoint(t *testing.T) {
 // googlegenai exposes no endpoint override, so an APIURL that cannot be honoured
 // must fail rather than quietly calling the real API.
 func TestPluginForRejectsGeminiBaseURL(t *testing.T) {
-	_, err := pluginFor(ai.Google, "k", mockBaseURL)
+	_, err := pluginFor(ai.Google, "k", mockBaseURL, 0)
 	require.ErrorContains(t, err, "does not support an API URL override")
 
-	_, err = pluginFor(ai.Google, "k", "")
+	_, err = pluginFor(ai.Google, "k", "", 0)
 	require.NoError(t, err)
 }
 
 func TestGetInstanceRequiresAnAPIKey(t *testing.T) {
-	_, err := getInstance(t.Context(), ai.Anthropic, "", "")
+	_, err := getInstance(t.Context(), ai.Anthropic, "", "", 0)
 	require.ErrorIs(t, err, ai.ErrNoAPIKey)
 }

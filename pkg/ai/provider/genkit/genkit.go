@@ -78,7 +78,11 @@ func New(cfg ai.Config) (*Provider, error) {
 		return nil, err
 	}
 
-	g, err := getInstance(context.Background(), provider, apiKey, cfg.APIURL)
+	requestTimeout, err := cfg.Budget.ParseRequestTimeout()
+	if err != nil {
+		return nil, err
+	}
+	g, err := getInstance(context.Background(), provider, apiKey, cfg.APIURL, requestTimeout)
 	if err != nil {
 		return nil, err
 	}

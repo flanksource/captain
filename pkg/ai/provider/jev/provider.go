@@ -40,8 +40,15 @@ func New(cfg ai.Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	requestTimeout, err := cfg.Budget.ParseRequestTimeout()
+	if err != nil {
+		return nil, err
+	}
+	if requestTimeout == 0 {
+		requestTimeout = 30 * time.Second
+	}
 	client := *http.DefaultClient
-	client.Timeout = 30 * time.Second
+	client.Timeout = requestTimeout
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Provider{model: cfg.Model.Name, apiKey: cfg.APIKey, endpoint: endpoint, client: &client}, nil
 }
