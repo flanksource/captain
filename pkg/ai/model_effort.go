@@ -14,15 +14,7 @@ var modelEffortLog = logger.GetLogger("ai")
 // registry knows the exact runtime/model combination, minus the tiers the user
 // has disabled.
 func ModelEfforts(p *ModelProvider, mode RuntimeMode, model string) (supported []api.Effort, defaultEffort api.Effort, ok bool) {
-	def, ok := RegistryModelDef(p, mode, model)
-	if !ok {
-		return nil, api.EffortNone, false
-	}
-	disabled := Disabled()
-	if disabled.Effort(def.DefaultEffort) {
-		def.DefaultEffort = api.EffortNone
-	}
-	return disabled.Efforts(append([]api.Effort(nil), def.SupportedEfforts...)), def.DefaultEffort, true
+	return registry.ModelEfforts(p, mode, model)
 }
 
 // ResolveModelEffort returns the executable effort for a runtime/model pair.
@@ -60,9 +52,17 @@ func (p *effortValidatingProvider) request(ctx context.Context, req Request) (Re
 				identity, requested,
 			)
 		} else {
+			reason := "middle"
+			if _, def, known := registry.ModelEfforts(provider, runtime.Mode, p.GetModel()); !known {
+				reason = "enabled"
+			} else if effective == def {
+				reason = "default"
+			} else if provider == registry.SubQ && requested == api.EffortXHigh && effective == api.EffortMax {
+				reason = "aliased"
+			}
 			LoggerFromContext(ctx, modelEffortLog).Debugf(
-				"%s does not support reasoning effort %q; using highest supported effort %q",
-				identity, requested, effective,
+				"%s requested effort %q, using %s effort %q",
+				identity, requested, reason, effective,
 			)
 		}
 	}

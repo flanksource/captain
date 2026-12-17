@@ -77,7 +77,10 @@ func RenderPrompt(ctx context.Context, invocation PromptInvocation) (PromptRende
 	if err != nil {
 		return PromptRenderResult{}, err
 	}
-	return rendered.withCallerTools(invocation.Tools)
+	if rendered, err = rendered.withCallerTools(invocation.Tools); err != nil {
+		return PromptRenderResult{}, err
+	}
+	return rendered.withResumeFallback(ctx, invocation, stdin)
 }
 
 // RunPrompt renders and runs the prompt synchronously. Input files
