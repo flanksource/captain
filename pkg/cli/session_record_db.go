@@ -106,6 +106,7 @@ func (q sessionRecordQuery) daemonHome(row database.SessionListSummary) string {
 
 func (q sessionRecordQuery) record(row database.SessionListSummary) SessionRecord {
 	record := recordFromOverview(overviewFromSummary(row))
+	record.hostID = row.HostID
 	if home := q.daemonHome(row); home != "" && record.Live == nil {
 		record.Live = &SessionLiveWire{
 			Active: true, Status: row.ActivityState, SessionID: record.ID, CWD: record.CWD,

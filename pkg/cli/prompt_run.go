@@ -174,6 +174,7 @@ func launchAsyncRun(launch promptLaunch) (PromptRunResult, error) {
 		}
 	}
 	stream.onComplete = launch.OnComplete
+	stream.onReplace = func(fallback PromptRenderResult) { rendered = fallback }
 	capabilities := chatCapabilitiesFor(rendered.Provider, rendered.Mode)
 	stream.setRun(PromptRunFrame{
 		RunID: runID, Status: "running", Chat: chat, Model: rendered.Model,
@@ -271,7 +272,7 @@ func executeSyncRunSingleDirect(ctx context.Context, t *task.Task, rendered Prom
 	// hooks or binds inline tools, so taking it would complete the run with the
 	// declared checks skipped and the declared tools missing. So must a run on a
 	// sandbox that runs whole runs, which only that path hands over.
-	if requiresRunner(rendered.Input) || promptrun.RunsWhole(rendered.Config) {
+	if requiresRunner(rendered.Input) || promptrun.RunsWhole(rendered.Config) || rendered.resumeFallback != nil {
 		return executeSyncWorkflowRun(t, rendered, opts.NoStream, binding)
 	}
 	r, err := executeDirectPrompt(ctx, rendered, opts)

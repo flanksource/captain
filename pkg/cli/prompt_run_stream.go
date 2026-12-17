@@ -39,6 +39,8 @@ type runStream struct {
 	endedAt       time.Time
 	observer      func(int, ai.Event)
 	onComplete    func(PromptRunSummary)
+	// onReplace learns the render that replaced a resume that failed.
+	onReplace     func(PromptRenderResult)
 	finished      chan struct{}
 	conversation  *promptConversation
 	previous      *runStream

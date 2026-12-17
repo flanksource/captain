@@ -158,6 +158,10 @@ type PromptRenderResult struct {
 	// catalogs are the host tool catalogs the render's request provides, scoped
 	// to its values, for the run to bind the spec's mcp selection from.
 	catalogs map[string]api.ToolProvider
+	// resumeFallback renders the run that replaces this one when the session it
+	// resumes cannot be; replacesResume marks that run.
+	resumeFallback func() (PromptRenderResult, error)
+	replacesResume bool
 	// Resolution is the layer trace the render resolved through; its Spec is
 	// the final request after saved defaults, so the trace explains Input.
 	Resolution      api.ResolvedSpec `json:"resolution"`
