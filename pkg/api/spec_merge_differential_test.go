@@ -144,6 +144,9 @@ func legacyMergeBudget(b, o Budget) Budget {
 	if o.Timeout != "" {
 		b.Timeout = o.Timeout
 	}
+	if o.RequestTimeout != "" {
+		b.RequestTimeout = o.RequestTimeout
+	}
 	return b
 }
 
