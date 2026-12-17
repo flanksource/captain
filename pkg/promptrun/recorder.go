@@ -10,10 +10,8 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/agent"
-	"github.com/flanksource/captain/pkg/ai/history"
 	captools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
-	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/monitor"
 	"github.com/flanksource/commons/logger"
@@ -46,10 +44,8 @@ type Recorder struct {
 	generateTurn  int
 	firstWriteErr error
 	// apiLog is the transcript Captain writes for an API-mode run, whose
-	// provider keeps none; apiFailed records that it already holds the error
-	// that ended the run.
-	apiLog    *claude.SyntheticTranscript
-	apiFailed bool
+	// provider keeps none.
+	apiLog *apiTranscript
 	// sandbox is what a whole run's environment events said of it, filed as the run's sandbox
 	// metadata.
 	sandbox map[string]any
@@ -240,16 +236,9 @@ func (r *Recorder) openAPITranscript(transcript *database.Session) error {
 	if transcript.Source != api.TranscriptSourceAPI || r.apiLog != nil {
 		return nil
 	}
-	path, err := history.APITranscriptPath(transcript.ProviderSessionID)
+	log, err := startAPITranscript(transcript.ProviderSessionID, r.cwd, r.model.Name, r.tools)
 	if err != nil {
 		return fmt.Errorf("promptrun: API transcript of session %s: %w", transcript.ID, err)
-	}
-	log, err := claude.CreateSyntheticTranscript(path, transcript.ProviderSessionID, r.cwd)
-	if err != nil {
-		return fmt.Errorf("promptrun: %w", err)
-	}
-	if err := log.Start(r.model.Name, r.tools); err != nil {
-		return errors.Join(fmt.Errorf("promptrun: %w", err), log.Close())
 	}
 	r.apiLog = log
 	return nil
@@ -260,32 +249,18 @@ func (r *Recorder) writeAPITranscript(ev ai.Event) {
 	if r.apiLog == nil {
 		return
 	}
-	model := firstNonEmpty(ev.Model, r.model.Name)
-	switch ev.Kind {
-	case ai.EventTurn:
-		if ev.Message == nil {
-			r.keep(fmt.Errorf("promptrun: turn event of run %s carries no message", r.runID))
-			return
-		}
-		r.keep(r.apiLog.Append(model, *ev.Message, ev.Usage))
-	case ai.EventError:
-		r.apiFailed = true
-		r.keep(r.apiLog.Fail(model, ev.Error))
+	if err := r.apiLog.write(ev); err != nil {
+		r.keep(fmt.Errorf("promptrun: API transcript of run %s: %w", r.runID, err))
 	}
 }
 
-// closeAPITranscript ends an API-mode run's transcript. A run that failed
-// without its stream saying why — a request refused before it was sent — has
-// its error written here, so the transcript never ends without its cause.
+// closeAPITranscript ends an API-mode run's transcript, with the run's error
+// when its stream never said why it failed.
 func (r *Recorder) closeAPITranscript(outcome Outcome) error {
 	if r.apiLog == nil {
 		return nil
 	}
-	var err error
-	if !r.apiFailed && outcome.Error != "" {
-		err = r.apiLog.Fail(r.model.Name, outcome.Error)
-	}
-	err = errors.Join(err, r.apiLog.Close())
+	err := r.apiLog.close(outcome.Error)
 	r.apiLog = nil
 	return err
 }
