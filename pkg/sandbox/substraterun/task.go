@@ -40,7 +40,7 @@ func RunTask(ctx context.Context, dir string, out io.Writer, in io.Reader, hostF
 	if err != nil {
 		return errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
-	finished, err := executeSendingTranscripts(ctx, task.Job, src, host, serve)
+	finished, err := executeSendingTranscripts(ctx, task, src, host, serve)
 	if err != nil {
 		return err
 	}
@@ -54,16 +54,25 @@ func RunTask(ctx context.Context, dir string, out io.Writer, in io.Reader, hostF
 	return runErr
 }
 
-// executeSendingTranscripts executes job, sending the transcripts its agent writes as they change
-// and once more after it ends. A transcript that can't be sent is written to stderr, the
-// environment's log: the run stands without it.
-func executeSendingTranscripts(ctx context.Context, job remoterun.Job, src string, host remoterun.Host, serve remoterun.Serve) (remoterun.Finished, error) {
+// executeSendingTranscripts executes task's job from the session transcripts it seeds, sending the
+// transcripts its agent writes as they change and once more after it ends. A transcript that can't
+// be sent is written to stderr, the environment's log: the run stands without it. A run that can't
+// be seeded can't resume its session, so it doesn't start.
+func executeSendingTranscripts(ctx context.Context, task Task, src string, host remoterun.Host, serve remoterun.Serve) (remoterun.Finished, error) {
+	job := task.Job
 	home, err := os.UserHomeDir()
+	if err != nil && len(task.Seeds) > 0 {
+		return remoterun.Finished{}, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "the run's transcripts can't be sent: %v\n", err)
 		return remoterun.Execute(ctx, job, src, host, serve)
 	}
-	sender := &transcriptSender{home: home, send: serve.Send}
+	seen, err := seedTranscripts(home, job.Resolved.Spec.SessionID, task.Seeds)
+	if err != nil {
+		return remoterun.Finished{}, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+	}
+	sender := &transcriptSender{home: home, send: serve.Send, seen: seen}
 	sending, stop := context.WithCancel(ctx)
 	sent := make(chan struct{})
 	go func() {

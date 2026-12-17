@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/promptrun/remoterun"
 	"github.com/flanksource/commons/logger"
 )
@@ -117,6 +118,139 @@ func transcriptPath(home, source, name string) (string, error) {
 		return "", fmt.Errorf("transcript name %q must be a relative .jsonl path inside %s's transcripts", name, source)
 	}
 	return filepath.Join(home, root, filepath.Clean(name)), nil
+}
+
+// resumeSeeds are the transcripts in's environment needs to resume its session: the caller's
+// SeedTranscripts, or, for a caller that keeps no transcripts of its own, the session's files under
+// this machine's home. A caller that keeps its own may run for others, whose sessions this home
+// may hold, so it is never read for one.
+func resumeSeeds(in promptrun.Input) ([]remoterun.Transcript, error) {
+	id := in.Resolved.Spec.SessionID
+	if id == "" {
+		return nil, nil
+	}
+	if err := checkSessionID(id); err != nil {
+		return nil, err
+	}
+	seeds := in.SeedTranscripts
+	if len(seeds) == 0 {
+		if in.OnTranscript != nil {
+			return nil, fmt.Errorf("sandbox substrate can't resume session %s: its caller keeps the run's transcripts, so it must pass the session's as Input.SeedTranscripts", id)
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("sandbox substrate can't resume session %s: %w", id, err)
+		}
+		if seeds, err = localSessionTranscripts(home, id); err != nil {
+			return nil, fmt.Errorf("sandbox substrate can't resume session %s: %w", id, err)
+		}
+		if len(seeds) == 0 {
+			return nil, fmt.Errorf("sandbox substrate can't resume session %s: no transcript of it is under %s or %s", id,
+				filepath.Join(home, transcriptRoots["claude"]), filepath.Join(home, transcriptRoots["codex"]))
+		}
+	}
+	for _, seed := range seeds {
+		if _, err := transcriptPath("", seed.Source, seed.Name); err != nil {
+			return nil, fmt.Errorf("sandbox substrate can't resume session %s from its transcripts: %w", id, err)
+		}
+	}
+	return seeds, nil
+}
+
+// checkSessionID refuses a session ID that would reach outside the transcript folders it is
+// looked up in.
+func checkSessionID(id string) error {
+	if strings.ContainsAny(id, `/\*?[`) || strings.Contains(id, "..") {
+		return fmt.Errorf("session ID %q is not one an agent writes", id)
+	}
+	return nil
+}
+
+// localSessionTranscripts are session id's transcripts under home: Claude's newest copy of the
+// session with its subagents beside it, and Codex's rollouts of it.
+func localSessionTranscripts(home, id string) ([]remoterun.Transcript, error) {
+	claudeRoot := filepath.Join(home, transcriptRoots["claude"])
+	codexRoot := filepath.Join(home, transcriptRoots["codex"])
+	var files []string
+	if newest := newestFile(globSession(claudeRoot, id)); newest != "" {
+		subagents, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(newest, ".jsonl"), "subagents", "*.jsonl"))
+		files = append(append(files, newest), subagents...)
+	}
+	rollouts, _ := filepath.Glob(filepath.Join(codexRoot, "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	files = append(files, rollouts...)
+
+	var seeds []remoterun.Transcript
+	for _, file := range files {
+		source, root := "claude", claudeRoot
+		if strings.HasPrefix(file, codexRoot+string(filepath.Separator)) {
+			source, root = "codex", codexRoot
+		}
+		name, err := filepath.Rel(root, file)
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		seeds = append(seeds, remoterun.Transcript{Source: source, Name: filepath.ToSlash(name), Data: data})
+	}
+	return seeds, nil
+}
+
+// globSession is every copy of Claude session id under root, one per project folder.
+func globSession(root, id string) []string {
+	files, _ := filepath.Glob(filepath.Join(root, "*", id+".jsonl"))
+	return files
+}
+
+func newestFile(files []string) string {
+	var newest string
+	var at time.Time
+	for _, file := range files {
+		if info, err := os.Stat(file); err == nil && (newest == "" || info.ModTime().After(at)) {
+			newest, at = file, info.ModTime()
+		}
+	}
+	return newest
+}
+
+// seedTranscripts puts seeds where their agents keep them under home, for the run to resume
+// session id from, and returns them as a transcriptSender has seen them: a seed the run leaves as
+// it is goes back to no one. What an environment kept from an earlier run of the session is
+// removed first, so the agent finds only the seeds.
+func seedTranscripts(home, id string, seeds []remoterun.Transcript) (map[string]transcriptStamp, error) {
+	if len(seeds) == 0 {
+		return nil, nil
+	}
+	if err := checkSessionID(id); err != nil {
+		return nil, err
+	}
+	stale, _ := filepath.Glob(filepath.Join(home, transcriptRoots["codex"], "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	for _, file := range globSession(filepath.Join(home, transcriptRoots["claude"]), id) {
+		stale = append(stale, file, strings.TrimSuffix(file, ".jsonl"))
+	}
+	for _, path := range stale {
+		if err := os.RemoveAll(path); err != nil {
+			return nil, fmt.Errorf("remove session %s's earlier transcript: %w", id, err)
+		}
+	}
+	seen := map[string]transcriptStamp{}
+	for _, seed := range seeds {
+		path, err := transcriptPath(home, seed.Source, seed.Name)
+		if err == nil {
+			err = writeAtomically(path, seed.Data)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("seed session %s's transcript: %w", id, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		seen[path] = transcriptStamp{size: info.Size(), modTime: info.ModTime()}
+	}
+	return seen, nil
 }
 
 // keepTranscripts keeps a whole run's transcripts under home, where the agent would keep them
