@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude/tools"
@@ -26,14 +28,63 @@ func GetProjectsDir() string {
 	return filepath.Join(GetClaudeHome(), "projects")
 }
 
-// NormalizePath converts a filesystem path into a normalized format
-// by replacing "/", ".", and "_" with "-" for use as a directory name
-// (matching Claude Code's normalization behavior)
+// maxProjectDirLen is the longest project folder name Claude Code writes before it truncates the
+// name and appends a hash of the path.
+const maxProjectDirLen = 200
+
+// NormalizePath is the folder under ~/.claude/projects where Claude Code keeps the sessions it
+// runs in path: every UTF-16 code unit other than an ASCII letter or digit becomes "-", and a name
+// longer than 200 keeps its first 200 and gains "-" and the base-36 hash of path, as Claude Code
+// 2.1.280 to 2.1.351 do.
 func NormalizePath(path string) string {
-	normalized := strings.ReplaceAll(path, "/", "-")
-	normalized = strings.ReplaceAll(normalized, ".", "-")
-	normalized = strings.ReplaceAll(normalized, "_", "-")
-	return normalized
+	normalized := sanitizePath(path)
+	if len(normalized) <= maxProjectDirLen {
+		return normalized
+	}
+	return normalized[:maxProjectDirLen] + "-" + pathHash(path)
+}
+
+// ProjectDirUnder reports whether dir, a folder NormalizePath named, can be the one for root or
+// for a path below it.
+func ProjectDirUnder(dir, root string) bool {
+	full := sanitizePath(root)
+	if len(dir) <= maxProjectDirLen {
+		return dir == full || strings.HasPrefix(dir, full+"-")
+	}
+	// dir is truncated: only its first 200 characters are the path's.
+	head := dir[:maxProjectDirLen]
+	if len(full)+1 <= maxProjectDirLen {
+		return strings.HasPrefix(head, full+"-")
+	}
+	return strings.HasPrefix(full, head)
+}
+
+// sanitizePath replaces each UTF-16 code unit of path other than an ASCII letter or digit with
+// "-", as Claude Code's /[^a-zA-Z0-9]/g does.
+func sanitizePath(path string) string {
+	var b strings.Builder
+	for _, unit := range utf16.Encode([]rune(path)) {
+		if 'a' <= unit && unit <= 'z' || 'A' <= unit && unit <= 'Z' || '0' <= unit && unit <= '9' {
+			b.WriteByte(byte(unit))
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// pathHash is Claude Code's hash of a long path: Java's String.hashCode, made positive with
+// Math.abs, in base 36.
+func pathHash(path string) string {
+	var h int32
+	for _, unit := range utf16.Encode([]rune(path)) {
+		h = 31*h + int32(unit)
+	}
+	n := int64(h)
+	if n < 0 {
+		n = -n
+	}
+	return strconv.FormatInt(n, 36)
 }
 
 var projectMarkers = []string{
