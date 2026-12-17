@@ -53,6 +53,9 @@ type Task struct {
 	// Prepared, when set, is the checkout the environment already holds, in place of a workspace
 	// bundle.
 	Prepared *PreparedCheckout `json:"prepared,omitempty"`
+	// Seeds are the transcripts of the session the run resumes, which the program puts where the
+	// agent keeps them before the run.
+	Seeds []remoterun.Transcript `json:"seeds,omitempty"`
 }
 
 // PreparedCheckout is a checkout of Commit at Dir in the environment, on a volume its template
@@ -105,8 +108,11 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
 		return promptrun.Result{}, errors.New("sandbox substrate runs the whole run in its environment, where the caller's hooks can't run; set Input.HostData for the environment's program to rebuild them from")
 	}
-	if spec.SessionID != "" {
-		return promptrun.Result{}, fmt.Errorf("sandbox substrate can't resume session %s: the run's environment starts without the agent's earlier sessions", spec.SessionID)
+	// Read before the run's transcripts default to being kept here: whether the caller keeps its own
+	// decides whether this machine's home may be read for the session's.
+	seeds, err := resumeSeeds(in)
+	if err != nil {
+		return promptrun.Result{}, err
 	}
 	run, err := runID()
 	if err != nil {
@@ -139,7 +145,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	job.Root = repo
 	// The environment is the run's boundary, so the run in it is unsandboxed within substrate.
 	job.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}
-	task, err := json.Marshal(Task{Job: job, Ref: workspaceRef(run), Prepared: prepared})
+	task, err := json.Marshal(Task{Job: job, Ref: workspaceRef(run), Prepared: prepared, Seeds: seeds})
 	if err != nil {
 		return promptrun.Result{}, fmt.Errorf("encode the task of substrate run %s: %w", run, err)
 	}

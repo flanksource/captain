@@ -503,7 +503,15 @@ func TestAResumedSessionIsRefused(t *testing.T) {
 	in.Resolved.Spec.SessionID = "session-1"
 
 	_, err := promptrun.Run(t.Context(), in)
-	require.EqualError(t, err, `sandbox substrate can't resume session session-1: the run's environment starts without the agent's earlier sessions`)
+	require.ErrorContains(t, err, `sandbox substrate can't resume session session-1: no transcript of it is under `+os.Getenv("HOME"))
+
+	// A caller that keeps its own transcripts must pass the session's: this home isn't read for it.
+	transcript := filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-elsewhere", "session-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
+	require.NoError(t, os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"), 0o644))
+	in.OnTranscript = func(string, string, []byte) {}
+	_, err = promptrun.Run(t.Context(), in)
+	require.EqualError(t, err, `sandbox substrate can't resume session session-1: its caller keeps the run's transcripts, so it must pass the session's as Input.SeedTranscripts`)
 	assert.Empty(t, f.server.Deleted(), "nothing was created")
 }
 

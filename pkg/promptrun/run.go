@@ -34,6 +34,14 @@ import (
 	"github.com/flanksource/commons/logger"
 )
 
+// Transcript is one of an agent's transcript files, whole: Source is the agent (claude, codex),
+// and Name the file's path under that agent's transcript directory.
+type Transcript struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Data   []byte `json:"data"`
+}
+
 // EnvironmentEvent is one thing that happened to a whole run's environment: Kind names it (such as
 // created, workspace, commits, exited, stopped, deleted), Message says it to a person, and Data
 // holds its details. Data never holds a secret.
@@ -96,6 +104,12 @@ type Input struct {
 	// directory. nil leaves them to the sandbox, which keeps them where the
 	// agent would here. A local run's transcripts are already here.
 	OnTranscript func(source, name string, data []byte)
+	// SeedTranscripts are the transcript files a whole run's environment
+	// needs to resume Resolved.Spec.SessionID, named as OnTranscript names
+	// them. A caller that sets OnTranscript keeps transcripts itself, so it
+	// must pass them to resume; one that doesn't may leave them out, and the
+	// sandbox reads the session's files where the agent keeps them here.
+	SeedTranscripts []Transcript
 	// HostCalls answer, by name, what the host's own program in a whole run's
 	// environment asks of the host: things only the caller can do, such as
 	// pushing to a PR with credentials the environment never holds. A call of a

@@ -136,13 +136,8 @@ type Message struct {
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
-// Transcript is a transcript file an agent wrote in the environment: Source is the agent
-// (claude, codex), and Name the file's path under that agent's transcript directory.
-type Transcript struct {
-	Source string `json:"source"`
-	Name   string `json:"name"`
-	Data   []byte `json:"data"`
-}
+// Transcript is a transcript file an agent wrote in the environment.
+type Transcript = promptrun.Transcript
 
 // Reply is the caller's answer to the call ID names: a tool's output, or the decision on an
 // approval.
