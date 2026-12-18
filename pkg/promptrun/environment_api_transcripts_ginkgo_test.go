@@ -1,5 +1,5 @@
-// Specs for the transcripts a run with no recording writes of the API-mode calls its caller doesn't
-// transcribe: an agent's API-mode fallback and a verification prompt, each ingested as its own session.
+// Specs for the transcripts a run with no recording writes of the calls its caller doesn't transcribe: an
+// agent's API-mode fallback, a verification prompt and a CLI's reported usage, each ingested as its own session.
 package promptrun_test
 
 import (
@@ -47,6 +47,15 @@ func (p *fallingBackProvider) ExecuteStream(ctx context.Context, req ai.Request)
 	p.streamed.Store(true)
 	return p.apiEventsProvider.ExecuteStream(ctx, req)
 }
+
+const geminiModel = "gemini-3.8-flash"
+
+// geminiCLIProvider is eventsProvider on the Gemini CLI, which keeps no transcript an environment
+// sends: its terminal result reports the run's token counts.
+type geminiCLIProvider struct{ eventsProvider }
+
+func (p *geminiCLIProvider) GetModel() string        { return geminiModel }
+func (p *geminiCLIProvider) GetRuntime() api.Runtime { return api.RuntimeOf(api.Google, api.ModeCLI) }
 
 // apiJudge is an API-mode model judging a run: it answers a verification prompt's schema.
 type apiJudge struct{ calls atomic.Int32 }
@@ -143,6 +152,38 @@ var _ = Describe("an environment's API-mode calls", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(ContainSubstring("Judge the work in"), "the prompt the judge was asked")
 		Expect(string(data)).To(ContainSubstring("the build passes"), "the verdict it gave")
+	})
+
+	It("writes the token counts a CLI that keeps no transcript the environment sends reports, which ingest as its model's call", func(ctx SpecContext) {
+		provider := &geminiCLIProvider{eventsProvider{events: []ai.Event{
+			{Kind: ai.EventSystem, Tool: "SessionInit", SessionID: "gemini-session", Model: geminiModel},
+			{Kind: ai.EventText, Text: "Fixed.", SessionID: "gemini-session", Model: geminiModel},
+			{Kind: ai.EventResult, Success: true, SessionID: "gemini-session", Model: geminiModel,
+				Usage: &ai.Usage{InputTokens: 3000, OutputTokens: 200, CacheReadTokens: 500}},
+		}}}
+		_, err := promptrun.Run(ctx, promptrun.Input{
+			Resolved: spec(api.Model{Name: geminiModel, Provider: api.Google, Mode: api.ModeCLI}),
+			Provider: provider, Timeout: testTimeout, TranscribeAPICalls: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		written := transcripts()
+		Expect(written).To(HaveLen(1))
+		Expect(ingest(ctx, written[0])).To(ConsistOf(call{
+			Model: geminiModel, Provider: "google", Mode: string(api.ModeAPI), InputTokens: 3000, OutputTokens: 200,
+		}))
+	})
+
+	It("leaves an agent's usage to the transcript the agent keeps, which the environment sends", func(ctx SpecContext) {
+		provider := &eventsProvider{events: []ai.Event{
+			{Kind: ai.EventText, Text: "Fixed.", Model: "claude-sonnet-5"},
+			{Kind: ai.EventResult, Success: true, Model: "claude-sonnet-5", Usage: &ai.Usage{InputTokens: 2000, OutputTokens: 500}},
+		}}
+		_, err := promptrun.Run(ctx, promptrun.Input{
+			Resolved: spec(agentModel), Provider: provider, Timeout: testTimeout, TranscribeAPICalls: true,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(transcripts()).To(BeEmpty())
 	})
 
 	It("leaves a whole API-mode run to the caller, which transcribes the turns relayed to it", func(ctx SpecContext) {
