@@ -3,6 +3,9 @@
 package substraterun
 
 import (
+	"context"
+	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -209,4 +212,55 @@ func TestACodexTranscriptIsReadUnderTheBaseItsCallerSet(t *testing.T) {
 		{"claude", "a.jsonl", "claude's"},
 		{"codex", "2026/12/21/rollout-a.jsonl", "under the base"},
 	}, p.keptSoFar(), "Codex's is read under the base, and Claude's under the home the run listed")
+}
+
+func TestAReadTheRunsEndCutShortIsReadAgainWithoutAWarning(t *testing.T) {
+	log := captureLog(t)
+	p := newPulling(t, roomy)
+	read := p.puller.read
+	reading := make(chan struct{})
+	var first sync.Once
+	p.puller.read = func(ctx context.Context, path string) (io.ReadCloser, error) {
+		cut := false
+		first.Do(func() { cut = true })
+		if cut {
+			close(reading)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return read(ctx, path)
+	}
+	p.puller.start(t.Context())
+	p.list(p.write("p/session-1.jsonl", "one\n"))
+	<-reading
+	p.finish()
+	assert.Equal(t, []keptTranscript{{"claude", "p/session-1.jsonl", "one\n"}}, p.keptSoFar(), "the run's end reads what its stopping cut short")
+	assert.NotContains(t, log.String(), "read transcript", "a read the run's end cut short didn't fail")
+}
+
+func TestATranscriptWhoseReadFailedIsReadAgain(t *testing.T) {
+	log := captureLog(t)
+	p := newPulling(t, roomy)
+	read := p.puller.read
+	failures := 2
+	p.puller.read = func(ctx context.Context, path string) (io.ReadCloser, error) {
+		if failures > 0 {
+			failures--
+			return nil, errors.New("the environment is busy")
+		}
+		return read(ctx, path)
+	}
+	busy := "read transcript claude/p/session-1.jsonl of substrate run run-1 from its environment: the environment is busy"
+	p.list(p.write("p/session-1.jsonl", "one\n"))
+	p.finish()
+	p.finish()
+	assert.Empty(t, p.keptSoFar())
+	p.finish()
+	assert.Equal(t, []keptTranscript{{"claude", "p/session-1.jsonl", "one\n"}}, p.keptSoFar(), "an unchanged listing whose read failed is read again")
+	assert.Equal(t, 1, strings.Count(log.String(), busy), "a read failing again isn't reported again")
+
+	failures = 1
+	p.list(p.write("p/session-1.jsonl", "one\ntwo\n"))
+	p.finish()
+	assert.Equal(t, 2, strings.Count(log.String(), busy), "a read failing after one that didn't is reported")
 }
