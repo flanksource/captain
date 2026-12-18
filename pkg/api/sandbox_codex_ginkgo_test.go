@@ -30,6 +30,21 @@ var _ = Describe("Codex sandbox translation", func() {
 		Expect(translation.Sandbox).To(Equal(api.CodexSandboxDangerFull))
 	})
 
+	DescribeTable("lets codex plan inside a substrate environment, which bounds it, with no read-only sandbox of its own",
+		func(ref api.SandboxRef) {
+			translation, err := api.TranslateCodexSandbox(api.RuntimeOf(api.OpenAI, api.ModeAgent), &ref, api.PermissionPlan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect([]any{translation.Sandbox, translation.Approval}).To(Equal([]any{api.CodexSandboxDangerFull, api.CodexApprovalOnRequest}))
+		},
+		Entry("its caller, handing the run to substrate", api.SandboxRef{Mode: api.SandboxSubstrate}),
+		Entry("the run in the environment", api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}),
+	)
+
+	It("rejects plan mode in a docker sandbox", func() {
+		_, err := api.TranslateCodexSandbox(api.RuntimeOf(api.OpenAI, api.ModeAgent), &api.SandboxRef{Mode: api.SandboxDocker}, api.PermissionPlan)
+		Expect(err).To(MatchError("permissions.mode plan is not supported by openai agent with docker sandbox mode"))
+	})
+
 	It("rejects plan mode with an explicit disabled sandbox", func() {
 		_, err := api.TranslateCodexSandbox(api.RuntimeOf(api.OpenAI, api.ModeAgent), &api.SandboxRef{Mode: api.SandboxOff}, api.PermissionPlan)
 		Expect(err).To(MatchError(ContainSubstring("plan")))
