@@ -1,6 +1,9 @@
+// Tests for the Gemini CLI's flags (model, approval mode, workspace trust) and for how its
+// stream-json lines map onto captain's events.
 package provider
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +54,33 @@ func TestGeminiCLIApprovalMode(t *testing.T) {
 			}
 			if tc.want != "" {
 				requireFlagValue(t, args, "--approval-mode", tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildGeminiCLIArgsTrustsWorkspaceOnlyWithinSubstrate(t *testing.T) {
+	// Headless gemini exits on a folder it hasn't been told to trust, which a substrate environment's
+	// workspace never is; the environment bounds the run, so the run trusts it. Elsewhere the
+	// person's own trust decisions stand.
+	cases := []struct {
+		name    string
+		sandbox *api.SandboxRef
+		want    bool
+	}{
+		{"unsandboxed within substrate", &api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}, true},
+		{"no sandbox named", nil, false},
+		{"unsandboxed on this machine", &api.SandboxRef{Mode: api.SandboxOff}, false},
+		{"docker sandbox", &api.SandboxRef{Mode: api.SandboxDocker}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args, err := buildGeminiCLIArgs("gemini-3.5-flash", ai.Request{Sandbox: tc.sandbox})
+			if err != nil {
+				t.Fatalf("buildGeminiCLIArgs: %v", err)
+			}
+			if got := slices.Contains(args, "--skip-trust"); got != tc.want {
+				t.Fatalf("--skip-trust in %v = %v, want %v", args, got, tc.want)
 			}
 		})
 	}
