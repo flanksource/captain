@@ -27,7 +27,7 @@ func AvailabilityForAdapter(status AdapterStatus) api.Availability {
 		return api.Availability{State: api.AvailabilityMissingDependency,
 			Reason:      fmt.Sprintf("%s requires %s, which is not available.", label, quoted(status.DependencyMissing)),
 			Remediation: fmt.Sprintf("Install %s or add it to PATH, then refresh.", quoted(status.DependencyMissing))}
-	case status.Type == "cli" && status.Binary == "":
+	case (status.Type == "cli" || !status.RequiresAuthentication()) && status.Binary == "":
 		binary := status.BinaryMissing
 		if binary == "" {
 			p, _ := api.ProviderByName(runtime.Provider)
@@ -36,11 +36,13 @@ func AvailabilityForAdapter(status AdapterStatus) api.Availability {
 		return api.Availability{State: api.AvailabilityMissingExecutable,
 			Reason:      fmt.Sprintf("%s was not found on PATH.", quoted(binary)),
 			Remediation: fmt.Sprintf("Install %s or add it to PATH, then refresh.", label)}
+	case !status.Authenticated && runtime.Provider == SubQ.Name:
+		return api.Availability{State: api.AvailabilityMissingCredential, Reason: "SubQ requires an API key.", Remediation: "Save a token on Whoami or set `SUBQ_API_KEY`, then refresh."}
 	case !status.Authenticated && status.Type == "cli":
 		return api.Availability{State: api.AvailabilityNotAuthenticated,
 			Reason:      label + " is installed but not authenticated.",
 			Remediation: "Authenticate with " + loginCommand(runtime) + ", then refresh."}
-	case !status.Authenticated:
+	case !status.Authenticated && status.RequiresAuthentication():
 		return api.Availability{State: api.AvailabilityMissingCredential,
 			Reason:      "No " + label + " credentials are configured.",
 			Remediation: "Configure credentials on the Whoami page, then refresh."}
@@ -91,6 +93,9 @@ func RuntimeCatalogFromAdapters(adapters []AdapterStatus) []api.RuntimeFamily {
 }
 
 func runtimeLabel(runtime Runtime) string {
+	if runtime.Provider == SubQ.Name {
+		return "SubQ via Claude Code"
+	}
 	family := ""
 	if p, ok := api.ProviderByName(runtime.Provider); ok {
 		family = p.AgentName

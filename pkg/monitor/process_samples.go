@@ -17,6 +17,7 @@ type processKey struct {
 // change on nearly every poll, so they ride the heartbeat instead.
 type processBinding struct {
 	sessionID                    uuid.UUID
+	provisional                  bool
 	status, command, cwd, source string
 }
 
@@ -107,6 +108,11 @@ func (s *processSamples) record(key processKey, sample processSample) {
 	defer s.mu.Unlock()
 	if s.last == nil {
 		s.last = map[processKey]processSample{}
+	}
+	for previous, prior := range s.last {
+		if previous.pid == key.pid || prior.binding.sessionID == sample.binding.sessionID {
+			delete(s.last, previous)
+		}
 	}
 	s.last[key] = sample
 }

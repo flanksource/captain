@@ -48,7 +48,7 @@ var _ = Describe("RuntimeCatalog", func() {
 		for i, f := range families {
 			names[i] = f.Family
 		}
-		Expect(names).To(ConsistOf("claude", "codex", "gemini", "deepseek", "jev", "bash"))
+		Expect(names).To(ConsistOf("claude", "codex", "gemini", "deepseek", "subq", "jev", "bash"))
 
 		// Runtime.Provider is the provider key ("google"), which is what the
 		// catalog buckets on and what runtimesOf reads. The family label ("gemini")
@@ -59,6 +59,12 @@ var _ = Describe("RuntimeCatalog", func() {
 			expected = append(expected, runtime.Provider+":"+string(runtime.Mode))
 		}
 		Expect(runtimesOf(families)).To(ConsistOf(expected))
+	})
+
+	It("applies Claude Code tool restrictions to SubQ", func() {
+		Expect(api.RuntimeAccessDialect(api.RuntimeOf(api.SubQ, api.ModeCLI))).To(Equal(api.AccessDialectTools))
+		Expect(api.AgentToolsFor(api.SubQ, api.ModeCLI)).To(Equal(api.AgentToolsFor(api.Anthropic, api.ModeCLI)))
+		Expect(api.RuntimeSandboxCapabilitiesFor(api.SubQ, api.ModeCLI).Modes).To(ConsistOf(api.SandboxOff, api.SandboxNative))
 	})
 
 	It("names the provider key and catalog prefix separately for gemini", func() {
@@ -110,10 +116,10 @@ var _ = Describe("RuntimeCatalog", func() {
 		Expect(modeNamed(jev, "api").CatalogProvider).To(Equal("jev"))
 	})
 
-	It("marks only cmux modes keyless", func() {
+	It("marks cmux and the local Bash API keyless", func() {
 		for _, f := range api.RuntimeCatalog() {
 			for _, m := range f.Modes {
-				Expect(m.Keyless).To(Equal(m.Mode == "cmux"), "mode %s", m.Mode)
+				Expect(m.Keyless).To(Equal(m.Mode == "cmux" || f.Provider == "bash" && m.Mode == "api"), "%s %s", f.Provider, m.Mode)
 			}
 		}
 	})

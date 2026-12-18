@@ -233,6 +233,19 @@ export async function fetchLiveSessions(params: {
   };
 }
 
+export async function fetchResidentSessions(): Promise<SessionRecord[]> {
+  const response = await apiClient.executeCommand(
+    "/api/captain/cache/session-picker",
+    "GET",
+    {},
+    { Accept: "application/json" },
+  );
+  if (!response.success || !Array.isArray(response.parsed)) {
+    throw new Error(response.error || "Expected resident session rows.");
+  }
+  return response.parsed;
+}
+
 /**
  * Global session search for the ⌘K palette. Unlike {@link fetchLiveSessions} —
  * which is backed by `RunSessionLive` and hardcodes `LiveOnly: true` — this hits
@@ -416,14 +429,7 @@ export function unifiedSessionTitle(session: UnifiedSession): string {
 }
 
 export function sessionTitle(session: SessionRecord) {
-  if (session.detailAvailable === false && session.live?.pid) {
-    return `${session.source} process ${session.live.pid}`;
-  }
-  if (session.title) return session.title;
-  if (session.slug) return session.slug;
-  if (session.gitBranch) return `${session.gitBranch} - ${shortID(session.id)}`;
-  if (session.model) return `${session.model} - ${shortID(session.id)}`;
-  return shortID(session.id) || session.key;
+  return session.title || shortID(session.id) || session.key;
 }
 
 export function shortID(id: string) {

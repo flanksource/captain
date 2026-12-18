@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -14,6 +15,7 @@ type promptSteerer struct {
 	input   string
 	started chan struct{}
 	release chan struct{}
+	err     error
 }
 
 func (p *promptSteerer) Steer(_ context.Context, spec api.Spec) error {
@@ -22,10 +24,40 @@ func (p *promptSteerer) Steer(_ context.Context, spec api.Spec) error {
 		close(p.started)
 		<-p.release
 	}
-	return nil
+	return p.err
 }
 
 var _ = Describe("Explicit prompt delivery", func() {
+	It("does not replay a promoted message after losing the steering reply", func(ctx SpecContext) {
+		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
+		c.provider = &promptSteerer{err: io.ErrUnexpectedEOF}
+		c.state.Status, c.state.TurnID = "running", "run:1"
+		c.turnContext = ctx
+		c.state.Capabilities = ChatCapabilities{FollowUp: true, Steer: true}
+		_, err := c.send(ctx, ChatMessageRequest{Text: "Review", MessageID: "next", Delivery: "queue"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = c.send(ctx, ChatMessageRequest{MessageID: "next", Delivery: "steer", ExpectedTurnID: "run:1"})
+		Expect(err).To(MatchError(io.ErrUnexpectedEOF))
+		Expect(c.queue).To(BeEmpty())
+	})
+	It("queues once when the active turn ends before automatic steering", func(ctx SpecContext) {
+		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
+		provider := &promptSteerer{err: api.ErrNoActiveTurn}
+		c.provider = provider
+		c.state.Status = "running"
+		c.turnContext = ctx
+		c.state.Capabilities = ChatCapabilities{FollowUp: true, Steer: true}
+		req := ChatMessageRequest{Text: "Review", MessageID: "next"}
+		response, err := c.send(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Status).To(Equal("queued"))
+		provider.err = nil
+		response, err = c.send(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Status).To(Equal("queued"))
+		Expect(c.queue).To(HaveLen(1))
+	})
+
 	It("finishes an in-flight promotion before reporting discarded prompts", func(ctx SpecContext) {
 		c := newChatSession("run", PromptRenderResult{}, 0, newRunStream(), nil)
 		p := &promptSteerer{started: make(chan struct{}), release: make(chan struct{})}

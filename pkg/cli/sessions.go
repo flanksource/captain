@@ -86,6 +86,8 @@ type SessionRecord struct {
 	CostUSD         float64             `json:"costUsd,omitempty"`
 	Live            *SessionLiveWire    `json:"live,omitempty"`
 	Health          []SessionHealthWire `json:"health,omitempty"`
+	// hostID is the host the database recorded the session on.
+	hostID string
 }
 
 type SessionTokensWire struct {

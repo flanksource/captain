@@ -11,12 +11,13 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/x/ansi v0.11.6
+	github.com/coder/websocket v1.8.14
 	github.com/firebase/genkit/go v1.13.1
 	github.com/flanksource/clicky v1.21.123
 	github.com/flanksource/clicky/aichat v1.21.117
 	github.com/flanksource/clicky/cache/swr v1.21.124-0.20261215202153-1e10c7a3b9d7
 	github.com/flanksource/clicky/valkey v1.21.117
-	github.com/flanksource/commons v1.66.0
+	github.com/flanksource/commons v1.67.0
 	github.com/flanksource/commons-db v0.1.129
 	github.com/flanksource/commons-db/recordstore v0.1.129
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
@@ -144,7 +145,6 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
-	github.com/coder/websocket v1.8.14 // indirect
 	github.com/creack/pty v1.1.24 // indirect
 	github.com/cyphar/filepath-securejoin v0.6.1 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect

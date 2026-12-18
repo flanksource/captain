@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/flanksource/captain/pkg/ai"
 )
 
@@ -19,7 +21,7 @@ type runtimeProbeOptions struct {
 // ProbeRuntime mirrors newAgentProcess without materialising files or
 // installing dependencies during a readiness check.
 func ProbeRuntime() ai.RuntimeStatus {
-	cacheDir, err := os.UserCacheDir()
+	cacheDir, err := xdg.CacheDir()
 	if err != nil {
 		return ai.RuntimeStatus{Error: err.Error()}
 	}

@@ -64,7 +64,7 @@ const WHOAMI_RESULT = {
       family: "bash",
       provider: "bash",
       catalogPrefix: "bash",
-      modes: [{ mode: "api", kind: "api", keyless: false }],
+      modes: [{ mode: "api", kind: "api", keyless: true }],
     },
   ],
   adapters: [
@@ -133,6 +133,7 @@ const WHOAMI_RESULT = {
       provider: "bash",
       mode: "api",
       authenticated: false,
+      binary: "/bin/bash",
       modelCount: 0,
     },
   ],
@@ -168,7 +169,12 @@ describe("WhoamiPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand Jev provider" }));
     expect(runtimeTreeItem("Jev", "API")).toHaveTextContent("No token");
     fireEvent.click(screen.getByRole("button", { name: "Expand Bash provider" }));
-    expect(runtimeTreeItem("Bash", "API")).toBeInTheDocument();
+    const bash = runtimeTreeItem("Bash", "API");
+    expect(bash).toHaveTextContent("Ready");
+    expect(bash).not.toHaveTextContent(/token/i);
+    fireEvent.click(within(bash).getByRole("button", { name: /^API Ready/ }));
+    expect(screen.queryByLabelText("Bash API token")).not.toBeInTheDocument();
+    expect(screen.getByText("Not required")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/whoami?models=true&limit=0&disabled=true",
       expect.objectContaining({ method: "GET" }),
@@ -188,6 +194,38 @@ describe("WhoamiPage", () => {
     await screen.findByRole("heading", { name: "Runtime capability tree" });
     expect(runtimeTreeItem("OpenAI", "API")).toHaveTextContent("Token unverified");
     expect(runtimeTreeItem("OpenAI", "API")).not.toHaveTextContent("Token valid");
+  });
+
+  it("saves a SubQ token from its Claude CLI runtime and refreshes the catalog", async () => {
+    const catalog = {
+      ...WHOAMI_RESULT,
+      runtimes: [...WHOAMI_RESULT.runtimes, {
+        family: "subq", provider: "subq", catalogPrefix: "subq",
+        modes: [{ mode: "cli", kind: "cli", keyless: false }],
+      }],
+      adapters: [...WHOAMI_RESULT.adapters, {
+        provider: "subq", mode: "cli", type: "cli", vaultToken: true,
+        binary: "/bin/claude", authenticated: false, modelCount: 1,
+      }],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(catalog))
+      .mockResolvedValueOnce(jsonResponse({
+        provider: "subq", valid: true, saved: true, source: "captain-vault",
+        maskedToken: "exam…alue", modelCount: 1,
+      }))
+      .mockResolvedValueOnce(jsonResponse(catalog));
+    vi.stubGlobal("fetch", fetchMock);
+    renderWhoamiPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Expand SubQ provider" }));
+    fireEvent.click(within(runtimeTreeItem("SubQ", "CLI")).getByRole("button", { name: /^CLI Needs setup/ }));
+    const token = await screen.findByLabelText("SubQ API token");
+    fireEvent.change(token, { target: { value: "example-value" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/captain/ai/providers/subq/token",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ token: "example-value" }) }));
+    expect(token).toHaveValue("");
   });
 
   it("tests a candidate API token without saving it", async () => {

@@ -237,6 +237,17 @@ var _ = Describe("Session cache", Ordered, func() {
 			return response.StatusCode, string(body)
 		}
 
+		It("serves compact resident picker rows without paging through history", func(ctx SpecContext) {
+			Expect(cache.Touch(ctx, ids[0])).To(Succeed())
+			code, body := status(ctx, cached, "/session-picker")
+			Expect(code).To(Equal(http.StatusOK), body)
+			var records []SessionRecord
+			Expect(json.Unmarshal([]byte(body), &records)).To(Succeed())
+			Expect(records).To(ContainElement(HaveField("Key", ids[0].String())))
+			Expect(records).NotTo(ContainElement(HaveField("Key", ids[6].String())))
+			Expect(records).To(HaveEach(HaveField("CWD", BeEmpty())))
+		})
+
 		It("looks a session row up by id, as the list records it", func(ctx SpecContext) {
 			code, body := status(ctx, cached, "/session-rows/"+ids[0].String())
 			Expect(code).To(Equal(http.StatusOK), body)
@@ -260,5 +271,25 @@ var _ = Describe("Session cache", Ordered, func() {
 			Entry("rows without a cache", false, "/session-rows"),
 			Entry("changes without a cache", false, "/session-rows/changes"),
 		)
+	})
+	It("renames a non-chat session and immediately serves the new title from the cache", func(ctx SpecContext) {
+		id := ids[1]
+		req := httptest.NewRequest(http.MethodPatch, "/"+id.String(), strings.NewReader(`{"title":"  Review   dashboard UX "}`)).WithContext(WithSessionCache(ctx, cache))
+		response := httptest.NewRecorder()
+		SessionHandler().ServeHTTP(response, req)
+		Expect(response.Code).To(Equal(200), response.Body.String())
+		events, err := cache.Changes().Read(ctx, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).To(ContainElement(HaveField("Change.Key", "title/"+id.String())))
+		row, err := lookupSessionCacheRow(req.Context(), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(row.Title).To(Equal("Review dashboard UX"))
+		page, err := RunSessionList(req.Context(), SessionListOptions{All: true, Query: "Review dashboard UX", View: "picker"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Sessions).To(ContainElement(HaveField("Title", "Review dashboard UX")))
+		detail, err := runSessionGet(req.Context(), db, SessionGetOptions{ID: id.String(), Primary: true, readPage: true, Tail: 100})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(detail.Sessions[0].Detail.Title).To(Equal("Review dashboard UX"))
+		Expect(detail.Sessions[0].Summary.Title).To(Equal("Review dashboard UX"))
 	})
 })

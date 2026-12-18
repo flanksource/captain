@@ -157,6 +157,22 @@ func (db *DB) GetPromptRun(ctx context.Context, id uuid.UUID) (*PromptRun, error
 	return &out, nil
 }
 
+// GetPromptRunByAdmissionKey returns the newest run admitted under key.
+func (db *DB) GetPromptRunByAdmissionKey(ctx context.Context, key string) (*PromptRun, error) {
+	if err := db.requireGorm(); err != nil {
+		return nil, err
+	}
+	var records []promptRunRecord
+	if err := db.gorm.WithContext(ctx).Where("admission_key = ?", key).Order("queued_at DESC, id DESC").Limit(1).Find(&records).Error; err != nil {
+		return nil, fmt.Errorf("get Captain prompt run by admission key: %w", err)
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("%w: admission key %s", ErrPromptRunNotFound, key)
+	}
+	out := promptRunFromRecord(records[0])
+	return &out, nil
+}
+
 // ListPromptRuns returns prompt runs newest-first. The UUID tie-breaker keeps
 // ordering stable when several runs share the same queued timestamp.
 func (db *DB) ListPromptRuns(ctx context.Context, filter PromptRunFilter) ([]PromptRun, error) {

@@ -9,8 +9,7 @@ import (
 // catalog knows the combination. ok is false for models the catalog has never
 // heard of, which keeps effort validation permissive for brand-new ids.
 //
-// Tiers the user has disabled are removed, and a disabled default degrades to
-// the nearest enabled tier, so every menu built from this is already pruned.
+// A disabled default moves to the middle enabled tier.
 //
 // The lookup is exact: callers pass an already-resolved id, and resolving again
 // here would answer for a sibling model (see RegistryModelDef).
@@ -19,8 +18,17 @@ func ModelEfforts(p *Provider, mode RuntimeMode, model string) (supported []Effo
 	if !found {
 		return nil, EffortNone, false
 	}
-	enabled := Disabled().Efforts(raw)
-	return enabled, degradeEffort(def, enabled), true
+	enabled, def := EnabledModelEfforts(raw, def)
+	return enabled, def, true
+}
+
+// EnabledModelEfforts applies the same opt-outs to catalog and live model data.
+func EnabledModelEfforts(raw []Effort, def Effort) ([]Effort, Effort) {
+	enabled := Disabled().Efforts(slices.Clone(raw))
+	if def != EffortNone && !slices.Contains(enabled, def) {
+		def = middleEffort(enabled)
+	}
+	return enabled, def
 }
 
 // catalogEfforts is ModelEfforts without the disabled filter — the raw catalog
@@ -34,11 +42,11 @@ func catalogEfforts(p *Provider, mode RuntimeMode, model string) (supported []Ef
 	if !found || !p.availableFor(m, mode) {
 		return nil, EffortNone, false
 	}
-	return append([]Effort(nil), m.SupportedEfforts...), m.DefaultEffort, true
+	return m.SupportedEfforts, m.DefaultEffort, true
 }
 
 // ResolveEffort returns the executable effort for a runtime/model pair. Valid
-// tiers unsupported by a known model degrade to its highest supported tier;
+// tiers unsupported by a known model use its default or middle enabled tier;
 // models without a reasoning knob use the adapter default. Unknown models retain
 // the requested tier so a newer provider model is not blocked by a stale catalog.
 //
@@ -52,7 +60,7 @@ func ResolveEffort(p *Provider, mode RuntimeMode, model string, effort Effort) (
 		return EffortNone, nil
 	}
 	disabled := Disabled()
-	raw, _, known := catalogEfforts(p, mode, model)
+	raw, def, known := catalogEfforts(p, mode, model)
 	if !known {
 		if !disabled.Effort(effort) {
 			return effort, nil
@@ -73,13 +81,26 @@ func ResolveEffort(p *Provider, mode RuntimeMode, model string, effort Effort) (
 	if slices.Contains(supported, effort) {
 		return effort, nil
 	}
-	ordered := AllEfforts()
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if slices.Contains(supported, ordered[i]) {
-			return ordered[i], nil
+	if p == SubQ && model == "subq-savant-latest" {
+		// Savant's OpenAI compatibility aliases map to native reasoning tiers.
+		alias := map[Effort]Effort{EffortMedium: EffortHigh, EffortXHigh: EffortMax}[effort]
+		if slices.Contains(supported, alias) {
+			return alias, nil
 		}
 	}
-	return EffortNone, fmt.Errorf("model %q on %s has no valid supported reasoning efforts", model, RuntimeOf(p, mode))
+	if slices.Contains(supported, def) {
+		return def, nil
+	}
+	return middleEffort(supported), nil
+}
+
+func middleEffort(enabled []Effort) Effort {
+	ordered := AllEfforts()
+	tiers := slices.DeleteFunc(ordered, func(e Effort) bool { return !slices.Contains(enabled, e) })
+	if len(tiers) == 0 {
+		return EffortNone
+	}
+	return tiers[(len(tiers)-1)/2]
 }
 
 // degradeEffort picks the closest allowed tier at or below effort, falling back

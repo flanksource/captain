@@ -157,14 +157,18 @@ type Store struct {
 // DefaultDir is $XDG_CACHE_HOME/captain/session, else the OS user cache
 // directory's captain/session.
 func DefaultDir() (string, error) {
-	cache := os.Getenv("XDG_CACHE_HOME")
-	if cache == "" {
+	root := os.Getenv("XDG_CACHE_HOME")
+	if root == "" {
 		var err error
-		if cache, err = os.UserCacheDir(); err != nil {
-			return "", fmt.Errorf("resolving session state directory: %w", err)
+		root, err = os.UserCacheDir()
+		if err != nil {
+			return "", err
 		}
 	}
-	return filepath.Join(cache, "captain", "session"), nil
+	if !filepath.IsAbs(root) {
+		return "", fmt.Errorf("session cache directory must be absolute, got %q", root)
+	}
+	return filepath.Join(root, "captain", "session"), nil
 }
 
 // Load reads a session's state. A session with no file yet wraps os.ErrNotExist.

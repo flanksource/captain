@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -95,20 +96,30 @@ func (t *activeTurn) steerable() bool {
 	return ok
 }
 
-func (s *Service) steerPrompt(ctx context.Context, q *promptQueue, turn *activeTurn, input messageInput) error {
-	if !turn.steerable() || input.ExpectedTurnID != turn.id {
-		return fmt.Errorf("%w: turn no longer steerable", database.ErrTurnRequestConflict)
-	}
-	turn.delivery.Lock()
-	defer turn.delivery.Unlock()
-	if !turn.steerable() {
-		return database.ErrTurnRequestConflict
+func (s *Service) submitPrompt(ctx context.Context, store ThreadStore, q *promptQueue, turn *activeTurn, id string, input messageInput) (string, error) {
+	automatic := input.Delivery == ""
+	if turn != nil {
+		turn.delivery.Lock()
+		defer turn.delivery.Unlock()
 	}
 	q.mu.Lock()
+	if automatic {
+		if err := q.submit(ctx, store, id, turn, input); err != nil {
+			q.mu.Unlock()
+			return "", err
+		}
+	}
+	if !turn.steerable() || ((!automatic || input.ExpectedTurnID != "") && input.ExpectedTurnID != turn.id) {
+		q.mu.Unlock()
+		if automatic {
+			return "queued", nil
+		}
+		return "", fmt.Errorf("%w: turn no longer steerable", database.ErrTurnRequestConflict)
+	}
 	row, req, err := q.claim(ctx, input.MessageID, turn)
 	q.mu.Unlock()
 	if err != nil {
-		return err
+		return "", err
 	}
 	msg := req.Messages[0]
 	if q.db == nil || turn.execution != nil {
@@ -121,32 +132,44 @@ func (s *Service) steerPrompt(ctx context.Context, q *promptQueue, turn *activeT
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if automatic && !turn.steerable() && (err == nil || errors.Is(err, context.Canceled)) && time.Now().Before(deadline) {
+		return "queued", q.release(ctx, &row)
+	}
 	if err != nil {
-		return errors.Join(err, q.release(ctx, &row))
+		return "", errors.Join(err, q.release(ctx, &row))
 	}
 	if !turn.steerable() || !time.Now().Before(deadline) {
-		return errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
+		return "", errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
 	}
 	if err := q.dispatch(ctx, &row, msg); err != nil {
-		return err
+		return "", err
 	}
 	if turn.steering.Err() != nil || !time.Now().Before(deadline) {
-		return errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
+		if automatic && time.Now().Before(deadline) {
+			return "queued", q.release(ctx, &row)
+		}
+		return "", errors.Join(database.ErrTurnRequestConflict, q.release(ctx, &row))
 	}
 	q.mu.Unlock()
 	err = (chat.Steering{Provider: turn.provider, Input: spec, ExpiresAt: deadline}).Send(turn.steering)
 	q.mu.Lock()
 	if errors.Is(err, api.ErrNoActiveTurn) {
-		return errors.Join(database.ErrTurnRequestConflict, err, q.change(ctx, &row, database.TurnRequestStateCancelled))
+		if automatic && time.Now().Before(*row.ExpiresAt) {
+			return "queued", q.release(ctx, &row)
+		}
+		return "", errors.Join(database.ErrTurnRequestConflict, err, q.change(ctx, &row, database.TurnRequestStateCancelled))
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: steering receipt unresolved: %w", database.ErrTurnRequestConflict, err)
+		return "", fmt.Errorf("%w: steering receipt unresolved: %w", database.ErrTurnRequestConflict, err)
 	}
 	if err != nil {
-		return fmt.Errorf("steering receipt unresolved: %w", err)
+		if automatic {
+			return "", RequestError(http.StatusBadGateway, fmt.Sprintf("steering receipt unresolved: %v", err))
+		}
+		return "", fmt.Errorf("steering receipt unresolved: %w", err)
 	}
 	// Provider acceptance is irreversible. Never requeue on a persistence failure.
-	return q.accept(ctx, &row, msg)
+	return "steered", q.accept(ctx, &row, msg)
 }
 
 func (q *promptQueue) dispatch(ctx context.Context, row *database.TurnRequest, msg UIMessage) error {

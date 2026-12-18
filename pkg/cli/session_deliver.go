@@ -44,11 +44,7 @@ func RunSessionDeliver(ctx context.Context, opts SessionDeliverOptions) (deliver
 	if strings.TrimSpace(opts.Text) == "" {
 		return deliver.Result{}, newChatError(http.StatusBadRequest, "message text is required")
 	}
-	item, err := resolveSessionItem(ctx, opts.ID)
-	if err != nil {
-		return deliver.Result{}, err
-	}
-	result, err := deliverLiveSession(ctx, item, liveMessage{Text: opts.Text})
+	result, err := deliverSession(ctx, opts.ID, opts.Text)
 	if errors.Is(err, errSessionNotLive) {
 		err = newChatError(http.StatusConflict, err.Error())
 	}
@@ -79,7 +75,7 @@ func deliverLiveSession(ctx context.Context, item SessionGetItem, message liveMe
 	case errors.Is(err, deliver.ErrNoChannel):
 		return result, newChatError(http.StatusUnprocessableEntity, err.Error())
 	case err != nil:
-		return result, newChatError(http.StatusBadGateway, err.Error())
+		return result, chatHTTPError{status: http.StatusBadGateway, msg: err.Error(), cause: ErrDeliveryUnconfirmed}
 	}
 	return result, nil
 }
@@ -141,13 +137,18 @@ func liveDeliveryTarget(ctx context.Context, item SessionGetItem) (deliver.Targe
 			return processDeliveryTarget(ctx, item, *process)
 		}
 	}
-	live, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Full: true})
+	live, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: source, All: true, Full: true})
 	if err != nil {
 		return deliver.Target{}, err
 	}
 	var record *SessionRecord
 	for i := range live.Sessions {
 		candidate := &live.Sessions[i]
+		if source == "codex" && candidate.Live != nil && candidate.Live.PID == 0 &&
+			candidate.Key == item.CaptainID && candidate.ID == item.ProviderSessionID &&
+			candidate.Live.Environment[deliver.EnvCodexHome] != "" {
+			return deliver.Target{Source: source, SessionID: candidate.ID, Environment: candidate.Live.Environment}, nil
+		}
 		if candidate.Live != nil && candidate.Live.PID > 0 &&
 			(candidate.Key == item.CaptainID || (item.ProviderSessionID != "" && candidate.Live.SessionID == item.ProviderSessionID)) {
 			record = candidate
@@ -245,8 +246,8 @@ func requireStillRunning(ctx context.Context, item SessionGetItem, process agent
 		return fmt.Errorf("checking session %s's process %d is still running: %w", item.CaptainID, process.PID, err)
 	}
 	if !stillRunning(snapshot, process.PID, process.StartedAt) {
-		return newChatError(http.StatusConflict,
-			fmt.Sprintf("session %s's process %d is no longer running", item.CaptainID, process.PID))
+		return chatHTTPError{status: http.StatusConflict, cause: errSessionNotLive,
+			msg: fmt.Sprintf("session %s's process %d is no longer running", item.CaptainID, process.PID)}
 	}
 	return nil
 }

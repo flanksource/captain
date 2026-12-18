@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
@@ -50,4 +51,15 @@ func (v View) RefreshAfter(state collection.RefreshContext) time.Duration {
 	default:
 		return v.FreshFor
 	}
+}
+
+// ResidentRows deliberately accepts partial L0 coverage. History searches
+// use the full list path, where a partial page would be incorrect.
+func (s *Service) ResidentRows(ctx context.Context) ([]database.SessionCacheRow, error) {
+	page, err := s.rows.Query(ctx, collection.Query[database.SessionCacheRow]{})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(page.Items, CompareListOrder)
+	return page.Items, nil
 }

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/flanksource/captain/internal/snapshots"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
+	"github.com/flanksource/captain/pkg/session/deliver"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
 	"github.com/flanksource/clicky/cache/swr"
 )
@@ -26,6 +29,8 @@ type sessionRecordQuery struct {
 	ProjectRoot    string
 	Query          string
 	LiveOnly       bool
+	LoadedCodex    map[string]string
+	CodexHost      string
 	ActivityFrom   *time.Time
 	ActivityBefore *time.Time
 	Limit          int
@@ -48,20 +53,8 @@ func dbSessionRecords(ctx context.Context, db sessionListStore, q sessionRecordQ
 			return page, err
 		}
 	}
-	filter := database.SessionListFilter{
-		ProjectRoot:    q.ProjectRoot,
-		Query:          q.Query,
-		RootsOnly:      true,
-		LiveOnly:       q.LiveOnly,
-		ActivityFrom:   q.ActivityFrom,
-		ActivityBefore: q.ActivityBefore,
-		Limit:          q.Limit,
-		Cursor:         q.Cursor,
-		IncludeTotal:   true,
-	}
-	if q.Source != "" && q.Source != "all" {
-		filter.Source = q.Source
-	}
+	filter := q.filter()
+	filter.Limit, filter.Cursor, filter.IncludeTotal = q.Limit, q.Cursor, true
 	cache := SessionCacheFromContext(ctx)
 	_, monitored := db.(*database.DB)
 	var page database.SessionListPage
@@ -87,9 +80,42 @@ func dbSessionRecords(ctx context.Context, db sessionListStore, q sessionRecordQ
 	}
 	records := make([]SessionRecord, len(page.Rows))
 	for i := range page.Rows {
-		records[i] = recordFromOverview(overviewFromSummary(page.Rows[i]))
+		records[i] = q.record(page.Rows[i])
 	}
 	return sessionRecordPage{Records: records, Total: int(page.Total), NextCursor: page.NextCursor}, nil
+}
+
+func (q sessionRecordQuery) filter() database.SessionListFilter {
+	filter := database.SessionListFilter{
+		ProjectRoot: q.ProjectRoot, Query: q.Query, RootsOnly: true, LiveOnly: q.LiveOnly,
+		LoadedCodexIDs: slices.Sorted(maps.Keys(q.LoadedCodex)), CodexHost: q.CodexHost,
+		ActivityFrom: q.ActivityFrom, ActivityBefore: q.ActivityBefore,
+	}
+	if q.Source != "all" {
+		filter.Source = q.Source
+	}
+	return filter
+}
+
+func (q sessionRecordQuery) daemonHome(row database.SessionListSummary) string {
+	if row.Source != "codex" || row.HostID != q.CodexHost || row.ProviderSessionID == nil {
+		return ""
+	}
+	return q.LoadedCodex[*row.ProviderSessionID]
+}
+
+func (q sessionRecordQuery) record(row database.SessionListSummary) SessionRecord {
+	record := recordFromOverview(overviewFromSummary(row))
+	record.hostID = row.HostID
+	if home := q.daemonHome(row); home != "" && record.Live == nil {
+		record.Live = &SessionLiveWire{
+			Active: true, Status: row.ActivityState, SessionID: record.ID, CWD: record.CWD,
+			SessionFile: stringOr(row.HistoryFile, stringOr(row.Path, "")), LastActivity: row.LastActivityAt,
+			Environment: map[string]string{deliver.EnvCodexHome: home},
+		}
+		record.Health = deriveSessionHealth(record)
+	}
+	return record
 }
 
 func dbAllSessionRecords(ctx context.Context, db sessionListStore, query sessionRecordQuery) (sessionRecordPage, error) {
@@ -176,7 +202,7 @@ func recordFromOverview(overview database.SessionOverview) SessionRecord {
 		Source:          overview.Source,
 		Project:         stringOr(overview.Project, ""),
 		Slug:            stringOr(overview.Slug, ""),
-		Title:           stringOr(overview.Title, ""),
+		Title:           overview.DisplayTitle(),
 		Name:            metadata.Name,
 		InitialPrompt:   stringOr(overview.InitialPrompt, ""),
 		StartedAt:       overview.StartedAt,

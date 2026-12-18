@@ -73,9 +73,9 @@ export interface ChatQueuedMessage {
 
 export interface ChatMessageResponse {
   runId?: string;
-  channel?: "claude-socket" | "codex-queue" | "cmux-message";
+  channel?: "captain-control" | "codex-steer" | "claude-socket" | "codex-queue" | "cmux-message" | "waiter" | "captain-inbox" | "hook-context" | "amp-thread";
   messageId: string;
-  status: "steered" | "queued" | "started" | "sent";
+  status: "steered" | "queued" | "started" | "sent" | "delivered" | "cancelled";
   capabilities: ChatCapabilities;
 }
 

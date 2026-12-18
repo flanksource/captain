@@ -56,8 +56,7 @@ type ModeCapabilities struct {
 	// MediaTypes is the adapter's attachment ceiling. A model's own declared
 	// types are clamped against it — the adapter cannot carry what it cannot send.
 	MediaTypes []string
-	// Keyless marks modes that never consult EnvVars because they ride the local
-	// CLI's own login (cmux).
+	// Keyless modes never consult an API key. CLI transports may still need login.
 	Keyless bool
 	// RequiredBinary is the executable this cell needs on PATH, or "" when it
 	// calls a remote API. It is usually the family's CLI name, and deliberately
@@ -135,6 +134,18 @@ type Provider struct {
 	// classifyErr refines the shared error classification for this provider's own
 	// error vocabulary. nil means the shared heuristics are enough.
 	classifyErr func(err error, base ErrorClass) ErrorClass
+}
+
+// VaultMode identifies the runtime whose provider token Captain manages.
+// SubQ runs locally but the embedded router authenticates upstream.
+func (p *Provider) VaultMode() RuntimeMode {
+	if p == SubQ {
+		return ModeCLI
+	}
+	if caps, ok := p.Caps(ModeAPI); ok && !caps.Keyless {
+		return ModeAPI
+	}
+	return ""
 }
 
 // SupportedEnvVars returns the auth environment variables for this provider, in

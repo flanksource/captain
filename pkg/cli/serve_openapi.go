@@ -87,14 +87,31 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	}
 }
 
+// ProviderConfigurationPaths describes the handlers mounted by RegisterProviderConfiguration.
+func ProviderConfigurationPaths() map[string]rpc.OpenAPIPath {
+	spec := &rpc.OpenAPISpec{}
+	addCaptainProviderTokenPaths(spec)
+	addCaptainProviderDefaultsPaths(spec)
+	return spec.Paths
+}
+
+func providerParameter(token bool) rpc.OpenAPIParameter {
+	var names []any
+	for _, p := range api.Providers() {
+		if token && p.VaultMode() == "" {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return rpc.OpenAPIParameter{Name: "provider", In: "path", Required: true,
+		Schema: &rpc.OpenAPISchema{Type: "string", Enum: names}}
+}
+
 func addCaptainProviderTokenPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(true)
 	tokenSchema := &rpc.OpenAPISchema{Type: "string", Format: "password", Extensions: map[string]any{"writeOnly": true}}
 	request := func(required bool) *rpc.OpenAPIRequestBody {
 		schema := &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{"token": tokenSchema}}
@@ -136,21 +153,18 @@ func addCaptainProviderDefaultsPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(false)
 	stringField := func() *rpc.OpenAPISchema { return &rpc.OpenAPISchema{Type: "string"} }
 	defaultsRequest := &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
 		"application/json": {Schema: &rpc.OpenAPISchema{
-			Type: "object", Required: []string{"agent", "model", "effort"},
-			Properties: map[string]*rpc.OpenAPISchema{"agent": stringField(), "model": stringField(), "effort": stringField()},
+			Type: "object", Required: []string{"mode", "model", "effort"},
+			Properties: map[string]*rpc.OpenAPISchema{"mode": stringField(), "model": stringField(), "effort": stringField(), "makeDefault": {Type: "boolean"}},
 		}},
 	}}
 	defaultsResponse := &rpc.OpenAPISchema{
-		Type: "object", Required: []string{"provider", "agent", "model", "effort", "active"},
+		Type: "object", Required: []string{"provider", "mode", "model", "effort", "active"},
 		Properties: map[string]*rpc.OpenAPISchema{
-			"provider": stringField(), "agent": stringField(), "model": stringField(),
+			"provider": stringField(), "mode": stringField(), "model": stringField(),
 			"effort": stringField(), "active": {Type: "boolean"},
 		},
 	}
@@ -316,8 +330,8 @@ func chatMessageRequestSchema() *rpc.OpenAPISchema {
 		Type: "object", Description: "Supply text for new messages. Steer and cancel reference an existing queued message by messageId.",
 		Properties: map[string]*rpc.OpenAPISchema{
 			"text": {Type: "string"}, "messageId": {Type: "string"},
-			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}},
-			"expectedTurnId": {Type: "string", Description: "Required for steering the running turn."},
+			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}, Description: "Omit to steer a running turn when available and otherwise queue the follow-up."},
+			"expectedTurnId": {Type: "string", Description: "Required for explicit steering. Automatic delivery queues if this turn has ended."},
 			"expiresAt":      {Type: "string", Format: "date-time"},
 			"model":          {Type: "string", Description: liveSettingDescription("model")}, "mode": {Type: "string"},
 			"permissionMode": liveSettingSchema(permissionModeSchema(), "permission mode"),
@@ -388,7 +402,7 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 		{
 			Type: "object", Required: []string{"channel", "messageId", "status", "capabilities"},
 			Properties: map[string]*rpc.OpenAPISchema{
-				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
+				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
 				"messageId":    {Type: "string"},
 				"status":       {Type: "string", Enum: []any{string(deliver.StatusSent), string(deliver.StatusDelivered), string(deliver.StatusQueued)}},
 				"capabilities": chatCapabilitiesSchema(),
@@ -399,7 +413,7 @@ func sessionMessageResponseSchema() *rpc.OpenAPISchema {
 
 func sessionMessagesSchema() *rpc.OpenAPISchema {
 	channels := []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelHookContext),
-		string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
+		string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
 	message := &rpc.OpenAPISchema{
 		Type: "object", Required: []string{"id", "from", "text", "createdAt", "state"},
 		Properties: map[string]*rpc.OpenAPISchema{

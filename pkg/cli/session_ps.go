@@ -4,13 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/cmux"
 	sessionprocess "github.com/flanksource/captain/pkg/session/process"
 	"github.com/flanksource/clicky/api"
@@ -203,7 +201,7 @@ func filterProcessesBySource(processes []agentProcess, source string) []agentPro
 
 // Indirection points so RunPS can be tested without live processes.
 var (
-	discoverOpenSessionFiles = processOpenSessionFiles
+	discoverOpenSessionFiles = sessionprocess.OpenSessionFiles
 	discoverCmuxSurfaces     = cmux.Surfaces
 )
 
@@ -233,184 +231,9 @@ func enrichCmuxSurface(surface *CmuxSurface, surfaces map[string]cmux.Surface) {
 	}
 }
 
-type openTranscript struct {
-	id   string
-	kind string
-	path string
-	mod  time.Time
-}
-
-// declaredSessionID is the session id the launcher stamped on the process
-// itself, via argv or the environment. Both are set explicitly by whatever
-// started the agent, so they outrank transcript and cwd heuristics — notably
-// for a session so new that no transcript has been written yet.
 func declaredSessionID(p *agentProcess) string {
-	if id := sessionprocess.SessionIDFromCommand(p.Command); id != "" {
-		return id
-	}
-	switch p.Source {
-	case "claude":
-		if owner := p.Environment["CLAUDE_PID"]; owner == "" || owner == strconv.Itoa(p.PID) {
-			return p.Environment["CLAUDE_CODE_SESSION_ID"]
-		}
-	case "codex":
-		return p.Environment["CODEX_THREAD_ID"]
-	}
-	return ""
-}
-
-func (p *agentProcess) resolveClaudeSession(projectsDir string, ownOpens []openTranscript) error {
-	if p.SessionID == "" && len(ownOpens) > 0 {
-		idx, _ := selectPrimary(ownOpens)
-		o := ownOpens[idx]
-		if o.kind == "root" {
-			p.SessionID, p.SessionFile = o.id, o.path
-		} else {
-			p.SessionID = filepath.Base(filepath.Dir(filepath.Dir(o.path)))
-		}
-	}
-	if p.SessionID != "" && p.SessionFile == "" {
-		path, err := p.locateClaudeTranscript(projectsDir)
-		if err != nil {
-			return err
-		}
-		p.SessionFile = path
-	} else if p.SessionID == "" && p.CWD != "" {
-		files, err := claude.FindSessionFiles(projectsDir, p.CWD, false)
-		if err != nil {
-			return err
-		}
-		// A directory alone cannot distinguish concurrent sessions in one project.
-		if len(files) == 1 {
-			p.SessionID, p.SessionFile = sessionIDFromFile(files[0]), files[0]
-		}
-	}
-	collectAgentIDs(p, ownOpens)
-	return nil
-}
-
-// locateClaudeTranscript finds the root transcript file for a session id,
-// preferring one under the process's own cwd project, then any project.
-func (p *agentProcess) locateClaudeTranscript(projectsDir string) (string, error) {
-	if filepath.Base(p.SessionID) != p.SessionID || strings.ContainsAny(p.SessionID, "*?[\\") {
-		return "", fmt.Errorf("invalid Claude session ID %q", p.SessionID)
-	}
-	matches, err := filepath.Glob(filepath.Join(projectsDir, "*", p.SessionID+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return "", err
-	}
-	if p.CWD != "" {
-		suffix := strings.ToLower(claude.NormalizePath(p.CWD))
-		for _, m := range matches {
-			if strings.HasSuffix(strings.ToLower(filepath.Base(filepath.Dir(m))), suffix) {
-				return m, nil
-			}
-		}
-	}
-	return matches[0], nil
-}
-
-func collectAgentIDs(p *agentProcess, ownOpens []openTranscript) {
-	seen := map[string]bool{p.SessionID: true}
-	for _, o := range ownOpens {
-		if p.Source == "claude" && (o.kind != "subagent" || filepath.Base(filepath.Dir(filepath.Dir(o.path))) != p.SessionID) {
-			continue
-		}
-		if seen[o.id] {
-			continue
-		}
-		seen[o.id] = true
-		p.AgentIDs = append(p.AgentIDs, o.id)
-		if p.LastActivity == nil || o.mod.After(*p.LastActivity) {
-			p.LastActivity = &o.mod
-		}
-	}
-}
-
-func collectOpenTranscripts(source string, paths []string) []openTranscript {
-	var opens []openTranscript
-	for _, path := range paths {
-		src, id, kind := classifyOpenSessionFile(path)
-		if src != source || id == "" {
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		opens = append(opens, openTranscript{id: id, kind: kind, path: path, mod: info.ModTime()})
-	}
-	return opens
-}
-
-// filterClaudeOwnTranscripts keeps only transcripts under the project directory
-// matching the process's cwd, dropping foreign inherited fds.
-func filterClaudeOwnTranscripts(opens []openTranscript, cwd string) []openTranscript {
-	if cwd == "" {
-		return opens
-	}
-	suffix := strings.ToLower(claude.NormalizePath(cwd))
-	kept := opens[:0]
-	for _, o := range opens {
-		if strings.HasSuffix(strings.ToLower(claudeProjectName(o.path)), suffix) {
-			kept = append(kept, o)
-		}
-	}
-	return kept
-}
-
-// claudeProjectName returns the <project> directory segment of a claude
-// transcript path (~/.claude/projects/<project>/...).
-func claudeProjectName(path string) string {
-	rel, err := filepath.Rel(claude.GetProjectsDir(), path)
-	if err != nil {
-		return ""
-	}
-	rel = filepath.ToSlash(rel)
-	if i := strings.IndexByte(rel, '/'); i >= 0 {
-		return rel[:i]
-	}
-	return rel
-}
-
-// selectPrimaryTranscript picks the primary session among a process's open
-// transcripts and records the rest as sub-agents.
-func selectPrimaryTranscript(p *agentProcess, opens []openTranscript) {
-	idx, newest := selectPrimary(opens)
-	p.SessionID = opens[idx].id
-	p.SessionFile = opens[idx].path
-	activity := newest
-	p.LastActivity = &activity
-	collectAgentIDs(p, opens)
-}
-
-// selectPrimary returns the index of the primary transcript (claude root
-// preferred, else most recent) and the newest write time across all of them.
-func selectPrimary(opens []openTranscript) (int, time.Time) {
-	primary := 0
-	newest := opens[0].mod
-	for i, o := range opens {
-		if o.mod.After(newest) {
-			newest = o.mod
-		}
-		if isPreferredPrimary(o, opens[primary]) {
-			primary = i
-		}
-	}
-	return primary, newest
-}
-
-// isPreferredPrimary reports whether candidate should replace current as the
-// process's primary transcript: a claude root always wins over a sub-agent,
-// otherwise the more-recently-written transcript wins.
-func isPreferredPrimary(candidate, current openTranscript) bool {
-	if candidate.kind == "root" && current.kind != "root" {
-		return true
-	}
-	if candidate.kind != "root" && current.kind == "root" {
-		return false
-	}
-	return candidate.mod.After(current.mod)
+	id, _ := p.identityAgent().DeclaredIdentity()
+	return id
 }
 
 // psRecord builds the session record for a live process, augmenting it with the
@@ -447,7 +270,7 @@ func psRecordID(proc agentProcess) string {
 func applyLiveProcess(record *SessionRecord, proc agentProcess) {
 	record.Live = proc.wire()
 	record.Name = firstNonEmpty(proc.Name, record.Name)
-	record.Title = firstNonEmpty(record.Name, proc.Title, record.Title)
+	record.Title = firstNonEmpty(record.Title, record.Name, proc.Title)
 	if record.CWD == "" {
 		record.CWD = proc.CWD
 	}

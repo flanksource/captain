@@ -157,6 +157,7 @@ function providerFromModel(model?: string): string | undefined {
     return "openai";
   if (value.includes("gemini") || value.includes("google")) return "googleai";
   if (value.includes("deepseek")) return "deepseek";
+  if (value.includes("subq")) return "subq";
   if (value.includes("mistral")) return "mistral";
   return undefined;
 }

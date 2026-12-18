@@ -148,7 +148,13 @@ func New(info BuildInfo) *cobra.Command {
 	clicky.AddNamedCommandWithContext("tokens", sessionsCmd, cli.SessionTokensOptions{}, cli.RunSessionTokens).Short = "Size canonical transcript rows without changing recorded usage"
 	deliverCmd := clicky.AddNamedCommandWithContext("deliver", sessionsCmd, cli.SessionDeliverOptions{}, cli.RunSessionDeliver)
 	deliverCmd.Short = "Send a message into a live session through its own channel"
-	deliverCmd.Long = "Deliver --text into a running claude or codex session that captain did not launch: Claude Code's messaging socket, `codex queue`, or else typing into the agent's cmux pane. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
+	requestsCmd := clicky.AddNamedCommandWithContext("requests", sessionsCmd, cli.SessionRequestsOptions{}, cli.RunSessionRequests)
+	requestsCmd.Short = "List the approvals and questions a session captain runs is waiting on"
+	requestsCmd.Long = "Read the pending tool approvals, questions and elicitations of a claude agent or codex session captain runs, from the control socket recorded in its session state file. Each has an id to pass to 'captain sessions answer'."
+	answerCmd := clicky.AddNamedCommandWithContext("answer", sessionsCmd, cli.SessionAnswerOptions{}, cli.RunSessionAnswer)
+	answerCmd.Short = "Answer a pending approval or question of a session captain runs"
+	answerCmd.Long = "Answer --request over the session's control socket: --allow approves (without it the request is denied with --message), --answer INDEX=VALUE answers a question, --input supplies an elicitation form's JSON. The first answer wins, whether given here, at the terminal or from the dashboard; a durable approval records it."
+	deliverCmd.Long = "Deliver --text into a running claude or codex session. A session captain runs gets it steered into its running turn over its control socket. Otherwise, a session running captain-hook gets the message in its captain inbox, pushed over Claude Code's messaging socket or left for its armed waiter or next prompt; otherwise `codex queue` or cmux's agent inbox carries it. The result names every channel passed over and why. The session must be live; it is never resumed in a second process. A session synced from an Amp thread is sent the message through Amp's API."
 
 	ampCmd := &cobra.Command{Use: "amp", Short: "List and start Amp orb threads"}
 	ampCmd.Long = "Amp orb threads, through Amp's Threads HTTP API with the access token saved by `captain configure amp` (or AMP_API_KEY). The monitor mirrors the account's threads into sessions, and `captain sessions deliver` sends a follow-up to one."
@@ -330,7 +336,7 @@ func New(info BuildInfo) *cobra.Command {
 	monitorNotifyCmd := &cobra.Command{
 		Use:   "notify",
 		Short: "Forward one provider hook event to captain serve",
-		Long: "Hook receiver for session monitoring: Claude Code lifecycle hooks pipe their JSON payload " +
+		Long: "Runs captain-hook's notify in-process for hook entries installed before captain-hook existed: Claude Code lifecycle hooks pipe their JSON payload " +
 			"on stdin, codex notify appends its payload as the final argument. The event is POSTed to the " +
 			"running captain serve instance ($CAPTAIN_SERVER_URL or http://localhost:9020) with a 1s timeout " +
 			"and always exits 0 — when serve is unreachable the event is dropped and the daily recon reconciles it.",
@@ -355,8 +361,18 @@ func New(info BuildInfo) *cobra.Command {
 	}
 	monitorStatusLineCmd.Flags().String("url", "", "Captain serve base URL (default $CAPTAIN_SERVER_URL or http://localhost:9020)")
 	monitorHookCmd.AddCommand(monitorStatusLineCmd)
+	matrixCmd := clicky.AddNamedCommand("matrix", hookCmd, cli.HookMatrixOptions{}, cli.RunHookMatrix)
+	matrixCmd.Short = "Print what captain-hook gives each agent: state, pull, wake, push and read receipts"
+	installCmd := clicky.AddNamedCommand("install", hookCmd, cli.HookMonitorInstallOptions{}, cli.RunHookMonitorInstall)
+	installCmd.Short = "Install captain-hook into ~/.claude/settings.json and ~/.codex/config.toml"
+	uninstallCmd := clicky.AddNamedCommand("uninstall", hookCmd, cli.HookUninstallOptions{}, cli.RunHookUninstall)
+	uninstallCmd.Short = "Remove captain-hook from ~/.claude/settings.json and ~/.codex/config.toml"
+	statusCmd := clicky.AddNamedCommand("status", hookCmd, cli.HookStatusOptions{}, cli.RunHookStatus)
+	statusCmd.Short = "Show what captain-hook is installed into, and where its hooks write: state files, inboxes and the serve URL"
 	monitorInstallCmd := clicky.AddNamedCommand("install", monitorHookCmd, cli.HookMonitorInstallOptions{}, cli.RunHookMonitorInstall)
-	monitorInstallCmd.Short = "Install session-monitoring hooks into ~/.claude/settings.json and ~/.codex/config.toml"
+	monitorInstallCmd.Short = "Alias of `captain hook install`"
+	monitorUninstallCmd := clicky.AddNamedCommand("uninstall", monitorHookCmd, cli.HookUninstallOptions{}, cli.RunHookUninstall)
+	monitorUninstallCmd.Short = "Alias of `captain hook uninstall`"
 
 	projectsCmd := &cobra.Command{Use: "projects", Short: "Manage Claude Code project sessions"}
 	rootCmd.AddCommand(projectsCmd)

@@ -104,6 +104,14 @@ A `permissions.tools` key is authored once and translated per runtime by `api.To
 
 A key is first checked for a `<provider>:<rule>` prefix such as `claude:Bash` or `gemini:read_file`, where the provider is any name `registry.ProviderByName` accepts. The key applies only on that provider and is dropped everywhere else. On that provider the rule after the prefix resolves exactly like an unprefixed key, so `openai:shell` is still the `shell` alias. Text before a colon that is not a provider (`Bash(npm run test:*)`) is part of the rule. Patterns are matched on the name before `(`.
 
+### Codex app-server homes
+
+Captain reuses `$XDG_CONFIG_HOME/captain/codex-homes/<sha256>` (by default under `~/.config`) for equivalent memory exclusions, access and command rules. Changing the prompt, model, working directory or session ID does not rebuild the home. Ordinary unrestricted runs inherit your Codex home.
+
+Writable policy runs share your sessions, memories and existing SQLite index, respecting `CODEX_SQLITE_HOME`. Read-only runs keep private history. Set `memory.skipMemory: true` for private SQLite state, disabled memory injection and generation, and ephemeral new threads. An explicit `sessionId` still selects a conversation to resume.
+
+Use `memory.skipUser` to omit user config and instructions while retaining authentication, `memory.skipSkills` to suppress ambient skill instructions, and `memory.skipHooks` to disable hooks. `memory.skipProject` disables project instructions and rejects project config files the app-server cannot ignore. `memory.bare` combines these exclusions. Command restrictions remain active.
+
 On the OpenAI agent, shell denies depend on the effective access level.
 
 - With read-only access, Codex uses the shell to read files. Captain accepts shell denies, including literal prefixes and exact matches, without a general tool filter. It removes them during access compilation and reports them as read-path equivalences. The read-only sandbox still applies, but neither `Bash(git status:*): deny` nor `Bash(git status): deny` blocks `git status`.

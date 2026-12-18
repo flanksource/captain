@@ -362,7 +362,7 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 			})
 			Expect(err).NotTo(HaveOccurred())
 			const pid = codexPID
-			envByPID[pid] = map[string]string{"CODEX_THREAD_ID": thread.ProviderSessionID}
+			envByPID[pid] = map[string]string{"CODEX_THREAD_ID": thread.ProviderSessionID, deliver.EnvCodexHome: GinkgoT().TempDir()}
 			process := agentProcess{PID: pid, Source: "codex", Environment: envByPID[pid]}
 			if inCmux {
 				process.Surface = &CmuxSurface{SurfaceID: "surface-codex"}
@@ -414,6 +414,84 @@ var _ = Describe("SessionHandler deliver", Ordered, func() {
 		status, body := deliverTo(ctx, ended.ProviderSessionID, `{"text":"hello"}`)
 		Expect(status).To(Equal(http.StatusConflict))
 		Expect(body).To(ContainSubstring("no live process"))
+	})
+
+	Context("delivering or resuming", func() {
+		var launched []PromptInvocation
+		BeforeEach(func() {
+			launched = nil
+			previous := launchPromptFunc
+			DeferCleanup(func() { launchPromptFunc = previous })
+			launchPromptFunc = func(_ context.Context, invocation PromptInvocation) (PromptRunResult, error) {
+				launched = append(launched, invocation)
+				return PromptRunResult{RunID: "run-1"}, nil
+			}
+		})
+		resuming := func(id string) SessionDelivery {
+			resume := PromptInvocation{Reference: "editor-comments"}
+			resume.Options.ResumeFallback = "agent:opus"
+			return SessionDelivery{SessionID: id, Text: "hello", Resume: &resume}
+		}
+
+		It("resumes a session that ended, or that captain does not know, with the fallback model", func(ctx SpecContext) {
+			for _, id := range []string{ended.ProviderSessionID, uuid.NewString()} {
+				launched = nil
+				delivered, err := DeliverOrResume(ctx, resuming(id))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(delivered).To(Equal(SessionDelivered{Run: &PromptRunResult{RunID: "run-1"}}))
+				Expect([]string{launched[0].Options.Resume, launched[0].Options.ResumeFallback}).To(Equal([]string{id, "agent:opus"}))
+			}
+			_, err := DeliverOrResume(ctx, SessionDelivery{SessionID: ended.ProviderSessionID, Text: "hello"})
+			Expect(err).To(MatchError(errSessionNotLive))
+		})
+
+		It("never resumes a live session that cannot take the message", func(ctx SpecContext) {
+			unhooked()
+			_, err := DeliverOrResume(ctx, resuming(live.ProviderSessionID))
+			Expect(chatErrorStatus(err)).To(Equal(http.StatusUnprocessableEntity))
+			Expect(err).NotTo(MatchError(ErrDeliveryUnconfirmed))
+			Expect(launched).To(BeEmpty())
+		})
+
+		It("finds a running session captain has not recorded rather than resuming it", func(ctx SpecContext) {
+			unrecorded := uuid.NewString()
+			previous := discoverSessionProcesses
+			DeferCleanup(func() { discoverSessionProcesses = previous })
+			discoverSessionProcesses = func() ([]agentProcess, error) {
+				return []agentProcess{{Source: "claude", PID: livePID, Command: "claude --resume " + unrecorded}}, nil
+			}
+			unhooked()
+			_, err := DeliverOrResume(ctx, resuming(unrecorded))
+			Expect(chatErrorStatus(err)).To(Equal(http.StatusUnprocessableEntity), "%v", err)
+			Expect(launched).To(BeEmpty())
+		})
+	})
+
+	It("lists the sessions whose processes run, whatever the database last sampled", func(ctx SpecContext) {
+		previous, snapshot := discoverSessionProcesses, discoverProcesses
+		DeferCleanup(func() { discoverSessionProcesses, discoverProcesses = previous, snapshot })
+		listed := func() []string {
+			result, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Full: true})
+			Expect(err).NotTo(HaveOccurred())
+			ids := []string{}
+			for _, record := range result.Sessions {
+				ids = append(ids, record.Source+" "+record.ID)
+			}
+			return ids
+		}
+		Expect(listed()).To(ContainElement("claude " + live.ProviderSessionID))
+
+		launched := uuid.NewString()
+		discoverSessionProcesses = func() ([]agentProcess, error) {
+			return []agentProcess{{Source: "claude", PID: livePID, Command: "claude --resume " + launched, SessionID: launched}}, nil
+		}
+		Expect(listed()).To(And(ContainElement("claude "+launched), Not(ContainElement("claude "+live.ProviderSessionID))), "the process runs another session than the one sampled")
+
+		discoverSessionProcesses = func() ([]agentProcess, error) { return nil, nil }
+		discoverProcesses = func(context.Context, clickyprocess.SnapshotOptions) (*clickyprocess.Snapshot, error) {
+			return clickyprocess.NewSnapshot(nil), nil
+		}
+		Expect(listed()).NotTo(ContainElement("claude "+live.ProviderSessionID), "its process exited")
 	})
 
 	It("refuses a PID that now belongs to another session", func(ctx SpecContext) {

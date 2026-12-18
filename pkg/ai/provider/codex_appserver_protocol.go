@@ -465,6 +465,15 @@ func buildResumeParams(req ai.Request, callerTools *api.CallerToolEndpoint) (map
 	// experimentalRawEvents. A cold-resumed thread therefore uses the ordinary
 	// command-output fallback until Codex adds that protocol capability.
 	p := map[string]any{"threadId": req.SessionID}
+	if req.Memory.SkipMemory || req.Memory.Bare || req.Permissions.HasPreset(api.PresetBare) || req.Permissions.EffectiveAccess().ReadOnly() {
+		_, path, err := history.FindCodexRollout(history.CodexRolloutQuery{SessionID: req.SessionID})
+		if err != nil {
+			return nil, fmt.Errorf("resolve Codex resume rollout: %w", err)
+		}
+		if path != "" {
+			p["path"] = path
+		}
+	}
 	if cwd := req.Cwd(); cwd != "" {
 		p["cwd"] = cwd
 	}

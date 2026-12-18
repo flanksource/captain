@@ -80,7 +80,27 @@ captain prompt observe --runtime agent:sonnet -p 'Explain this repository'
 
 Compact selectors use `mode:model:effort`, such as `agent:sonnet:high`. Repeated `-M` values replace a prompt's declared runtime matrix. `--preset` replaces its preset selection; `--no-presets` clears it. Use `--attach` for local paths or URLs and `--timeout` to supply a caller deadline; a declared `budget.timeout` takes precedence. `--json` returns structured results and `--no-stream` buffers the final result. See [Runtime overlay](/prompts/runtime/) for permissions, budgets, fallbacks and layer order.
 
+`--resume` continues a session by ID. Add `--resume-fallback` with a model to start a new session on that model when the session can't be resumed, for example because its transcript is gone. The prompt is rendered again for the new model and keeps the same run ID. Captain doesn't use the fallback once the agent has started answering, or after a timeout or stop.
+
+```sh
+captain prompt run review.prompt --resume SESSION_ID --resume-fallback agent:opus
+```
+
 A foreground, single-runtime Claude Agent or Codex app-server run can ask through the terminal when stdin and stderr are terminals. Piping input removes that answer channel; redirecting stdout preserves it. See [Approvals](/agents/approvals/#foreground-terminal-runs).
+
+### SubQ Savant through Claude Code
+
+Install Claude Code, then run `captain configure subq` or open **Whoami → SubQ → CLI** and choose **Save token**. Captain checks Savant access before saving the token in its local vault. Run `captain configure subq --test` to test the current credential. The vault takes precedence over `SUBQ_API_KEY`. Select **SubQ Savant** in the workbench or use the CLI.
+
+```bash
+captain whoami --provider subq --models
+captain prompt run --model subq -p 'Summarize this project' --access read-only
+captain prompt run --model cli:subq:max -p 'Explain the build process' --access read-only
+```
+
+Captain starts a private loopback router for each run. It translates Claude Code requests, including background calls, to [Savant Chat Completions](https://docs.subq.ai/endpoints/chat-completions-api/) using `subq-savant-latest`. The SubQ credential stays in Captain. You can leave your global Claude configuration unchanged.
+
+Effort accepts `low`, `high` (default) and `max`. The harness uses a four-million-token context window. Local token counts estimate one token per four request bytes. Reported usage comes from the upstream response. Use local CLI mode with sandboxing off or native. Forced tool selection is unsupported.
 
 ## Create and update
 

@@ -32,13 +32,22 @@ var _ = Describe("shared session admission", func() {
 		Expect(rendered.Config.SessionID).To(Equal("provider-session"))
 	})
 
-	It("does not resume a Captain admission identity when the provider never started", func() {
+	It("starts the conversation itself when no earlier turn reached the provider, without resuming a Captain admission identity", func() {
 		first := newRunStream()
 		first.setRun(PromptRunFrame{SessionID: "captain-admission"})
 		first.fail("admission refused")
 		rendered := PromptRenderResult{}
-		Expect(continuePromptSession(context.Background(), first, &rendered)).To(MatchError("shared session did not start: admission refused"))
+		Expect(continuePromptSession(context.Background(), first, &rendered)).To(Succeed())
 		Expect(rendered.Input.SessionID).To(BeEmpty())
+	})
+
+	It("keeps an explicit resume when no earlier turn reached the provider", func() {
+		first := newRunStream()
+		first.fail("admission refused")
+		rendered := PromptRenderResult{}
+		rendered.Input.SessionID, rendered.Config.SessionID = "provider-session", "provider-session"
+		Expect(continuePromptSession(context.Background(), first, &rendered)).To(Succeed())
+		Expect([]string{rendered.Input.SessionID, rendered.Config.SessionID}).To(Equal([]string{"provider-session", "provider-session"}))
 	})
 
 	It("cancels a queued turn without waiting for the active turn", func() {
