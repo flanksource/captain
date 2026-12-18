@@ -74,13 +74,16 @@ type listedTranscript struct {
 	file remoterun.TranscriptFile
 }
 
-// transcriptRead is what became of a transcript's last listing that was read or refused.
+// transcriptRead is what became of a transcript's last listing that was read or refused, and when
+// it was last tried.
 type transcriptRead struct {
 	listed listedTranscript
 	at     time.Time
 	// kept is the size of the version the caller keeps, when it keeps one.
 	kept  int64
 	holds bool
+	// failed is whether reading it failed when last tried.
+	failed bool
 }
 
 func newTranscriptPuller(run string, read func(context.Context, string) (io.ReadCloser, error), keep func(source, name string, data []byte), codexBase string, limits transcriptLimits) *transcriptPuller {
@@ -168,13 +171,14 @@ func (p *transcriptPuller) readChanged(ctx context.Context, last bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.readOne(ctx, key)
+		p.readOne(ctx, key, last)
 	}
 }
 
 // readOne reads the transcript key as last listed and hands it to keep, unless it breaks one of
-// the run's limits.
-func (p *transcriptPuller) readOne(ctx context.Context, key string) {
+// the run's limits. A read that fails leaves the transcript changed, to be read again; one
+// stopping the puller cut short, unless last, isn't a failure, as the run's end reads it again.
+func (p *transcriptPuller) readOne(ctx context.Context, key string, last bool) {
 	p.mu.Lock()
 	listed := p.listed[key]
 	previous := p.reads[key]
@@ -216,10 +220,17 @@ func (p *transcriptPuller) readOne(ctx context.Context, key string) {
 	}
 	data, err := p.readFile(ctx, path.Join(sourceHome(listed.home, p.codexBase, file.Source), filepath.ToSlash(relative)))
 	if err != nil {
+		if ctx.Err() != nil && !last {
+			return
+		}
+		// The listing it last read stays, so the transcript still counts as changed; a read that
+		// fails again is reported once.
 		p.mu.Lock()
-		p.reads[key] = done
+		p.reads[key] = transcriptRead{listed: previous.listed, at: done.at, kept: previous.kept, holds: previous.holds, failed: true}
 		p.mu.Unlock()
-		logger.Warnf("read transcript %s of substrate run %s from its environment: %v", key, p.run, err)
+		if !previous.failed {
+			logger.Warnf("read transcript %s of substrate run %s from its environment: %v", key, p.run, err)
+		}
 		return
 	}
 	// The file may have grown since it was listed.
