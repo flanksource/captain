@@ -98,17 +98,18 @@ func underRoot(root, dir, path string) string {
 }
 
 // Message kinds, in the order a run sends them: started once its setup is done, then events,
-// verification progress and transcripts as they happen, and its result last. A tool call, an
-// approval request and a host call are calls: the run waits for the caller's reply.
+// verification progress and the transcript files that changed as they happen, and its result
+// last. A tool call, an approval request and a host call are calls: the run waits for the caller's
+// reply.
 const (
-	KindStarted    = "started"
-	KindEvent      = "event"
-	KindProgress   = "progress"
-	KindTranscript = "transcript"
-	KindResult     = "result"
-	KindTool       = "tool"
-	KindApproval   = "approval"
-	KindHost       = "host"
+	KindStarted     = "started"
+	KindEvent       = "event"
+	KindProgress    = "progress"
+	KindTranscripts = "transcripts"
+	KindResult      = "result"
+	KindTool        = "tool"
+	KindApproval    = "approval"
+	KindHost        = "host"
 )
 
 // Message is one thing a run reports to its caller.
@@ -128,16 +129,33 @@ type Message struct {
 	Input map[string]any `json:"input,omitempty"`
 	// Approval is a tool use the run asks a person to approve.
 	Approval *api.ApprovalRequest `json:"approval,omitempty"`
-	// Transcript is one of the run's transcript files, whole, as it is now.
-	Transcript *Transcript `json:"transcript,omitempty"`
+	// Transcripts are the run's transcript files that changed, or, with its result, all of them:
+	// the caller reads them from the environment.
+	Transcripts *TranscriptFiles `json:"transcripts,omitempty"`
 	// Name and Data are a host call: the host's program in the environment asking its caller for
 	// something of the host's own, by name, with data only the host reads.
 	Name string          `json:"name,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
-// Transcript is a transcript file an agent wrote in the environment.
+// Transcript is a transcript file whole, as the caller seeds a resumed session with.
 type Transcript = promptrun.Transcript
+
+// TranscriptFiles are transcript files an agent wrote in the environment.
+type TranscriptFiles struct {
+	// Home is the environment's home directory, which each agent's transcript directory is in.
+	Home  string           `json:"home"`
+	Files []TranscriptFile `json:"files"`
+}
+
+// TranscriptFile is a transcript file: Source is the agent (claude, codex), Name the file's path
+// under that agent's transcript directory, and Size and Modified what it was when listed.
+type TranscriptFile struct {
+	Source   string    `json:"source"`
+	Name     string    `json:"name"`
+	Size     int64     `json:"size"`
+	Modified time.Time `json:"modified"`
+}
 
 // Reply is the caller's answer to the call ID names: a tool's output, or the decision on an
 // approval.
@@ -191,9 +209,9 @@ func EventMessage(iteration int, event api.Event) Message {
 	return Message{Kind: KindEvent, Iteration: iteration, Event: &event}
 }
 
-// TranscriptMessage sends one of the run's transcript files, whole.
-func TranscriptMessage(source, name string, data []byte) Message {
-	return Message{Kind: KindTranscript, Transcript: &Transcript{Source: source, Name: name, Data: data}}
+// TranscriptsMessage lists the run's transcript files that changed.
+func TranscriptsMessage(files TranscriptFiles) Message {
+	return Message{Kind: KindTranscripts, Transcripts: &files}
 }
 
 // ProgressMessage reports a verification snapshot.

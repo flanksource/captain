@@ -101,10 +101,7 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 		ran <- RunTask(t.Context(), ".", stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	transcripts := map[string]string{}
-	in := promptrun.Input{OnTranscript: func(source, name string, data []byte) {
-		transcripts[source+"/"+name] = string(data)
-	}, HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		"greet": func(_ context.Context, data json.RawMessage) (json.RawMessage, error) {
 			var who string
 			if err := json.Unmarshal(data, &who); err != nil {
@@ -113,7 +110,10 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 			return json.Marshal("hello " + who)
 		},
 	}}
-	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	var listed []remoterun.TranscriptFiles
+	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, func(files remoterun.TranscriptFiles) {
+		listed = append(listed, files)
+	}, stdoutR, stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -123,8 +123,16 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 	assert.Equal(t, "greeting.json\nhosted.txt\n", git(checkout, "show", "--name-only", "--format=", "HEAD"), "the hooks' files came back in the run's commit")
 	assert.Equal(t, `"hello the environment"`, git(checkout, "show", "HEAD:greeting.json"), "the host's program called its caller")
 	assert.FileExists(t, filepath.Join(dir, CommitsBundle))
-	assert.Equal(t, map[string]string{"claude/-tmp-captain-run-src/session-1.jsonl": "from the host's hook\n"}, transcripts,
-		"the agent's transcript came to the caller before the result")
+	require.Len(t, listed, 2, "the transcript as it changed, then every transcript with the result")
+	for _, files := range listed {
+		assert.Equal(t, home, files.Home)
+		require.Len(t, files.Files, 1)
+		file := files.Files[0]
+		assert.Equal(t, "claude", file.Source)
+		assert.Equal(t, "-tmp-captain-run-src/session-1.jsonl", file.Name)
+		assert.Equal(t, int64(len("from the host's hook\n")), file.Size)
+		assert.False(t, file.Modified.IsZero())
+	}
 }
 
 func TestARunInASetupWorktreeBringsBackItsBranch(t *testing.T) {
@@ -163,7 +171,7 @@ func TestARunInASetupWorktreeBringsBackItsBranch(t *testing.T) {
 		ran <- RunTask(t.Context(), dir, stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, stdoutR, stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -210,7 +218,7 @@ func relayTask(t *testing.T, dir string, hostFor HostFor) (promptrun.Result, err
 		ran <- RunTask(t.Context(), dir, stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, stdoutR, stdinW)
 	_ = stdinW.Close()
 	return result, errors.Join(err, <-ran)
 }

@@ -861,9 +861,14 @@ func (env *Environment) process(id string) (*process, error) {
 }
 
 // path is where the guest path name lives: under the environment's directory, relative to it
-// when it isn't absolute.
+// when it isn't absolute. The environment's processes run here with the directory as their home,
+// so a path one of them names, such as one under its home, is already under it.
 func (env *Environment) path(name string) string {
-	return filepath.Join(env.Dir, filepath.Clean("/"+name))
+	clean := filepath.Clean("/" + name)
+	if strings.HasPrefix(clean, env.Dir+string(filepath.Separator)) {
+		return clean
+	}
+	return filepath.Join(env.Dir, clean)
 }
 
 type processes struct {

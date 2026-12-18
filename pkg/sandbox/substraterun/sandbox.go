@@ -240,14 +240,28 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 
-	if in.OnTranscript == nil {
+	keep := in.OnTranscript
+	if keep == nil {
 		if home, homeErr := os.UserHomeDir(); homeErr == nil {
-			in.OnTranscript = keepTranscripts(home, run)
+			keep = keepTranscripts(home, run)
 		} else {
 			logger.Warnf("substrate run %s's transcripts can't be kept here: %v", run, homeErr)
 		}
 	}
-	result, err = remoterun.Relay(ctx, in, started, proc.Stdout(ctx), proc.Input(ctx))
+	var listTranscripts func(remoterun.TranscriptFiles)
+	if keep != nil {
+		var codexBase string
+		if managedCodex {
+			codexBase = codexRoot
+		}
+		puller := newTranscriptPuller(run, env.ReadFile, keep, codexBase, defaultTranscriptLimits)
+		puller.start(ctx)
+		// However the run ends, what its transcripts last became is read before its environment
+		// is deleted.
+		defer puller.finish(ctx)
+		listTranscripts = puller.list
+	}
+	result, err = remoterun.Relay(ctx, in, started, listTranscripts, proc.Stdout(ctx), proc.Input(ctx))
 	if ctx.Err() != nil {
 		if killErr := proc.Kill(context.WithoutCancel(ctx)); killErr != nil {
 			logger.Warnf("substrate run %s stopped, but killing it failed: %v", run, killErr)

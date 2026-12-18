@@ -146,7 +146,16 @@ func environment() error {
 	if err := git("src", "bundle", "create", "-q", "../"+CommitsBundle, "HEAD", "^"+task.Ref); err != nil {
 		return err
 	}
-	if err := serve.Send(remoterun.TranscriptMessage("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))); err != nil {
+	// The agent's transcript, which the caller reads from the environment once it is listed.
+	home := os.Getenv("HOME")
+	transcript := filepath.Join(home, ".claude", "projects", "-tmp-captain-run-src", "session-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"), 0o644); err != nil {
+		return err
+	}
+	if err := (&transcriptWatcher{home: home, send: serve.Send}).sync(); err != nil {
 		return err
 	}
 	text := fmt.Sprintf("fixed after %s, with %s", reply.Output, strings.TrimSpace(string(dirty)))
@@ -289,7 +298,7 @@ func TestAWholeRunOnSubstrateComesBackAsABranch(t *testing.T) {
 	assert.Empty(t, f.git(t, "for-each-ref", "refs/captain"), "the ref the workspace went out on is gone")
 	assert.Len(t, f.server.Deleted(), 1, "the environment is deleted")
 	transcript, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-tmp-captain-run-src", "session-1.jsonl"))
-	require.NoError(t, err, "the run's transcript is kept where the agent would keep it here")
+	require.NoError(t, err, "the run's transcript, read from its environment, is kept where the agent would keep it here")
 	assert.Equal(t, `{"type":"user"}`+"\n", string(transcript))
 }
 
@@ -380,18 +389,23 @@ func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 	}
 }
 
-func TestTheEnvironmentSendsTheAPIModeTranscriptsItWrote(t *testing.T) {
+func TestTheEnvironmentListsTheAPIModeTranscriptsItWrote(t *testing.T) {
 	home := t.TempDir()
 	written := filepath.Join(home, ".captain", "transcripts", "api", "judge-1.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(written), 0o755))
 	require.NoError(t, os.WriteFile(written, []byte("{}\n"), 0o600))
-	var sent []remoterun.Transcript
-	sender := &transcriptSender{home: home, send: func(message remoterun.Message) error {
-		sent = append(sent, *message.Transcript)
+	var listed []remoterun.TranscriptFiles
+	watcher := &transcriptWatcher{home: home, send: func(message remoterun.Message) error {
+		listed = append(listed, *message.Transcripts)
 		return nil
 	}}
-	require.NoError(t, sender.sync())
-	assert.Equal(t, []remoterun.Transcript{{Source: "api", Name: "judge-1.jsonl", Data: []byte("{}\n")}}, sent)
+	require.NoError(t, watcher.sync())
+	require.Len(t, listed, 1)
+	assert.Equal(t, home, listed[0].Home)
+	require.Len(t, listed[0].Files, 1)
+	assert.Equal(t, "api", listed[0].Files[0].Source)
+	assert.Equal(t, "judge-1.jsonl", listed[0].Files[0].Name)
+	assert.Equal(t, int64(3), listed[0].Files[0].Size)
 }
 
 // environmentLog is the environment's output that err points at, for a failed run's message.
@@ -630,4 +644,31 @@ func TestARunsCommitsComeBackOnTheBranchItsCallerNames(t *testing.T) {
 	require.NoError(t, err, environmentLog(err))
 	assert.Equal(t, "gavel/todo1234-run56789", result.Response.Workspace.Worktree.Branch)
 	assert.Equal(t, "fix the build", f.git(t, "log", "-1", "--format=%s", "gavel/todo1234-run56789"))
+}
+
+func TestASeedTheRunLeavesAsItIsIsNeverListed(t *testing.T) {
+	home := t.TempDir()
+	seen, err := seedTranscripts(home, "", "session-1", []remoterun.Transcript{
+		{Source: "claude", Name: "project/session-1.jsonl", Data: []byte("earlier\n")},
+		{Source: "claude", Name: "project/session-1/subagents/agent-1.jsonl", Data: []byte("helper\n")},
+	})
+	require.NoError(t, err)
+	var listed []remoterun.TranscriptFile
+	watcher := &transcriptWatcher{home: home, seen: seen, send: func(message remoterun.Message) error {
+		listed = append(listed, message.Transcripts.Files...)
+		return nil
+	}}
+
+	require.NoError(t, watcher.sync())
+	assert.Empty(t, listed, "the seeds are as the caller sent them")
+	assert.Empty(t, watcher.all().Files)
+
+	session := filepath.Join(home, ".claude", "projects", "project", "session-1.jsonl")
+	require.NoError(t, os.WriteFile(session, []byte("earlier\nresumed\n"), 0o600))
+	require.NoError(t, watcher.sync())
+	require.Len(t, listed, 1)
+	assert.Equal(t, "project/session-1.jsonl", listed[0].Name)
+	all := watcher.all().Files
+	require.Len(t, all, 1, "only the seed the run went on with goes back")
+	assert.Equal(t, "project/session-1.jsonl", all[0].Name)
 }
