@@ -379,12 +379,7 @@ func (s *Service) publish(ctx context.Context, ids []uuid.UUID, previous map[str
 					return err
 				}
 				if found && row.Title != nil && previous[id.String()] != *row.Title {
-					data, err := json.Marshal(map[string]string{"title": *row.Title})
-					if err != nil {
-						return err
-					}
-					payload := json.RawMessage(data)
-					event.Data = &payload
+					event.Key = "title/" + id.String()
 					if previous[id.String()] != "" {
 						if err := s.Touch(ctx, id); err != nil {
 							return err

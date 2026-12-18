@@ -36,7 +36,11 @@ func addCaptainSessionReadPaths(spec *rpc.OpenAPISpec) {
 	spec.Paths["/api/v1/sessions/throughput"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "sessionThroughput", Summary: "Group session throughput", Parameters: throughput, Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(rpc.SchemaForStruct(SessionThroughputResult{}))}}}
 	list := &rpc.OpenAPISchema{OneOf: []*rpc.OpenAPISchema{rpc.SchemaForStruct(SessionListResult{}), {Type: "array", Items: rpc.SchemaForStruct(aichat.Thread{})}}}
 	spec.Paths["/api/v1/sessions"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "listSessions", Summary: "List sessions using summary, picker or chat projections", Parameters: parameters, Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(list)}}}
-	spec.Paths["/api/v1/sessions/changes"] = rpc.OpenAPIPath{"get": {Tags: []string{"Sessions"}, OperationID: "sessionChanges", Summary: "Follow session invalidations", Responses: map[string]rpc.OpenAPIResponse{"200": {Description: "Session changes", Content: map[string]rpc.OpenAPIMediaType{"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}}}}}}}
+	spec.Paths["/api/v1/sessions/changes"] = rpc.OpenAPIPath{"get": {
+		Tags: []string{"Sessions"}, OperationID: "sessionChanges", Summary: "Follow session invalidations",
+		Description: "Change keys are `/<id>` for a session update and `title/<id>` when its title changes. Read `/api/captain/cache/session-rows/{id}` for the current title.",
+		Responses:   map[string]rpc.OpenAPIResponse{"200": {Description: "Session changes", Content: map[string]rpc.OpenAPIMediaType{"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}}}}},
+	}}
 	schema := rpc.SchemaForStruct(sessionReadResponse{})
 	resume := rpc.SchemaForStruct(sessionResumeResponse{})
 	resume.Properties["view"].Enum = []any{"resume"}
