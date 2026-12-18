@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/commons/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -159,6 +161,25 @@ func TestTheCallerRefusesOutputThatIsNotAMessage(t *testing.T) {
 	_, err := c.relay(t, promptrun.Input{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read the relocated run's messages: ")
+}
+
+func TestTheCallerSkipsAMessageOfAKindItDoesNotKnow(t *testing.T) {
+	var log strings.Builder
+	previous := logger.StandardLogger()
+	logger.Use(&log)
+	t.Cleanup(func() { logger.SetLogger(previous) })
+	c := newChannel(t)
+	var call Reply
+	c.environment(func(serve Serve) {
+		_ = serve.Send(Message{Kind: "checkpoint"})
+		call, _ = serve.Call(Message{Kind: "lease"})
+		_ = serve.Send(ResultMessage(promptrun.Result{Passed: true}, nil))
+	})
+	result, err := c.relay(t, promptrun.Input{})
+	require.NoError(t, err, "a run from a newer program goes on past what this caller doesn't know")
+	assert.True(t, result.Passed)
+	assert.Contains(t, log.String(), `skipped a message of kind "checkpoint" from the relocated run, which this caller doesn't know`)
+	assert.Equal(t, `the caller doesn't know calls of kind "lease"`, call.Error, "a call of an unknown kind is answered, so the run doesn't wait on it")
 }
 
 func TestRepliesCarryTheirCallsID(t *testing.T) {
