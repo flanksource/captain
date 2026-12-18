@@ -27,12 +27,15 @@ type SandboxRef struct {
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`
 	// Dispatch bounds Git Agent submissions and retries.
 	Dispatch *SandboxDispatchPolicy `json:"dispatch,omitempty" yaml:"dispatch,omitempty"`
+	// Within names the sandbox environment an unsandboxed run is inside, whose boundary it relies
+	// on: captain hands a whole run to a substrate environment, where it runs with mode off.
+	Within SandboxKind `json:"within,omitempty" yaml:"within,omitempty"`
 }
 
 type sandboxRefAlias SandboxRef
 
 func (r SandboxRef) isScalar() bool {
-	return r.Backend == "" && r.Policy == nil && r.Agent == "" && r.Dispatch == nil
+	return r.Backend == "" && r.Policy == nil && r.Agent == "" && r.Dispatch == nil && r.Within == ""
 }
 
 func (r SandboxRef) MarshalJSON() ([]byte, error) {
@@ -152,6 +155,12 @@ func (r SandboxRef) ValidateStructure() error {
 	}
 	if (r.Agent != "" || r.Dispatch != nil) && r.Mode != "" && r.Mode != SandboxGitAgent {
 		return fmt.Errorf("sandbox agent/dispatch settings require git-agent mode, got %q", r.Mode)
+	}
+	if r.Within != "" && r.Mode != SandboxOff {
+		return fmt.Errorf("sandbox within names the environment an unsandboxed run is inside, so it requires mode off, got %q", r.Mode)
+	}
+	if r.Within != "" && r.Within != SandboxSubstrate {
+		return fmt.Errorf("sandbox within names a substrate environment, the only one a run is handed inside, got %q", r.Within)
 	}
 	if err := r.Policy.Validate(); err != nil {
 		return err

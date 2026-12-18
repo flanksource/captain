@@ -137,8 +137,8 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	}
 	job := remoterun.JobFor(in, in.HostData)
 	job.Root = repo
-	// The environment is the run's boundary, so the run in it is unsandboxed.
-	job.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
+	// The environment is the run's boundary, so the run in it is unsandboxed within substrate.
+	job.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}
 	task, err := json.Marshal(Task{Job: job, Ref: workspaceRef(run), Prepared: prepared})
 	if err != nil {
 		return promptrun.Result{}, fmt.Errorf("encode the task of substrate run %s: %w", run, err)
