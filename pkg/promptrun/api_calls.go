@@ -115,7 +115,7 @@ func (j *transcribedJudge) Execute(ctx context.Context, req ai.Request) (*ai.Res
 }
 
 func (j *transcribedJudge) transcribe(req ai.Request, response *ai.Response, callErr error) error {
-	model := j.Provider.GetModel()
+	model := j.GetModel()
 	if response != nil && response.Model != "" {
 		model = response.Model
 	}
