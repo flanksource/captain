@@ -97,13 +97,14 @@ func (s *stdio) read(in *json.Decoder) {
 var ErrNoResult = errors.New("the relocated run ended without a result")
 
 // Relay is the caller's side of the channel. It reads the run's messages from out, its process's
-// stdout; calls started with the spec the run starts with; hands events, verification progress
-// and transcripts to in's OnEvent, Verify.Progress and OnTranscript; answers tool calls,
+// stdout; calls started with the spec the run starts with; hands events and verification progress
+// to in's OnEvent and Verify.Progress, and the transcript files listed as they change and with the
+// result to transcripts, when set; answers tool calls,
 // approvals and host calls with in's tools, OnApproval and HostCalls on input, its stdin; and
 // returns the run's result and error. Handlers get ctx. A message of a kind it doesn't know is
 // skipped, and a call of one refused. Relay returns when the run sends its result, out ends, or started fails, so a caller cancels a run by
 // ending its process.
-func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, out io.Reader, input io.Writer) (promptrun.Result, error) {
+func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, transcripts func(TranscriptFiles), out io.Reader, input io.Writer) (promptrun.Result, error) {
 	messages := json.NewDecoder(out)
 	replies := &replier{out: json.NewEncoder(input)}
 	var calls sync.WaitGroup
@@ -133,9 +134,9 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 			if in.Verify.Progress != nil && message.Progress != nil {
 				in.Verify.Progress(*message.Progress)
 			}
-		case KindTranscript:
-			if in.OnTranscript != nil && message.Transcript != nil {
-				in.OnTranscript(message.Transcript.Source, message.Transcript.Name, message.Transcript.Data)
+		case KindTranscripts:
+			if transcripts != nil && message.Transcripts != nil {
+				transcripts(*message.Transcripts)
 			}
 		case KindTool, KindApproval, KindHost:
 			calls.Add(1)
@@ -144,6 +145,9 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 				replies.send(answer(ctx, in, message))
 			}()
 		case KindResult:
+			if transcripts != nil && message.Transcripts != nil {
+				transcripts(*message.Transcripts)
+			}
 			result := message.Result.Unwrap()
 			if message.Error != "" {
 				return result, errors.New(message.Error)

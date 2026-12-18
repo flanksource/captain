@@ -112,7 +112,7 @@ func runTask(t *testing.T, dir string) (promptrun.Result, []api.Spec, error, err
 	result, err := remoterun.Relay(ctx, promptrun.Input{}, func(spec api.Spec) error {
 		started = append(started, spec)
 		return nil
-	}, stdoutR, stdinW)
+	}, nil, stdoutR, stdinW)
 	_ = stdinW.Close()
 	return result, started, err, <-ran
 }

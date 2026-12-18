@@ -52,7 +52,7 @@ func (c *channel) relay(t *testing.T, in promptrun.Input) (promptrun.Result, err
 func (c *channel) relayStarted(t *testing.T, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	return Relay(ctx, in, started, c.stdoutR, c.stdinW)
+	return Relay(ctx, in, started, nil, c.stdoutR, c.stdinW)
 }
 
 func TestTheCallerSeesTheRunAndAnswersItsCalls(t *testing.T) {
@@ -189,20 +189,26 @@ func TestRepliesCarryTheirCallsID(t *testing.T) {
 	assert.Equal(t, "call-7", reply.ID)
 }
 
-func TestTheRunsTranscriptsReachTheCaller(t *testing.T) {
+func TestTheRunsTranscriptFilesReachTheCaller(t *testing.T) {
+	modified := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	changed := TranscriptFiles{Home: "/home/agent", Files: []TranscriptFile{{Source: "claude", Name: "-tmp-captain-run-src/session-1.jsonl", Size: 16, Modified: modified}}}
+	all := TranscriptFiles{Home: "/home/agent", Files: []TranscriptFile{
+		{Source: "claude", Name: "-tmp-captain-run-src/session-1.jsonl", Size: 32, Modified: modified.Add(time.Second)},
+		{Source: "codex", Name: "2026/12/18/rollout-1.jsonl", Size: 8, Modified: modified},
+	}}
 	c := newChannel(t)
 	c.environment(func(serve Serve) {
-		_ = serve.Send(TranscriptMessage("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n")))
-		_ = serve.Send(ResultMessage(promptrun.Result{}, nil))
+		_ = serve.Send(TranscriptsMessage(changed))
+		result := ResultMessage(promptrun.Result{}, nil)
+		result.Transcripts = &all
+		_ = serve.Send(result)
 	})
-	type file struct{ source, name, data string }
-	var got []file
-	in := promptrun.Input{OnTranscript: func(source, name string, data []byte) {
-		got = append(got, file{source, name, string(data)})
-	}}
-	_, err := c.relay(t, in)
+	var got []TranscriptFiles
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	_, err := Relay(ctx, promptrun.Input{}, func(api.Spec) error { return nil }, func(files TranscriptFiles) { got = append(got, files) }, c.stdoutR, c.stdinW)
 	require.NoError(t, err)
-	assert.Equal(t, []file{{"claude", "-tmp-captain-run-src/session-1.jsonl", `{"type":"user"}` + "\n"}}, got)
+	assert.Equal(t, []TranscriptFiles{changed, all}, got, "the files that changed as they change, and every file with the result")
 }
 
 func TestTheCallerAnswersTheHostsCalls(t *testing.T) {
