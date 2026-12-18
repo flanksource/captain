@@ -1,9 +1,7 @@
 -- phase: post
+-- dependsOn: 59_rebuild_view.sql
 
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_costs CASCADE;
-
+CALL public.captain_rebuild_view('public.captain_session_costs', $view$
 CREATE OR REPLACE VIEW public.captain_session_costs
 WITH (security_barrier = true)
 AS
@@ -67,6 +65,7 @@ GROUP BY
   c.mode,
   c.effort,
   upper(c.currency);
+$view$);
 
 COMMENT ON VIEW public.captain_session_costs IS
   'Per-session model/provider/mode/effort token and cost totals for the SessionInspector costs tab.';

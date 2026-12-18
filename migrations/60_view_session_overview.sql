@@ -1,9 +1,7 @@
 -- phase: post
+-- dependsOn: 59_rebuild_view.sql
 
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_overview CASCADE;
-
+CALL public.captain_rebuild_view('public.captain_session_overview', $view$
 CREATE OR REPLACE VIEW public.captain_session_overview
 WITH (security_barrier = true)
 AS
@@ -251,6 +249,7 @@ LEFT JOIN LATERAL (
   ORDER BY COALESCE(r.finished_at, r.started_at, r.created_at) DESC, r.id DESC
   LIMIT 1
 ) latest_run ON true;
+$view$);
 
 COMMENT ON VIEW public.captain_session_overview IS
   'One row per session for PostgREST list, metadata, health, live-process, usage and cost surfaces.';

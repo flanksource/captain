@@ -1,9 +1,7 @@
 -- phase: post
+-- dependsOn: 59_rebuild_view.sql
 
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_turns CASCADE;
-
+CALL public.captain_rebuild_view('public.captain_session_turns', $view$
 CREATE OR REPLACE VIEW public.captain_session_turns
 WITH (security_barrier = true)
 AS
@@ -121,6 +119,7 @@ LEFT JOIN LATERAL (
   FROM public.captain_events e
   WHERE e.turn_id = t.id
 ) event_stats ON true;
+$view$);
 
 COMMENT ON VIEW public.captain_session_turns IS
   'Per-turn usage, cost, context and message/event attribution for the SessionInspector turns tab.';

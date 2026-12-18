@@ -1,9 +1,7 @@
 -- phase: post
+-- dependsOn: 59_rebuild_view.sql
 
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_transcript CASCADE;
-
+CALL public.captain_rebuild_view('public.captain_session_transcript', $view$
 CREATE OR REPLACE VIEW public.captain_session_transcript
 WITH (security_barrier = true)
 AS
@@ -30,6 +28,7 @@ SELECT
   m.source_line
 FROM public.captain_messages m
 LEFT JOIN public.captain_model_calls c ON c.id = m.model_call_id;
+$view$);
 
 COMMENT ON VIEW public.captain_session_transcript IS
   'Message rows for the SessionInspector transcript tab; order by sequence through PostgREST.';
