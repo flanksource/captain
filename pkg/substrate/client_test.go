@@ -175,6 +175,27 @@ func TestOutputReconnectsWhenTheRouterEndsTheStream(t *testing.T) {
 	assert.Equal(t, "line 1\nline 2\nline 3\nline 4\nline 5\n", readAll(t, proc.Output(ctx)), "each line exactly once, across reconnections")
 }
 
+func TestOutputFailsWhenSubstrateCannotDeliverTheBacklog(t *testing.T) {
+	server := substratetest.Start(t)
+	server.MessageLimit = 64
+	ctx := testContext(t)
+	env, err := dial(t, server).Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c", "head -c 1024 /dev/zero | tr '\\0' x"}})
+	require.NoError(t, err)
+	_, err = proc.Wait(ctx)
+	require.NoError(t, err)
+
+	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stdout := proc.Stdout(quick)
+	defer stdout.Close()
+	_, err = io.ReadAll(stdout)
+	require.Error(t, err)
+	assert.Equal(t, codes.ResourceExhausted, status.Code(errors.Unwrap(err)), "the reader gets substrate's refusal instead of waiting for a reconnect that fails the same way: %v", err)
+	assert.Contains(t, err.Error(), "follow the output of "+proc.ID()+" in substrate environment")
+}
+
 func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 	server := substratetest.Start(t)
 	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
