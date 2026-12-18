@@ -118,6 +118,8 @@ type Input struct {
 	// API-mode model call no recorder transcribes, under captain's API transcript
 	// root (history.APITranscriptRoot), one session each: an agent or CLI run's
 	// API-mode fallback, and the verification prompts an API-mode model judges.
+	// A CLI that keeps no transcript an environment ships has the token counts
+	// its results report written the same way, as its model's calls.
 	// A whole API-mode run's own turns are left to the caller, whose recorder
 	// transcribes them from OnEvent. A whole run's environment sets it, and
 	// ships what it writes as its transcripts.

@@ -1,5 +1,5 @@
-// Transcripts of the API-mode calls a run with no recorder makes that its caller doesn't transcribe:
-// in a whole run's environment, an agent's API-mode fallback and the verification prompts a model judges.
+// Transcripts a whole run's environment writes of the calls its agents' own transcripts miss: an
+// agent's API-mode fallback, the verification prompts a model judges, and a CLI's reported usage.
 package promptrun
 
 import (
@@ -31,8 +31,9 @@ func newAPICalls(in Input, runtime api.Runtime) *apiCalls {
 	}
 }
 
-// conversation transcribes the turns provider streams while it serves the API mode: an agent or CLI
-// run's API-mode fallback. Nil when the caller transcribes them, or nothing is to be transcribed.
+// conversation transcribes the turns provider streams while it serves the API mode, an agent or CLI
+// run's API-mode fallback, and the token counts a CLI that keeps no transcript the environment sends
+// reports. Nil when the caller transcribes them, or nothing is to be transcribed.
 func (c *apiCalls) conversation(provider ai.Provider) *apiConversation {
 	if c == nil || c.callerTranscribes || provider == nil {
 		return nil
@@ -58,18 +59,23 @@ type apiConversation struct {
 	unwritable bool
 }
 
-// observe writes ev when it was served in the API mode: by the runtime it names, or else the one
-// the provider streaming it serves.
+// observe writes ev, served by the runtime it names or else the one the provider streaming it
+// serves, when transcribed says it is a call the environment's transcripts would otherwise miss.
 func (c *apiConversation) observe(ev ai.Event) {
-	if c == nil || c.unwritable || (ev.Kind != ai.EventTurn && ev.Kind != ai.EventError) {
+	if c == nil || c.unwritable {
 		return
 	}
 	served := ev.Runtime
 	if served == (api.Runtime{}) {
 		served = c.provider.GetRuntime()
 	}
-	if served.Mode != api.ModeAPI {
+	if !transcribed(ev, served) {
 		return
+	}
+	if ev.Kind == ai.EventResult {
+		usage := ev
+		ev = textTurn(api.RoleAssistant, usage.Text, usage.Usage)
+		ev.Model = usage.Model
 	}
 	if c.transcript == nil {
 		transcript, err := startAPITranscript(uuid.NewString(), c.cwd, c.provider.GetModel(), nil)
@@ -83,6 +89,19 @@ func (c *apiConversation) observe(ev ai.Event) {
 	if err := c.transcript.write(ev); err != nil {
 		logger.Warnf("promptrun: transcribe the run's API-mode call: %v", err)
 	}
+}
+
+// transcribed reports whether ev, served on runtime served, is written to the run's transcript: a
+// turn or error served in the API mode, or the result of a CLI that keeps no transcript the
+// environment sends, whose token counts are then the only record of its calls.
+func transcribed(ev ai.Event, served api.Runtime) bool {
+	switch ev.Kind {
+	case ai.EventTurn, ai.EventError:
+		return served.Mode == api.ModeAPI
+	case ai.EventResult:
+		return ev.Usage != nil && served.Mode.Kind() == "cli" && TranscriptSource(served) == ""
+	}
+	return false
 }
 
 // close ends the transcript, with runErr when the stream never said why the run failed.
