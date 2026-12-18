@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   useQueryClient,
   type InfiniteData,
@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useEventSource } from "./useEventSource";
 
-import type { SessionGetResult, SessionListResult } from "../sessionData";
+import type { SessionGetResult, SessionListResult, SessionRecord } from "../sessionData";
 
 export const SESSION_CHANGES_URL = "/api/v1/sessions/changes";
 
@@ -22,18 +22,17 @@ export const SESSION_LIST_QUERY_KEYS = [
 const CHANGE_EVENTS = ["added", "updated", "removed", "reset"];
 const LIST_THROTTLE_MS = 1000;
 
-/**
- * changedSessionId is the Captain session id a cache change names. The
- * collection's change key is "<scope>/<id>", both URL-encoded; session caches
- * use the empty scope.
- */
-export function changedSessionId(data: string): string | undefined {
+/** Session change keys use the empty scope for general updates and `title` for title updates. */
+export function sessionChange(data: string) {
   const change = JSON.parse(data) as { key?: unknown };
   if (typeof change.key !== "string") {
     throw new Error(`session cache change has no key: ${data}`);
   }
   const slash = change.key.indexOf("/");
-  return decodeURIComponent(change.key.slice(slash + 1)) || undefined;
+  return {
+    id: decodeURIComponent(change.key.slice(slash + 1)) || undefined,
+    titleChanged: change.key.startsWith("title/"),
+  };
 }
 
 /** sessionQueryNames reports whether a ["session", id] query shows id. */
@@ -84,23 +83,15 @@ function updateTitle(client: QueryClient, id: string, title: string) {
   );
 }
 
-export function invalidateSessionView(
-  client: QueryClient,
-  event: string,
-  data: string,
-) {
-  if (event === "reset") {
-    void client.invalidateQueries({ queryKey: ["session"] });
-    return;
-  }
-  const id = changedSessionId(data);
-  if (!id) return;
-  const title = (JSON.parse(data) as { data?: { title?: unknown } }).data
-    ?.title;
-  if (typeof title === "string") updateTitle(client, id, title);
-  void client.invalidateQueries({
-    predicate: (query) => sessionQueryNames(query, id),
-  });
+async function refreshTitle(client: QueryClient, id: string, signal: AbortSignal) {
+  const response = await fetch(
+    `/api/captain/cache/session-rows/${encodeURIComponent(id)}`,
+    { signal },
+  );
+  if (response.status === 404) return;
+  if (!response.ok) throw new Error(`Failed to load session ${id}: HTTP ${response.status}`);
+  const row = (await response.json()) as SessionRecord;
+  if (!signal.aborted && row.title !== undefined) updateTitle(client, id, row.title);
 }
 
 export function invalidateSessionLists(client: QueryClient) {
@@ -114,10 +105,46 @@ export function useSessionCacheChanges(enabled = true) {
   const pendingList = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const titleRequests = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const requests = titleRequests.current;
+    return () => {
+      for (const request of requests.values()) request.abort();
+      requests.clear();
+      clearTimeout(pendingList.current);
+      pendingList.current = undefined;
+    };
+  }, [enabled]);
 
   const onChange = useCallback(
     (event: string, data: string) => {
-      invalidateSessionView(client, event, data);
+      if (event === "reset") {
+        void client.invalidateQueries({ queryKey: ["session"] });
+      } else {
+        const { id, titleChanged } = sessionChange(data);
+        if (id) {
+          const invalidateView = () => client.invalidateQueries({
+            predicate: (query) => sessionQueryNames(query, id),
+          });
+          if (titleChanged) {
+            const requests = titleRequests.current;
+            requests.get(id)?.abort();
+            const request = new AbortController();
+            requests.set(id, request);
+            void refreshTitle(client, id, request.signal)
+              .catch((error: unknown) => {
+                if (!request.signal.aborted) console.error(error);
+              })
+              .finally(() => {
+                if (requests.get(id) !== request) return;
+                requests.delete(id);
+                void invalidateView();
+              });
+          } else {
+            void invalidateView();
+          }
+        }
+      }
       if (pendingList.current !== undefined) return;
       pendingList.current = setTimeout(() => {
         pendingList.current = undefined;
