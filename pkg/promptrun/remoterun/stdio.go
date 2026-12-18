@@ -14,6 +14,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/commons/logger"
 )
 
 // Stdio is the environment's side of the channel: it sends messages on out, the process's
@@ -99,8 +100,8 @@ var ErrNoResult = errors.New("the relocated run ended without a result")
 // stdout; calls started with the spec the run starts with; hands events, verification progress
 // and transcripts to in's OnEvent, Verify.Progress and OnTranscript; answers tool calls,
 // approvals and host calls with in's tools, OnApproval and HostCalls on input, its stdin; and
-// returns the run's result and error. Handlers get ctx. Relay
-// returns when the run sends its result, out ends, or started fails, so a caller cancels a run by
+// returns the run's result and error. Handlers get ctx. A message of a kind it doesn't know is
+// skipped, and a call of one refused. Relay returns when the run sends its result, out ends, or started fails, so a caller cancels a run by
 // ending its process.
 func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, out io.Reader, input io.Writer) (promptrun.Result, error) {
 	messages := json.NewDecoder(out)
@@ -149,7 +150,13 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 			}
 			return result, nil
 		default:
-			return promptrun.Result{}, fmt.Errorf("the relocated run sent a message of unknown kind %q", message.Kind)
+			// A run's program may be newer than its caller, as when a caller of an older release
+			// takes over a run: what the caller doesn't know is skipped, and a call of it is
+			// answered with an error rather than left waiting.
+			logger.Warnf("skipped a message of kind %q from the relocated run, which this caller doesn't know", message.Kind)
+			if message.ID != "" {
+				replies.send(Reply{ID: message.ID, Error: fmt.Sprintf("the caller doesn't know calls of kind %q", message.Kind)})
+			}
 		}
 	}
 }
