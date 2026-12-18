@@ -56,6 +56,10 @@ type Server struct {
 	// StreamLimit, when positive, ends every StreamProcessOutput stream after that many output
 	// messages, as Substrate's router ends a long stream, so a client has to reconnect.
 	StreamLimit int
+	// MessageLimit, when positive, fails a StreamProcessOutput stream with ResourceExhausted on an
+	// output message larger than it, as ate-env-api does on one over gRPC's 4 MiB default: the
+	// guest sends everything spooled past the offset as one message.
+	MessageLimit int
 	// ListPageSize, when positive, caps every ListActors and ListWorkers page, so a client has to
 	// page.
 	ListPageSize int
@@ -957,6 +961,9 @@ func (ps processes) StreamProcessOutput(req *ateenvv1alpha.StreamProcessOutputRe
 			}
 			if ps.s.StreamLimit > 0 && sent >= ps.s.StreamLimit {
 				return nil
+			}
+			if size := proto.Size(message); ps.s.MessageLimit > 0 && size > ps.s.MessageLimit {
+				return status.Errorf(codes.ResourceExhausted, "grpc: received message larger than max (%d vs. %d)", size, ps.s.MessageLimit)
 			}
 			if err := stream.Send(message); err != nil {
 				return err
