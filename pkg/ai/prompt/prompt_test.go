@@ -212,6 +212,7 @@ func TestRender_RuntimeFixtureExamples(t *testing.T) {
 		"testdata/fixtures/codex-cmux.prompt":              {runtime: api.RuntimeOf(api.OpenAI, api.ModeCmux), model: "gpt-5-codex"},
 		"testdata/fixtures/deepseek.prompt":                {runtime: api.RuntimeOf(api.DeepSeek, api.ModeAPI), model: "deepseek-reasoner"},
 		"testdata/fixtures/jev.prompt":                     {runtime: api.RuntimeOf(api.Jev, api.ModeAPI), model: "jev-latest"},
+		"testdata/fixtures/subq-cli.prompt":                {runtime: api.RuntimeOf(api.SubQ, api.ModeCLI), model: "subq-savant-latest"},
 		"testdata/fixtures/bash.prompt":                    {runtime: api.RuntimeOf(api.Bash, api.ModeAPI), model: "bash"},
 		"testdata/fixtures/jev-hooks.prompt":               {runtime: api.RuntimeOf(api.Jev, api.ModeAPI), model: "jev-latest"},
 		"testdata/fixtures/codex-cli.prompt":               {runtime: api.RuntimeOf(api.OpenAI, api.ModeCLI), model: "gpt-5-codex"},

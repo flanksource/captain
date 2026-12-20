@@ -1,0 +1,11 @@
+---
+model: subq-savant-latest
+mode: cli
+budget:
+  maxTurns: 3
+---
+{{role "system"}}
+You are using SubQ through the Claude Code CLI. Keep the answer concise and actionable.
+{{role "user"}}
+Handle:
+{{task}}
