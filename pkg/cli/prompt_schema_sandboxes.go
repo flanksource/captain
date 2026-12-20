@@ -136,11 +136,12 @@ func sandboxModeRule(selector string, modes []any) map[string]any {
 	}
 }
 
-// buildSandboxCatalog projects the adapter descriptor table and the user's
+// BuildSandboxCatalog projects the adapter descriptor table and the user's
 // configured backends into the catalog. It is pure: buildPromptSchemaDocument
 // is documented as a no-I/O assembler, so the config arrives as an argument and
-// is never loaded here.
-func buildSandboxCatalog(defaults captainconfig.SandboxDefaults) SandboxCatalog {
+// is never loaded here. Hosts such as gavel's dashboard call it with the saved
+// config they already hold.
+func BuildSandboxCatalog(defaults captainconfig.SandboxDefaults) SandboxCatalog {
 	selected := strings.TrimSpace(defaults.Default)
 	catalog := SandboxCatalog{Default: selected}
 

@@ -50,7 +50,7 @@ func buildPromptSchemaDocument(adapters []AdapterStatus, sandboxes captainconfig
 		"prompt":          promptMap,
 		"promptAction":    actionMap,
 		"runtimeAdapters": runtimes,
-		"sandboxes":       buildSandboxCatalog(sandboxes),
+		"sandboxes":       BuildSandboxCatalog(sandboxes),
 		"runtimes":        enabledRuntimes(),
 		"models":          PromptModelCatalog(adapters),
 		"efforts":         enabledEffortNames(),
