@@ -161,7 +161,7 @@ func Title(value string) string {
 	}
 	words := strings.Fields(string(out))
 	for index, word := range words {
-		if replacement, ok := map[string]string{"openai": "OpenAI", "deepseek": "DeepSeek", "mcp": "MCP", "api": "API", "cli": "CLI", "http": "HTTP", "https": "HTTPS", "json": "JSON", "yaml": "YAML", "toml": "TOML", "sdk": "SDK"}[strings.ToLower(word)]; ok {
+		if replacement, ok := map[string]string{"openai": "OpenAI", "deepseek": "DeepSeek", "subq": "SubQ", "mcp": "MCP", "api": "API", "cli": "CLI", "http": "HTTP", "https": "HTTPS", "json": "JSON", "yaml": "YAML", "toml": "TOML", "sdk": "SDK"}[strings.ToLower(word)]; ok {
 			words[index] = replacement
 		}
 	}
