@@ -45,6 +45,9 @@ import (
 // and the control plane over TLS with a self-signed certificate, which a client without a CA file
 // accepts.
 type Server struct {
+	Atespaces           []string
+	RefuseListTemplates error
+	PolicyBearer        string
 	// RefusePolicy, when set, is the error CreateActorEgressPolicy answers with.
 	RefusePolicy error
 	// RefuseDelete, when set, is the error DeleteEnvironment answers with, as Substrate does when
@@ -106,6 +109,7 @@ type Environment struct {
 func Start(t testing.TB) *Server {
 	t.Helper()
 	s := &Server{root: t.TempDir(), envs: map[string]*Environment{}, policies: map[string]*ateapipb.EgressPolicy{}, templates: map[string]*ateapipb.ActorTemplate{}, accessPolicies: map[string]*ateapipb.AccessPolicy{}}
+	s.Atespaces = []string{"ate-env"}
 
 	envServer := grpc.NewServer()
 	ateenvv1alpha.RegisterEnvironmentServiceServer(envServer, environments{s: s})
@@ -610,6 +614,9 @@ func validVolumes(ctx context.Context, template *ateapipb.ActorTemplate) error {
 // ListActorTemplates lists the atespace's actor templates in name order, a page at a time.
 func (c control) ListActorTemplates(_ context.Context, req *ateapipb.ListActorTemplatesRequest) (*ateapipb.ListActorTemplatesResponse, error) {
 	s := c.s
+	if s.RefuseListTemplates != nil {
+		return nil, s.RefuseListTemplates
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var templates []*ateapipb.ActorTemplate
@@ -670,8 +677,44 @@ func (s *Server) SetAccessPolicy(atespace string, bindings []*ateapipb.Binding) 
 	}
 }
 
+func (c control) GetAtespace(_ context.Context, req *ateapipb.GetAtespaceRequest) (*ateapipb.Atespace, error) {
+	name := req.GetAtespace().GetName()
+	if !slices.Contains(c.s.Atespaces, name) {
+		return nil, status.Error(codes.NotFound, "atespace does not exist")
+	}
+	return &ateapipb.Atespace{Metadata: &ateapipb.ResourceMetadata{Name: name}}, nil
+}
+
+func (c control) ListAtespaces(_ context.Context, req *ateapipb.ListAtespacesRequest) (*ateapipb.ListAtespacesResponse, error) {
+	start, end, next, err := c.s.page(req.GetOptions(), len(c.s.Atespaces))
+	if err != nil {
+		return nil, err
+	}
+	page := &ateapipb.ListAtespacesResponse{NextPageToken: next}
+	for _, name := range c.s.Atespaces[start:end] {
+		page.Atespaces = append(page.Atespaces, &ateapipb.Atespace{Metadata: &ateapipb.ResourceMetadata{Name: name}})
+	}
+	return page, nil
+}
+
+// SetRoleMembers uses the empty scope for the global policy.
+func (s *Server) SetRoleMembers(scope string, roles map[string][]string) {
+	var bindings []*ateapipb.Binding
+	for role, members := range roles {
+		bindings = append(bindings, &ateapipb.Binding{Role: role, Members: members})
+	}
+	s.SetAccessPolicy(scope, bindings)
+}
+
+func (c control) GetGlobalAccessPolicy(ctx context.Context, req *ateapipb.GetGlobalAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+	return c.GetAtespaceAccessPolicy(ctx, &ateapipb.GetAtespaceAccessPolicyRequest{Name: req.GetName()})
+}
+
 // GetAtespaceAccessPolicy returns the atespace's policy, which is always named default.
-func (c control) GetAtespaceAccessPolicy(_ context.Context, req *ateapipb.GetAtespaceAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+func (c control) GetAtespaceAccessPolicy(ctx context.Context, req *ateapipb.GetAtespaceAccessPolicyRequest) (*ateapipb.AccessPolicy, error) {
+	if required := c.s.PolicyBearer; required != "" && !slices.Contains(metadata.ValueFromIncomingContext(ctx, "authorization"), "Bearer "+required) {
+		return nil, status.Error(codes.PermissionDenied, "cannot read policy")
+	}
 	if req.GetName() != "default" {
 		return nil, status.Errorf(codes.InvalidArgument, "access policy name must be default, not %q", req.GetName())
 	}

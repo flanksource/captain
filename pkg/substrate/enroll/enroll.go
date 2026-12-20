@@ -181,6 +181,23 @@ func MintToken(ctx context.Context, client kubernetes.Interface, namespace, name
 // ServiceAccountRef names a service account.
 type ServiceAccountRef struct{ Namespace, Name string }
 
+func (account ServiceAccountRef) tokenAccess() authv1.ResourceAttributes {
+	return authv1.ResourceAttributes{Namespace: account.Namespace, Resource: "serviceaccounts", Subresource: "token", Verb: "create", Name: account.Name}
+}
+
+func (account ServiceAccountRef) CanMintToken(ctx context.Context, client kubernetes.Interface) (bool, error) {
+	step := account.tokenAccess()
+	review, err := client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx,
+		&authv1.SelfSubjectAccessReview{Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &step}}, metav1.CreateOptions{})
+	if err != nil {
+		return false, err
+	}
+	if review.Status.EvaluationError != "" {
+		return false, errors.New(review.Status.EvaluationError)
+	}
+	return review.Status.Allowed, nil
+}
+
 // Permissions is what an enrollment does in the cluster, for CheckPermissions to check.
 type Permissions struct {
 	// Namespace holds the issuer, its requests, and ServiceAccount.
@@ -204,9 +221,9 @@ func CheckPermissions(ctx context.Context, client kubernetes.Interface, permissi
 	if permissions.CreateServiceAccount {
 		steps = append(steps, authv1.ResourceAttributes{Namespace: permissions.Namespace, Resource: "serviceaccounts", Verb: "create"})
 	}
-	steps = append(steps, authv1.ResourceAttributes{Namespace: permissions.Namespace, Resource: "serviceaccounts", Subresource: "token", Verb: "create", Name: permissions.ServiceAccount})
+	steps = append(steps, ServiceAccountRef{Namespace: permissions.Namespace, Name: permissions.ServiceAccount}.tokenAccess())
 	if grantAs := permissions.GrantAs; grantAs != nil {
-		steps = append(steps, authv1.ResourceAttributes{Namespace: grantAs.Namespace, Resource: "serviceaccounts", Subresource: "token", Verb: "create", Name: grantAs.Name})
+		steps = append(steps, grantAs.tokenAccess())
 	}
 	var denied []string
 	for _, step := range steps {

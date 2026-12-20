@@ -22,18 +22,20 @@ import (
 
 // backendOptions is what a substrate backend's options say, keyed as ~/.captain.yaml keys them.
 type backendOptions struct {
-	EnvAPI      string              `json:"envAPI"`
-	Control     string              `json:"control"`
-	TokenFile   string              `json:"tokenFile"`
-	CAFile      string              `json:"caFile"`
-	ClientCert  string              `json:"clientCert"`
-	ClientKey   string              `json:"clientKey"`
-	Atespace    string              `json:"atespace"`
-	Template    string              `json:"template"`
-	TrustBundle string              `json:"trustBundle"`
-	Egress      []string            `json:"egress"`
-	Credentials []credentialOptions `json:"credentials"`
-	Command     *[]string           `json:"command"`
+	CodexAuthSecret  string              `json:"codexAuthSecret"`
+	CodexAuthContext string              `json:"codexAuthContext"`
+	EnvAPI           string              `json:"envAPI"`
+	Control          string              `json:"control"`
+	TokenFile        string              `json:"tokenFile"`
+	CAFile           string              `json:"caFile"`
+	ClientCert       string              `json:"clientCert"`
+	ClientKey        string              `json:"clientKey"`
+	Atespace         string              `json:"atespace"`
+	Template         string              `json:"template"`
+	TrustBundle      string              `json:"trustBundle"`
+	Egress           []string            `json:"egress"`
+	Credentials      []credentialOptions `json:"credentials"`
+	Command          *[]string           `json:"command"`
 	// MaxLifetime is the longest a run may last. An environment of the backend's older than that
 	// was left behind by a caller that died, and is swept.
 	MaxLifetime string `json:"maxLifetime"`
@@ -92,6 +94,7 @@ func (c credentialOptions) credential() (substrate.Credential, error) {
 
 // options is a decoded substrate backend.
 type options struct {
+	codex   *codexSecret
 	client  substrate.Options
 	egress  substrate.Egress
 	command []string
@@ -228,6 +231,9 @@ func decode(raw map[string]any) (options, error) {
 		}
 		credential.URI = named.URI
 		out.egress.Credentials = append(out.egress.Credentials, credential)
+	}
+	if err := out.configureCodex(in); err != nil {
+		return options{}, err
 	}
 	return out, nil
 }

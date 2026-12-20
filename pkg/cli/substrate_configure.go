@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,23 +30,40 @@ import (
 // substrateAudience is the audience substrate's control plane accepts service account tokens for.
 const substrateAudience = "api.ate-system.svc"
 
+var substrateRoles = []string{"viewer", "editor", "owner"}
+
+func validateSubstrateRole(role string) error {
+	if !slices.Contains(substrateRoles, role) {
+		return fmt.Errorf("invalid --role %q: choose one of %s", role, strings.Join(substrateRoles, ", "))
+	}
+	return nil
+}
+
 // SubstrateConfigureOptions say which backend to enroll this machine for, in which cluster, and
 // as whom.
 type SubstrateConfigureOptions struct {
-	Backend              string `flag:"backend" args:"true" help:"The substrate backend in ~/.captain.yaml to enroll, created if it doesn't exist"`
-	Kubeconfig           string `flag:"kubeconfig" help:"kubeconfig of the substrate's cluster (default: $KUBECONFIG or ~/.kube/config)"`
-	KubeContext          string `flag:"kube-context" help:"kubeconfig context of the substrate's cluster (default: current-context)"`
-	Namespace            string `flag:"namespace" help:"Namespace of the certificate issuer and the service account" default:"gavel"`
-	Issuer               string `flag:"issuer" help:"cert-manager Issuer that signs the gateway's client certificates" default:"substrate-clients"`
-	ServiceAccount       string `flag:"service-account" help:"Service account to act as (default: captain-<your user name>-<hash of your user name and this machine's>)"`
-	CreateServiceAccount bool   `flag:"create-service-account" help:"Create the service account, as the first enrollment of this machine must"`
-	GrantAs              string `flag:"grant-as" help:"namespace/name of a service account that owns the atespace, to grant the service account its role as; without it, the grant is left to an owner"`
-	Role                 string `flag:"role" help:"Role the service account gets on the atespace" default:"editor"`
-	Lifetime             string `flag:"lifetime" help:"How long the certificate and token last; rerun to renew both" default:"2160h"`
-	EnvAPI               string `flag:"env-api" help:"ate-env-api address behind the gateway, such as substrate-env.example.com:443"`
-	Control              string `flag:"control" help:"ate-api-server address behind the gateway, such as substrate-api.example.com:443"`
-	Template             string `flag:"template" help:"Actor template environments are created from"`
-	Atespace             string `flag:"atespace" help:"Atespace environments are created in (default: the backend's, or ate-env)"`
+	Backend                string `flag:"backend-name" help:"The substrate backend in ~/.captain.yaml to enroll, created if it doesn't exist"`
+	Kubeconfig             string `flag:"kubeconfig" help:"kubeconfig of the substrate's cluster (default: $KUBECONFIG or ~/.kube/config)"`
+	KubeContext            string `flag:"kube-context" help:"kubeconfig context of the substrate's cluster (default: current-context)"`
+	Namespace              string `flag:"namespace" help:"Namespace of the certificate issuer and the service account" default:"gavel"`
+	Issuer                 string `flag:"issuer" help:"cert-manager Issuer that signs the gateway's client certificates" default:"substrate-clients"`
+	ServiceAccount         string `flag:"service-account" help:"Service account to act as (default: captain-<your user name>-<hash of your user name and this machine's>)"`
+	CreateServiceAccount   bool   `flag:"create-service-account" help:"Create the service account, as the first enrollment of this machine must"`
+	GrantAs                string `flag:"grant-as" help:"namespace/name of a service account that owns the atespace, to grant the service account its role as; without it, the grant is left to an owner"`
+	Role                   string `flag:"role" help:"Role the service account gets on the atespace" default:"editor"`
+	Lifetime               string `flag:"lifetime" help:"How long the certificate and token last; rerun to renew both" default:"2160h"`
+	EnvAPI                 string `flag:"env-api" help:"ate-env-api address behind the gateway, such as substrate-env.example.com:443"`
+	Control                string `flag:"control" help:"ate-api-server address behind the gateway, such as substrate-api.example.com:443"`
+	Template               string `flag:"template" help:"Actor template environments are created from"`
+	Atespace               string `flag:"atespace" help:"Atespace environments are created in (default: the backend's, or ate-env)"`
+	ModelOnly              bool   `flag:"model-only" help:"Update model access for a saved backend without renewing enrollment"`
+	AnthropicAPIKeyURI     string `flag:"anthropic-api-key-uri" help:"Anthropic API key reference (ate-secret://provider/path)"`
+	AnthropicOAuthTokenURI string `flag:"anthropic-oauth-token-uri" help:"Anthropic OAuth token reference (ate-secret://provider/path)"`
+	OpenAIAPIKeyURI        string `flag:"openai-api-key-uri" help:"OpenAI API key reference (ate-secret://provider/path)"`
+	CodexAuthSecret        string `flag:"codex-auth-secret" help:"Annotate namespace/secret for auth.json write-back on trusted private Codex runs. Use 'none' to disconnect locally."`
+	CodexLogin             bool   `flag:"codex-login" help:"Use Codex device login to create a new Kubernetes Secret with write-back enabled"`
+	TrustBundle            string `flag:"trust-bundle" help:"Absolute path of the egress gateway CA inside the environment"`
+	Egress                 string `flag:"egress" help:"Additional destinations separated by commas (host, host:port or http://host:port)"`
 }
 
 // SubstrateConfigureResult is what enrolling did: who this machine acts as, until when, and
@@ -69,17 +87,37 @@ type substrateFiles struct{ Cert, Key, Token string }
 // points the backend at them, then checks the backend reaches its substrate. Rerunning it renews
 // the certificate and token.
 func RunSubstrateConfigure(ctx context.Context, opts SubstrateConfigureOptions) (SubstrateConfigureResult, error) {
-	if opts.Backend == "" {
-		return SubstrateConfigureResult{}, errors.New("name the substrate backend to enroll")
+	if strings.TrimSpace(opts.Backend) == "" || !filepath.IsLocal(opts.Backend) || filepath.Base(opts.Backend) != opts.Backend || opts.Backend == "." {
+		return SubstrateConfigureResult{}, errors.New("--backend-name must be a non-empty name without directory components")
+	}
+	if opts.CodexLogin && (opts.CodexAuthSecret == "" || opts.CodexAuthSecret == "none") {
+		return SubstrateConfigureResult{}, errors.New("--codex-login requires --codex-auth-secret namespace/name")
+	}
+	if opts.ModelOnly {
+		if err := updateSubstrateModels(ctx, opts); err != nil {
+			return SubstrateConfigureResult{}, err
+		}
+		return SubstrateConfigureResult{Backend: opts.Backend, Check: "Model settings saved"}, nil
+	}
+	return enrollSubstrate(ctx, opts)
+}
+
+func enrollSubstrate(ctx context.Context, opts SubstrateConfigureOptions) (SubstrateConfigureResult, error) {
+	if err := validateSubstrateRole(opts.Role); err != nil {
+		return SubstrateConfigureResult{}, err
 	}
 	lifetime, err := time.ParseDuration(opts.Lifetime)
 	if err != nil || lifetime <= 0 {
 		return SubstrateConfigureResult{}, fmt.Errorf("--lifetime %q must be a positive duration", opts.Lifetime)
 	}
 	var grantAs *enroll.ServiceAccountRef
+	wizard, interactive := ctx.Value(substratePromptKey{}).(substrateWizard)
 	if opts.GrantAs != "" {
 		if grantAs, err = parseServiceAccountRef(opts.GrantAs); err != nil {
 			return SubstrateConfigureResult{}, err
+		}
+		if interactive {
+			grantAs = nil
 		}
 	}
 	me, err := user.Current()
@@ -149,16 +187,45 @@ func RunSubstrateConfigure(ctx context.Context, opts SubstrateConfigureOptions) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return SubstrateConfigureResult{}, err
 	}
-	for path, data := range map[string][]byte{files.Cert: certificate.Cert, files.Key: certificate.Key, files.Token: []byte(token)} {
+	staging, err := os.MkdirTemp(dir, ".enroll-")
+	if err != nil {
+		return SubstrateConfigureResult{}, err
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+	pending := reach
+	pending.ClientCertFile = filepath.Join(staging, "tls.crt")
+	pending.ClientKeyFile = filepath.Join(staging, "tls.key")
+	pending.ControlTokenFile = filepath.Join(staging, "token")
+	for path, data := range map[string][]byte{pending.ClientCertFile: certificate.Cert, pending.ClientKeyFile: certificate.Key, pending.ControlTokenFile: []byte(token)} {
 		if err := writePrivate(path, data); err != nil {
 			return SubstrateConfigureResult{}, err
 		}
 	}
-	member := substrate.ServiceAccountMember(opts.Namespace, account)
-	access, err := grantAccess(ctx, client, reach, dir, grantAs, opts.Role, member)
-	if err != nil {
+	grant := substrateGrant{role: opts.Role, as: grantAs}
+	if interactive {
+		grant, err = wizard.promptGrant(ctx, pending, client, opts.Namespace+"/"+account)
+		if err != nil {
+			return SubstrateConfigureResult{}, err
+		}
+	}
+	access := "already has access to atespace " + reach.Atespace
+	if !interactive || grant.as != nil {
+		member := substrate.ServiceAccountMember(opts.Namespace, account)
+		access, err = grant.apply(ctx, client, &pending, member)
+		if err != nil {
+			return SubstrateConfigureResult{}, err
+		}
+		reach.Atespace = pending.Atespace
+	}
+	if err := opts.setupCodex(ctx, backend.Options); err != nil {
 		return SubstrateConfigureResult{}, err
 	}
+	for src, dst := range map[string]string{pending.ClientCertFile: files.Cert, pending.ClientKeyFile: files.Key, pending.ControlTokenFile: files.Token} {
+		if err := os.Rename(src, dst); err != nil {
+			return SubstrateConfigureResult{}, err
+		}
+	}
+	backend.Options["atespace"] = reach.Atespace
 	if err := captainconfig.Update(func(cfg *captainconfig.Config) error {
 		if cfg.Sandbox.Backends == nil {
 			cfg.Sandbox.Backends = map[string]captainconfig.SandboxBackend{}
@@ -174,52 +241,43 @@ func RunSubstrateConfigure(ctx context.Context, opts SubstrateConfigureOptions) 
 	}
 	templates, err := listTemplates(ctx, reach)
 	if err != nil {
-		return result, fmt.Errorf("backend %s is saved, but reaching its substrate failed: %w", opts.Backend, err)
+		return result, fmt.Errorf("backend %s is saved, but its substrate check failed: %w", opts.Backend, err)
 	}
 	result.Check = fmt.Sprintf("reached atespace %s: %d templates", reach.Atespace, templates)
 	return result, nil
 }
 
-// grantAccess makes member a role of the atespace reach names, acting as grantAs through a
+// apply makes member a role of the atespace reach names, acting as grantAs through a
 // short-lived token kept only for the call. Without grantAs, it says what an owner must add.
-func grantAccess(ctx context.Context, client kubernetes.Interface, reach substrate.Options, dir string, grantAs *enroll.ServiceAccountRef, role, member string) (string, error) {
+func (g substrateGrant) apply(ctx context.Context, client kubernetes.Interface, reach *substrate.Options, member string) (string, error) {
+	grantAs, role := g.as, g.role
 	if grantAs == nil {
 		return fmt.Sprintf("not granted: an owner of atespace %s must make %s its %s, or rerun with --grant-as", reach.Atespace, member, role), nil
 	}
-	// Kubernetes mints no token shorter than ten minutes.
-	token, _, err := enroll.MintToken(ctx, client, grantAs.Namespace, grantAs.Name, substrateAudience, 10*time.Minute)
-	if err != nil {
+	grantor := *reach
+	if err := g.token.authorize(ctx, client, &grantor, *grantAs); err != nil {
 		return "", err
 	}
-	reach.ControlTokenFile = filepath.Join(dir, "grant-token")
-	if err := writePrivate(reach.ControlTokenFile, []byte(token)); err != nil {
-		return "", err
-	}
-	defer func() { _ = os.Remove(reach.ControlTokenFile) }()
-	granter, err := substrate.Dial(reach)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = granter.Close() }()
-	granted, err := granter.Grant(ctx, role, member)
+	defer func() { _ = os.Remove(grantor.ControlTokenFile) }()
+	granted, err := grantSubstrateRole(ctx, &grantor, role, member)
 	if err != nil {
 		return "", fmt.Errorf("grant %s %s as %s/%s: %w", member, role, grantAs.Namespace, grantAs.Name, err)
 	}
+	reach.Atespace = grantor.Atespace
 	if !granted {
 		return "already " + role + " of atespace " + reach.Atespace, nil
 	}
 	return "granted " + role + " of atespace " + reach.Atespace, nil
 }
 
-// listTemplates counts the templates of the atespace reach names, as the backend sees them.
+// listTemplates checks the chosen template once enrollment permits reading the atespace.
 func listTemplates(ctx context.Context, reach substrate.Options) (int, error) {
 	client, err := substrate.Dial(reach)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = client.Close() }()
-	templates, err := client.ListTemplates(ctx)
-	return len(templates), err
+	return client.CheckTemplate(ctx)
 }
 
 // enrolledBackend is the backend's entry pointing at files, with the endpoints, template and
@@ -249,6 +307,9 @@ func enrolledBackend(existing *captainconfig.SandboxBackend, opts SubstrateConfi
 		}
 	}
 	options["clientCert"], options["clientKey"], options["tokenFile"] = files.Cert, files.Key, files.Token
+	if err := opts.applyModels(options); err != nil {
+		return captainconfig.SandboxBackend{}, err
+	}
 	return captainconfig.SandboxBackend{Kind: string(api.SandboxSubstrate), Options: options}, nil
 }
 

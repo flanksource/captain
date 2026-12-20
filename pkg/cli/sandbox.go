@@ -26,11 +26,17 @@ func SandboxHelp() api.Text {
 		AddText(" — enroll and serve remote coding agents", "text-gray-500").NewLine().
 		AddText("  captain sandbox credentials", "text-green-400").
 		AddText(" — mirror agent CLI logins to sandbox destinations", "text-gray-500").NewLine().
+		AddText("  captain sandbox substrate list", "text-green-400").
+		AddText(" — list configured substrate backends", "text-gray-500").NewLine().
+		AddText("  captain sandbox substrate doctor", "text-green-400").
+		AddText(" — check credentials, API connectivity and template access", "text-gray-500").NewLine().
 		AddText("  captain sandbox substrate sweep", "text-green-400").
 		AddText(" — delete the environments a substrate backend's runs left behind", "text-gray-500").NewLine().
 		AddText("  captain sandbox substrate configure", "text-green-400").
 		AddText(" — enroll this machine with a substrate, or renew its certificate and token", "text-gray-500").NewLine().NewLine().
 		AddText("See also:", "font-bold text-blue-400").NewLine().
+		AddText("  captain substrate", "text-green-400").
+		AddText(" — alias for captain sandbox substrate", "text-gray-400").NewLine().
 		AddText("  captain container", "text-green-400").
 		AddText("            — build container images with preset support", "text-gray-500").NewLine()
 	return text

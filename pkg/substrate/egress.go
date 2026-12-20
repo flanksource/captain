@@ -39,6 +39,12 @@ type Egress struct {
 	Credentials []Credential
 }
 
+// Validate builds the same policy a run will submit without contacting the control plane.
+func (e Egress) Validate(atespace string) error {
+	_, err := egressPolicy(atespace, e)
+	return err
+}
+
 // egressPolicy is the policy that allows egress, in atespace. Hosts sharing a port share a rule.
 func egressPolicy(atespace string, egress Egress) (*ateapipb.EgressPolicy, error) {
 	passthrough, err := byPort(decrypted(egress.Passthrough, egress.Credentials))

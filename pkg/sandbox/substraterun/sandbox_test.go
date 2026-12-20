@@ -76,6 +76,21 @@ func environment() error {
 		return fmt.Errorf("the environment is the run's boundary, so the run in it is unsandboxed within substrate, but its sandbox is %+v", spec.Sandbox)
 	}
 	switch spec.Prompt.User {
+	case "rotate Codex login":
+		if os.Getenv("CODEX_HOME") != "/tmp/captain-codex/.codex" {
+			return errors.New("missing isolated Codex home")
+		}
+		// The test guest maps absolute paths under its root, two levels above RunDir.
+		login := filepath.Join(dir, "../..", os.Getenv("CODEX_HOME"), "auth.json")
+		data, err := os.ReadFile(login)
+		if err != nil {
+			return err
+		}
+		next := strings.NewReplacer("previous", "rotated", "first", "second").Replace(string(data))
+		if err := os.WriteFile(login, []byte(next), 0600); err != nil {
+			return err
+		}
+		return serve.Send(remoterun.ResultMessage(promptrun.Result{Passed: true}, nil))
 	case "exit without a result":
 		fmt.Fprintln(os.Stderr, "the agent crashed")
 		os.Exit(3)
@@ -178,7 +193,7 @@ type fixture struct {
 	config api.SandboxConfig
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t testing.TB) fixture {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = caller\n\temail = caller@example.com\n"), 0o644))

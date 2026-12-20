@@ -7,10 +7,96 @@ section: AI Agents
 
 # Runs on Agent Substrate
 
-The `substrate` sandbox runs a whole prompt run in an [agent-substrate](https://github.com/agent-substrate/substrate) environment created for it: setup, every turn, verification and commits happen there. The caller keeps the run's events, tool calls and approvals, and gets its commits back as a branch. Model keys never enter the environment: substrate's egress gateway puts them into the run's requests on the way out.
+The `substrate` sandbox runs a whole prompt run in an [agent-substrate](https://github.com/agent-substrate/substrate) environment created for it. Setup, every turn, verification and commits happen there. The caller keeps the run's events, tool calls and approvals, and gets its commits back as a branch. The egress gateway injects model API keys outside the environment. Opting into a Secret-managed Codex login gives the environment access to the full login file.
 
 ```bash
 captain prompt run fix.prompt --sandbox beta-substrate
+```
+
+Run `captain sandbox substrate list` to see which backend names you can pass to `--sandbox`. Captain reads `~/.captain.yaml` locally and shows each substrate backend’s default status, atespace, template and API endpoints. Use `--json` for scripts.
+
+You can use `captain substrate` as a shorthand for `captain sandbox substrate` with any subcommand.
+
+## Diagnose a backend
+
+Run `captain sandbox substrate doctor` to check all configured Substrate backends. Use `--backend-name` to limit the checks to one backend.
+
+```bash
+captain substrate doctor --backend-name beta-substrate
+captain sandbox substrate doctor --json
+```
+
+Doctor checks the saved configuration, client certificate and key, and control token when configured. It reports expiry dates when available. It makes a read-only environment lookup and asks the control plane to list actor templates in the configured atespace. Each API check has a ten-second timeout. Doctor checks gateway credential references, the CA path and egress destinations locally. For a configured Codex auth Secret, it reads and validates the file and checks for a lock without printing credentials. Doctor never creates an environment, mints a token or calls a model.
+
+If a check fails, Doctor prints the results and exits nonzero. For expired credentials or a permission denial, run `captain substrate configure -i --backend-name beta-substrate` and verify the atespace and template before submitting.
+
+## Configure model access
+
+The enrollment wizard includes a model access step. To edit just those settings on a saved backend without renewing its enrollment, run the following command. Selecting a Codex auth Secret also configures write-back in Kubernetes.
+
+```bash
+captain substrate configure --backend-name beta-substrate --model-only -i
+```
+
+Enter a secret reference supported by the cluster’s credential provider. Never paste an API key or OAuth token. The following example requires a gateway with the Kubernetes Secrets provider and a secret accessible to that provider. Gavel credential references are scoped to a specific Gavel run and cannot serve as reusable credentials for standalone prompts.
+
+```bash
+captain substrate configure --backend-name beta-substrate --model-only \
+  --anthropic-api-key-uri ate-secret://k8s.io/default/captain/anthropic/key \
+  --trust-bundle /run/ate/egress-trust-bundle/trust-bundle.pem \
+  --egress proxy.golang.org,registry.npmjs.org
+captain substrate doctor --backend-name beta-substrate
+```
+
+Use either `--anthropic-api-key-uri` or `--anthropic-oauth-token-uri` for Anthropic. Use `--openai-api-key-uri` for OpenAI. Setting a provider replaces its previous named credential and keeps the other providers. The wizard suggests the gateway CA path mounted by `gavel-runner`. Each credential automatically allows its model host. Supply `--egress` only to replace the list of additional destinations.
+
+### Persist a Codex login between private runs
+
+Use this only for trusted private repositories on trusted disposable runners. Code in the environment can read the refresh token. Follow [OpenAI's CI authentication guidance](https://learn.chatgpt.com/docs/auth/ci-cd-auth) to seed a dedicated mutable Kubernetes Secret with the complete Codex login under `auth.json`. Use a separate login for each concurrent runner. The redacted `codex.auth.json` from `captain sandbox credentials sync` lacks the refresh token needed here.
+
+Give the Captain host `get` and `update` on just that Secret. For a new login, select **New Codex login** in the wizard or add `--codex-login` to the configure command below. Captain runs `codex login --device-auth` with an isolated `CODEX_HOME` and creates a new Secret. This requires `create` permission in the selected namespace. An existing Secret cannot be overwritten by a new login.
+
+For an existing Secret named `codex-runner` in namespace `private`, setup validates the file and adds the write-back annotation without replacing its contents.
+
+```bash
+captain substrate configure --model-only --backend-name beta-substrate \
+  --kube-context substrate --codex-auth-secret private/codex-runner
+captain substrate doctor --backend-name beta-substrate
+```
+
+Both setup paths set `captain.flanksource.com/write-back: auth.json` on the Secret. Doctor and each run check this annotation. Removing it blocks new sessions and prevents an active session from writing tokens back. To re-enable write-back, repeat setup with the existing Secret.
+
+Captain saves the context in `codexAuthContext` and the Secret reference in `codexAuthSecret`. The context must be available through `KUBECONFIG` or the default kubeconfig. Captain allows TLS to `chatgpt.com` and `auth.openai.com`. Use a backend without OpenAI gateway credentials or `keepEnvironment`. Set `--codex-auth-secret none` to disconnect locally. This leaves the Kubernetes annotation in place.
+
+For Codex CLI and agent runs, Captain claims the Secret, writes a private file under an isolated `CODEX_HOME`, then saves the full updated file before teardown, including after cancellation. Captain rejects malformed files, a changed account ID and conflicting updates. A second session cannot use the login while the claim exists. If the host crashes, check that the previous run has stopped and the stored login is still valid before removing the `captain.flanksource.com/codex-run` annotation. Reseed the Secret if the runner rotated the tokens before the crash.
+
+## Enroll a backend
+
+Run `captain sandbox substrate configure` to start with the current Kubernetes context from `$KUBECONFIG` or `~/.kube/config`. The wizard suggests the selected context's name as the backend name. Use `-i` to open it with prefilled options. Explicit flags take precedence over saved settings and discovered defaults.
+
+```bash
+captain sandbox substrate configure -i --backend-name beta-substrate --template captain-runner
+```
+
+The wizard discovers HTTPS listeners on Kubernetes Gateways named `ate-env-api` and `ate-api-server`, using each listener's hostname and port. It also checks matching Ingress hosts on port 443. A single address for either API is selected automatically. The wizard looks up the cert-manager Issuer by name to locate the enrollment namespace. Use `--namespace` to select one explicitly, or disable discovery to enter settings manually.
+
+For a Gavel deployment with both APIs discovered and the `substrate-clients` issuer in `gavel`, the wizard suggests `gavel-runner`. The authenticated check after enrollment verifies that the chosen template exists in the atespace.
+
+Choose an existing atespace that contains the actor template. Captain lists atespaces when the saved credentials allow it and clears a saved name that is missing from the list. Otherwise enter the name directly or supply `--atespace`. When the granting account discovers a missing atespace, the wizard asks you to choose from the available atespaces before granting access. Scripted enrollment stops with an error. Captain never creates an atespace during enrollment.
+
+Choose to create the machine's service account or specify an existing one. The wizard requests a certificate and token, then checks whether the account can list actor templates in the selected atespace. If the configured template is available, Captain skips the grant. If Substrate denies permission, Captain asks **Grant access?** and defaults to **No**. Declining stops enrollment and preserves the saved backend and local credentials. A newly created Kubernetes service account remains in the cluster.
+
+Choose **Yes** to look up owners. If the machine account cannot see any owners because policy access is restricted, **Read policies as** suggests the service account used by pods labeled `app=ate-env-api` in the selected Kubernetes context. Check the control endpoint and account before submitting. You can enter `namespace/name` when pod discovery is unavailable. Captain checks your permission to mint a token, requests a ten-minute token for the Substrate API and retries discovery.
+
+Select a role (`viewer`, `editor` or `owner`). **Grant access as** lists direct owners from the global and selected atespace policies that your Kubernetes context can mint tokens for. Use `--role` to prefill the role or `--grant-as namespace/name` to supply the granting account directly and skip discovery. Captain reuses the temporary token if the same account grants access and the token is still valid. Otherwise it requests a fresh token for the granting account. Only machine credentials are retained under `~/.captain/substrate/<backend-name>/`. Captain checks the template again after a grant.
+
+For scripted enrollment, supply the options without `-i`. The role defaults to `editor`. Omit `--grant-as` only if the account already has access or an owner will grant it separately. Replace the example context, endpoints and template with your cluster's values.
+
+```bash
+captain sandbox substrate configure --backend-name beta-substrate \
+  --kube-context beta --create-service-account \
+  --env-api substrate-env.example.com:443 --control substrate-api.example.com:443 \
+  --template captain-runner
 ```
 
 ## A run, step by step
@@ -26,7 +112,7 @@ Stopping a run kills its process. A run whose process exits without a result fai
 
 ## Environments left behind
 
-A caller that dies mid-run (a laptop shut, a killed process) never deletes its environment, and substrate doesn't expire one on its own. So captain sweeps: before a run, at most every five minutes per backend, it deletes the backend's `captain-run-` environments created more than `maxLifetime` ago, which no live run can be. `captain sandbox substrate sweep --backend beta-substrate` does the same on demand. Sweeping lists the atespace's actors, so the caller's identity needs that right as well as creating and deleting environments. A host that names its own environments (the `environment` option) sweeps its own.
+A caller that dies mid-run (a laptop shut, a killed process) never deletes its environment, and substrate doesn't expire one on its own. So captain sweeps: before a run, at most every five minutes per backend, it deletes the backend's `captain-run-` environments created more than `maxLifetime` ago, which no live run can be. `captain sandbox substrate sweep --backend-name beta-substrate` does the same on demand. Sweeping lists the atespace's actors, so the caller's identity needs that right as well as creating and deleting environments. A host that names its own environments (the `environment` option) sweeps its own.
 
 Inside the environment the run is unsandboxed: the environment is its boundary (its sandbox is `{mode: off, within: substrate}`). Codex runs there with full access, in plan mode too: `permissions.mode: plan` is Codex's plan collaboration mode, unenforced, because Codex's read-only sandbox can't run in the environment. A plan run there can edit its workspace, so a caller that wants none of a plan's edits discards them. Plan mode with a plain `off` sandbox, or in Docker or Git Agent, stays refused.
 

@@ -1,5 +1,4 @@
-// `captain sandbox substrate`: run-task, the environment's side of a whole run on substrate, and
-// sweep, which deletes the environments runs left behind.
+// Commands for substrate backends and their run environments.
 package cli
 
 import (
@@ -42,9 +41,31 @@ func captainHost(job remoterun.Job, _ string, _ remoterun.HostCall) (remoterun.H
 	return remoterun.Host{}, nil
 }
 
+type SubstrateListOptions struct{}
+
+func RunSubstrateList(_ SubstrateListOptions) ([]substraterun.BackendSummary, error) {
+	config, _, err := LoadCaptainConfigOnce()
+	if err != nil {
+		return nil, err
+	}
+	return substraterun.ListBackends(config.Sandbox)
+}
+
+type SubstrateDoctorOptions struct {
+	Backend string `flag:"backend-name" help:"Check one named substrate backend (default: all configured substrate backends)"`
+}
+
+func RunSubstrateDoctor(ctx context.Context, opts SubstrateDoctorOptions) ([]substraterun.Check, error) {
+	config, _, err := LoadCaptainConfigOnce()
+	if err != nil {
+		return nil, err
+	}
+	return substraterun.Doctor(ctx, config.Sandbox, opts.Backend)
+}
+
 // SubstrateSweepOptions names the substrate backend whose left-behind environments to delete.
 type SubstrateSweepOptions struct {
-	Backend string `flag:"backend" help:"The substrate backend in ~/.captain.yaml"`
+	Backend string `flag:"backend-name" help:"The substrate backend in ~/.captain.yaml"`
 }
 
 // RunSubstrateSweep deletes the environments of a substrate backend that runs older than its

@@ -68,6 +68,9 @@ func executeSendingTranscripts(ctx context.Context, task Task, src string, host 
 		fmt.Fprintf(os.Stderr, "the run's transcripts can't be sent: %v\n", err)
 		return remoterun.Execute(ctx, job, src, host, serve)
 	}
+	if os.Getenv("CODEX_HOME") == codexHome {
+		home = codexRoot
+	}
 	seen, err := seedTranscripts(home, job.Resolved.Spec.SessionID, task.Seeds)
 	if err != nil {
 		return remoterun.Finished{}, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
