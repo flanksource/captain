@@ -3,7 +3,7 @@
 # the same contents or a rollback lands on something other than what it rolled
 # back to. Bump the digest deliberately (docker buildx imagetools inspect
 # flanksource/base-image:latest) rather than letting the tag drift underneath.
-FROM flanksource/base-image:0.9.2@sha256:e60fdf4d9330074579ec880e3b220cb0905cdea4477ea62dde4f25685f5cfd8d
+FROM flanksource/base-image:0.11.1@sha256:fafdc6b20e48a748cb399e76000a6bf8db0cea0df9bbbf4d91e2fcb8243ffc58
 
 ARG TZ
 ENV TZ="$TZ"
