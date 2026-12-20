@@ -56,7 +56,7 @@ func catalogKind(t *testing.T, catalog SandboxCatalog, kind string) SandboxCatal
 }
 
 func TestBuildSandboxCatalogListsEveryAdapterInCanonicalOrder(t *testing.T) {
-	catalog := buildSandboxCatalog(captainconfig.SandboxDefaults{})
+	catalog := BuildSandboxCatalog(captainconfig.SandboxDefaults{})
 
 	got := make([]string, 0, len(catalog.Kinds))
 	for _, entry := range catalog.Kinds {
@@ -72,7 +72,7 @@ func TestBuildSandboxCatalogListsEveryAdapterInCanonicalOrder(t *testing.T) {
 }
 
 func TestBuildSandboxCatalogProjectsDescriptorCapabilitiesAndModes(t *testing.T) {
-	catalog := buildSandboxCatalog(captainconfig.SandboxDefaults{})
+	catalog := BuildSandboxCatalog(captainconfig.SandboxDefaults{})
 
 	gitAgent := catalogKind(t, catalog, "git-agent")
 	wantCapabilities := []string{"remote-exec", "isolate-workspace", "egress-proxy"}
@@ -106,7 +106,7 @@ func TestBuildSandboxCatalogProjectsDescriptorCapabilitiesAndModes(t *testing.T)
 }
 
 func TestBuildSandboxCatalogNestsConfiguredBackendsUnderTheirKind(t *testing.T) {
-	catalog := buildSandboxCatalog(captainconfig.SandboxDefaults{
+	catalog := BuildSandboxCatalog(captainconfig.SandboxDefaults{
 		Backends: map[string]captainconfig.SandboxBackend{
 			"prod-pool":    gitAgentBackendFixture(),
 			"local-docker": {Kind: "docker"},
@@ -137,7 +137,7 @@ func TestBuildSandboxCatalogNestsConfiguredBackendsUnderTheirKind(t *testing.T) 
 }
 
 func TestBuildSandboxCatalogSurfacesTheGitAgentRoster(t *testing.T) {
-	catalog := buildSandboxCatalog(captainconfig.SandboxDefaults{
+	catalog := BuildSandboxCatalog(captainconfig.SandboxDefaults{
 		Backends: map[string]captainconfig.SandboxBackend{"prod-pool": gitAgentBackendFixture()},
 	})
 
@@ -184,7 +184,7 @@ func TestBuildSandboxCatalogMarksTheConfiguredDefault(t *testing.T) {
 		Default:  "prod-pool",
 		Backends: map[string]captainconfig.SandboxBackend{"prod-pool": gitAgentBackendFixture()},
 	}
-	catalog := buildSandboxCatalog(defaults)
+	catalog := BuildSandboxCatalog(defaults)
 	if catalog.Default != "prod-pool" {
 		t.Errorf("catalog.Default = %q, want prod-pool", catalog.Default)
 	}
@@ -196,14 +196,14 @@ func TestBuildSandboxCatalogMarksTheConfiguredDefault(t *testing.T) {
 	}
 
 	// A bare kind as the default flags the kind, not any backend.
-	bare := buildSandboxCatalog(captainconfig.SandboxDefaults{Default: "native"})
+	bare := BuildSandboxCatalog(captainconfig.SandboxDefaults{Default: "native"})
 	if !catalogKind(t, bare, "native").Default {
 		t.Error("native kind should be flagged as the default")
 	}
 }
 
 func TestBuildSandboxCatalogReportsBackendsWithAnUnusableKind(t *testing.T) {
-	catalog := buildSandboxCatalog(captainconfig.SandboxDefaults{
+	catalog := BuildSandboxCatalog(captainconfig.SandboxDefaults{
 		Backends: map[string]captainconfig.SandboxBackend{
 			"typo":    {Kind: "git-agnet"},
 			"kindles": {Kind: "  "},
