@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/flanksource/captain/pkg/captainconfig"
@@ -32,6 +33,17 @@ import (
 //
 // It lives in the external test package because rootcmd imports cli.
 func TestMain(m *testing.M) {
+	if os.Getenv("CAPTAIN_E2E_CODEX_LOGIN") == "1" && filepath.Base(os.Args[0]) == "codex" {
+		dir := os.Getenv("CODEX_HOME")
+		if !strings.HasPrefix(filepath.Base(dir), "captain-codex-login-") || strings.Join(os.Args[1:], " ") != "login --device-auth" {
+			os.Exit(2)
+		}
+		seed := []byte(`{"tokens":{"access_token":"first","refresh_token":"private-refresh","id_token":"id","account_id":"team"}}`)
+		if err := os.WriteFile(filepath.Join(dir, "auth.json"), seed, 0600); err != nil {
+			panic(err)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv("CAPTAIN_E2E_AS_CAPTAIN") == "1" {
 		os.Exit(rootcmd.Main(rootcmd.BuildInfo{Version: "dev", Commit: "unknown", Date: "unknown", Dirty: "unknown"}))
 	}

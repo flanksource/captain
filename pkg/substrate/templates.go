@@ -59,6 +59,22 @@ func (c *Client) ListTemplates(ctx context.Context) ([]Template, error) {
 	})
 }
 
+// CheckTemplate verifies that the configured template is visible and returns the template count.
+func (c *Client) CheckTemplate(ctx context.Context) (int, error) {
+	templates, err := c.ListTemplates(ctx)
+	if err != nil {
+		return 0, err
+	}
+	names := make([]string, 0, len(templates))
+	for _, template := range templates {
+		if template.Name == c.options.Template {
+			return len(templates), nil
+		}
+		names = append(names, template.Name)
+	}
+	return 0, fmt.Errorf("template %q is not registered in atespace %q (available: %v)", c.options.Template, c.options.Atespace, names)
+}
+
 // CopyOptions are what a copied template changes from the template it copies.
 type CopyOptions struct {
 	// Size is what the copy's actors boot with; both its CPU and memory are required.

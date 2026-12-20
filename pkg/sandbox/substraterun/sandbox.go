@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -103,7 +104,7 @@ func (s *substrateSandbox) ProvidesEgressProxy() bool { return true }
 // caller's checkout as it is, and fetches what the run committed into the checkout's repository as
 // captain/substrate/<run>. An environment created for the run is deleted however the run ends; a
 // kept one is left running, with nothing of the run's still running in it.
-func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (result promptrun.Result, runErr error) {
 	spec := in.Resolved.Spec
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
 		return promptrun.Result{}, errors.New("sandbox substrate runs the whole run in its environment, where the caller's hooks can't run; set Input.HostData for the environment's program to rebuild them from")
@@ -203,6 +204,23 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	process := substrate.Process{Command: s.options.command, Cwd: RunDir, Env: s.options.env, Stdin: true, Timeout: lifetime}
+	if s.options.codex != nil && spec.Provider == api.OpenAI && (spec.Mode == api.ModeAgent || spec.Mode == api.ModeCLI) {
+		auth, err := s.options.codex.auth()
+		if err != nil {
+			return promptrun.Result{}, err
+		}
+		finish, err := installCodexAuth(ctx, env, auth)
+		if err != nil {
+			return promptrun.Result{}, err
+		}
+		defer func() {
+			if err := finish(); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("persist Codex login: %w", err))
+			}
+		}()
+		process.Env = map[string]string{"CODEX_HOME": codexHome}
+		maps.Copy(process.Env, s.options.env)
+	}
 	proc, err := env.Start(ctx, process)
 	if err != nil {
 		return promptrun.Result{}, err
@@ -227,7 +245,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 			logger.Warnf("substrate run %s's transcripts can't be kept here: %v", run, homeErr)
 		}
 	}
-	result, err := remoterun.Relay(ctx, in, started, proc.Stdout(ctx), proc.Input(ctx))
+	result, err = remoterun.Relay(ctx, in, started, proc.Stdout(ctx), proc.Input(ctx))
 	if ctx.Err() != nil {
 		if killErr := proc.Kill(context.WithoutCancel(ctx)); killErr != nil {
 			logger.Warnf("substrate run %s stopped, but killing it failed: %v", run, killErr)

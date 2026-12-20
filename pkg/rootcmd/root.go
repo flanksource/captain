@@ -259,27 +259,32 @@ func New(info BuildInfo) *cobra.Command {
 		},
 	})
 
-	substrateCmd := &cobra.Command{
-		Use:   "substrate",
-		Short: "Whole runs on agent substrate: sweep leftovers, and the environment's side of a run",
+	for _, parent := range []*cobra.Command{sandboxCmd, rootCmd} {
+		substrateCmd := &cobra.Command{
+			Use:   "substrate",
+			Short: "List, diagnose and configure substrate backends and sweep leftover environments",
+		}
+		// Its own help func, as git-agent's and credentials' have: the parent's prints the sandbox
+		// command list.
+		substrateCmd.SetHelpFunc(func(c *cobra.Command, _ []string) {
+			fmt.Fprint(os.Stderr, c.UsageString())
+		})
+		parent.AddCommand(substrateCmd)
+		// run-task runs a task from its directory and talks to its caller on stdout, and sweep deletes
+		// environments; served as REST they would run an agent on a caller-chosen directory and delete
+		// another user's environments.
+		clicky.MarkLocalOnly(substrateCmd)
+		clicky.AddNamedCommand("list", substrateCmd, cli.SubstrateListOptions{}, cli.RunSubstrateList).Short =
+			"List substrate backends configured in ~/.captain.yaml without contacting their clusters"
+		clicky.AddNamedCommandWithContext("doctor", substrateCmd, cli.SubstrateDoctorOptions{}, cli.RunSubstrateDoctor).Short =
+			"Check saved credentials, API connectivity and actor template access without changing the backend"
+		substrateRunTask := clicky.AddNamedCommandWithContext("run-task", substrateCmd, cli.SubstrateRunTaskOptions{}, cli.RunSubstrateRunTask)
+		substrateRunTask.Short = "Internal: run a substrate run's task in its environment and relay it on stdout"
+		substrateRunTask.Hidden = true
+		clicky.AddNamedCommandWithContext("sweep", substrateCmd, cli.SubstrateSweepOptions{}, cli.RunSubstrateSweep).Short =
+			"Delete the environments a substrate backend's runs left behind, older than its maxLifetime"
+		cli.AddSubstrateConfigure(substrateCmd)
 	}
-	// Its own help func, as git-agent's and credentials' have: the parent's prints the sandbox
-	// command list.
-	substrateCmd.SetHelpFunc(func(c *cobra.Command, _ []string) {
-		fmt.Fprint(os.Stderr, c.UsageString())
-	})
-	sandboxCmd.AddCommand(substrateCmd)
-	// run-task runs a task from its directory and talks to its caller on stdout, and sweep deletes
-	// environments; served as REST they would run an agent on a caller-chosen directory and delete
-	// another user's environments.
-	clicky.MarkLocalOnly(substrateCmd)
-	substrateRunTask := clicky.AddNamedCommandWithContext("run-task", substrateCmd, cli.SubstrateRunTaskOptions{}, cli.RunSubstrateRunTask)
-	substrateRunTask.Short = "Internal: run a substrate run's task in its environment and relay it on stdout"
-	substrateRunTask.Hidden = true
-	clicky.AddNamedCommandWithContext("sweep", substrateCmd, cli.SubstrateSweepOptions{}, cli.RunSubstrateSweep).Short =
-		"Delete the environments a substrate backend's runs left behind, older than its maxLifetime"
-	clicky.AddNamedCommandWithContext("configure", substrateCmd, cli.SubstrateConfigureOptions{}, cli.RunSubstrateConfigure).Short =
-		"Enroll this machine with a substrate behind a client-certificate gateway, or renew its certificate and token"
 
 	tokenCmd := &cobra.Command{
 		Use:   "token",
@@ -423,6 +428,7 @@ func New(info BuildInfo) *cobra.Command {
 			AutoExpose: true,
 			Exclude: []string{
 				"^sandbox",
+				"^substrate",
 				"^projects",
 				"^container",
 				"^hook",
