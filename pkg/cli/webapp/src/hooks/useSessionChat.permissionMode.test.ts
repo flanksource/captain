@@ -282,7 +282,7 @@ describe("useSessionChat send()", () => {
       { initialProps: { transcript: [] as SessionUIMessage[] } },
     );
 
-    let sent!: Promise<void>;
+    let sent!: Promise<boolean>;
     act(() => {
       sent = result.current.send("hello");
     });
@@ -312,7 +312,7 @@ describe("useSessionChat send()", () => {
     await act(async () => {
       await result.current.send("retry");
     });
-    let later!: Promise<void>;
+    let later!: Promise<boolean>;
     act(() => {
       later = result.current.send("retry");
     });

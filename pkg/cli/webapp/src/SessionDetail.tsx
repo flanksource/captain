@@ -160,8 +160,9 @@ function SessionGetItemDetail({
       ...(awaitingInput
         ? {
             pendingTools: askAnswerTools(awaitingInput),
-            onPendingToolDecision: (decision: SessionToolDecision) =>
-              send(formatAskAnswer(awaitingInput, decision)),
+            onPendingToolDecision: async (decision: SessionToolDecision) => {
+              await send(formatAskAnswer(awaitingInput, decision));
+            },
           }
         : {}),
     }),
