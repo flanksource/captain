@@ -3,6 +3,7 @@ package promptfile
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -24,9 +25,14 @@ var _ = Describe("Promptfile linter", func() {
 		Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
 		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
 	}
+	// Gitignore rules come from git itself, so the fixture must be a real repository.
+	gitInit := func() {
+		output, err := exec.Command("git", "init", "-q", directory).CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(output))
+	}
 
 	It("discovers promptfiles recursively, respecting gitignore and duplicate paths", func() {
-		Expect(os.Mkdir(filepath.Join(directory, ".git"), 0o755)).To(Succeed())
+		gitInit()
 		write(filepath.Join(directory, ".gitignore"), "ignored/\n")
 		write(filepath.Join(directory, "a.prompt"), "Review {{missing}}.\n")
 		write(filepath.Join(directory, "nested", "b.prompt"), "---\nmode: invalid\n---\nbody\n")
@@ -43,7 +49,7 @@ var _ = Describe("Promptfile linter", func() {
 	})
 
 	It("checks explicit ignored files", func() {
-		Expect(os.Mkdir(filepath.Join(directory, ".git"), 0o755)).To(Succeed())
+		gitInit()
 		write(filepath.Join(directory, ".gitignore"), "ignored.prompt\n")
 		write(filepath.Join(directory, "ignored.prompt"), "{{#if broken}}\n")
 		results := Run(context.Background(), Options{WorkDir: directory, Paths: []string{"ignored.prompt"}})
