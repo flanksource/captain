@@ -113,7 +113,7 @@ func handleSandboxCatalog() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeServeJSON(w, http.StatusOK, buildSandboxCatalog(saved.Sandbox))
+		writeServeJSON(w, http.StatusOK, BuildSandboxCatalog(saved.Sandbox))
 	})
 }
 
