@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SESSION_CHANGES_URL,
-  changedSessionId,
+  sessionChange,
   useSessionCacheChanges,
 } from "./useSessionCacheChanges";
 
@@ -85,6 +85,7 @@ describe("useSessionCacheChanges", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     globalThis.EventSource = originalEventSource as typeof EventSource;
   });
@@ -98,8 +99,13 @@ describe("useSessionCacheChanges", () => {
   const stale = (key: unknown[]) =>
     client.getQueryState(key)?.isInvalidated ?? false;
 
-  it("updates the open title and paged rows before the list refresh", () => {
+  it("loads the new title and updates the open session and paged rows before the list refresh", async () => {
     const row = { key: OPEN_ID, title: "Before" };
+    const fetchRow = vi.fn().mockResolvedValue(
+      Response.json({ ...row, title: "After" }),
+    );
+    vi.stubGlobal("fetch", fetchRow);
+    const dispatch = vi.spyOn(window, "dispatchEvent");
     client.setQueryData(["sessions", "history"], {
       pages: [{ sessions: [row] }],
     });
@@ -113,12 +119,23 @@ describe("useSessionCacheChanges", () => {
       ],
     });
     render();
-    act(() =>
+    await act(async () =>
       MockEventSource.at(SESSION_CHANGES_URL).emit(
         "updated",
-        JSON.stringify({ key: "/" + OPEN_ID, data: { title: "After" } }),
+        JSON.stringify({ key: "title/" + OPEN_ID }),
       ),
     );
+    expect(fetchRow).toHaveBeenCalledWith(
+      `/api/captain/cache/session-rows/${OPEN_ID}`,
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "clicky:session-title",
+        detail: { id: OPEN_ID, title: "After" },
+      }),
+    );
+    dispatch.mockRestore();
     expect(client.getQueryData(["sessions", "history"])).toMatchObject({
       pages: [{ sessions: [{ title: "After" }] }],
     });
@@ -130,6 +147,7 @@ describe("useSessionCacheChanges", () => {
         },
       ],
     });
+    expect(stale(["session", PROVIDER_ID])).toBe(true);
   });
 
   it("marks stale only the open session whose view changed", () => {
@@ -180,16 +198,16 @@ describe("useSessionCacheChanges", () => {
   });
 });
 
-describe("changedSessionId", () => {
+describe("sessionChange", () => {
   it("decodes the id from a scoped, URL-encoded change key", () => {
     expect(
-      changedSessionId(
+      sessionChange(
         JSON.stringify({ key: `/${encodeURIComponent(OPEN_ID)}` }),
       ),
-    ).toBe(OPEN_ID);
+    ).toEqual({ id: OPEN_ID, titleChanged: false });
   });
 
   it("rejects a change without a key", () => {
-    expect(() => changedSessionId("{}")).toThrow("has no key");
+    expect(() => sessionChange("{}")).toThrow("has no key");
   });
 });
