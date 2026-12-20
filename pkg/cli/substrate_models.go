@@ -71,7 +71,9 @@ func (opts SubstrateConfigureOptions) applyModels(options map[string]any) error 
 	} else if options["trustBundle"] == nil && options["template"] == "gavel-runner" && options["credentials"] != nil {
 		options["trustBundle"] = substraterun.GavelTrustBundle
 	}
-	if opts.Egress != "" {
+	if opts.Egress == "none" {
+		delete(options, "egress")
+	} else if opts.Egress != "" {
 		var hosts []string
 		for _, host := range strings.Split(opts.Egress, ",") {
 			hosts = append(hosts, strings.TrimSpace(host))
@@ -143,6 +145,9 @@ func promptSubstrateModels(cmd *cobra.Command, ask substrateForm, modelOnly bool
 			continue
 		}
 		value, _ := answer[key].(string)
+		if key == "egress" && strings.TrimSpace(value) == "" && backend.Options["egress"] != nil {
+			value = "none"
+		}
 		if err := cmd.Flags().Set(key, value); err != nil {
 			return err
 		}
@@ -173,9 +178,6 @@ func substrateModelForm(cmd *cobra.Command, options map[string]any, template str
 			c, _ := entry.(map[string]any)
 			if c["provider"] == field.provider && c["auth"] == field.auth {
 				value, _ = c["uri"].(string)
-				if err := substraterun.ValidateCredentialURI(value); err != nil {
-					return clicky.PromptFormOptions{}, err
-				}
 			}
 		}
 		add(field.key, field.label, value)

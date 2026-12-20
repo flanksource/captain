@@ -204,7 +204,8 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	process := substrate.Process{Command: s.options.command, Cwd: RunDir, Env: s.options.env, Stdin: true, Timeout: lifetime}
-	if s.options.codex != nil && spec.Provider == api.OpenAI && (spec.Mode == api.ModeAgent || spec.Mode == api.ModeCLI) {
+	managedCodex := s.options.codex != nil && spec.Provider == api.OpenAI && (spec.Mode == api.ModeAgent || spec.Mode == api.ModeCLI)
+	if managedCodex {
 		auth, err := s.options.codex.auth()
 		if err != nil {
 			return promptrun.Result{}, err
@@ -225,9 +226,10 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	if s.options.keep {
+	if s.options.keep || managedCodex {
 		// The environment outlives the run, so nothing the run started may: the next run would
-		// share it with what this one left running.
+		// share it with what this one left running. A managed Codex login is read back only once
+		// its writer is gone, and this runs before that read.
 		defer func() {
 			if err := proc.Kill(context.WithoutCancel(ctx)); err != nil {
 				logger.Warnf("substrate run %s ended, but killing its program in kept environment %s failed: %v", run, env.ID(), err)

@@ -34,8 +34,18 @@ const transcriptInterval = 10 * time.Second
 // transcriptSender sends the transcripts under home that changed since it last looked.
 type transcriptSender struct {
 	home string
-	send func(remoterun.Message) error
-	seen map[string]transcriptStamp
+	// codexBase, when set, is the directory Codex's transcripts live under instead of home.
+	codexBase string
+	send      func(remoterun.Message) error
+	seen      map[string]transcriptStamp
+}
+
+// sourceHome is the directory source's transcript root is under.
+func sourceHome(home, codexBase, source string) string {
+	if source == "codex" && codexBase != "" {
+		return codexBase
+	}
+	return home
 }
 
 type transcriptStamp struct {
@@ -49,7 +59,7 @@ func (s *transcriptSender) sync() error {
 		s.seen = map[string]transcriptStamp{}
 	}
 	for _, source := range slices.Sorted(maps.Keys(transcriptRoots)) {
-		dir := filepath.Join(s.home, transcriptRoots[source])
+		dir := filepath.Join(sourceHome(s.home, s.codexBase, source), transcriptRoots[source])
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -219,14 +229,14 @@ func newestFile(files []string) string {
 // session id from, and returns them as a transcriptSender has seen them: a seed the run leaves as
 // it is goes back to no one. What an environment kept from an earlier run of the session is
 // removed first, so the agent finds only the seeds.
-func seedTranscripts(home, id string, seeds []remoterun.Transcript) (map[string]transcriptStamp, error) {
+func seedTranscripts(home, codexBase, id string, seeds []remoterun.Transcript) (map[string]transcriptStamp, error) {
 	if len(seeds) == 0 {
 		return nil, nil
 	}
 	if err := checkSessionID(id); err != nil {
 		return nil, err
 	}
-	stale, _ := filepath.Glob(filepath.Join(home, transcriptRoots["codex"], "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	stale, _ := filepath.Glob(filepath.Join(sourceHome(home, codexBase, "codex"), transcriptRoots["codex"], "*", "*", "*", "rollout-*-"+id+".jsonl"))
 	for _, file := range globSession(filepath.Join(home, transcriptRoots["claude"]), id) {
 		stale = append(stale, file, strings.TrimSuffix(file, ".jsonl"))
 	}
@@ -237,7 +247,7 @@ func seedTranscripts(home, id string, seeds []remoterun.Transcript) (map[string]
 	}
 	seen := map[string]transcriptStamp{}
 	for _, seed := range seeds {
-		path, err := transcriptPath(home, seed.Source, seed.Name)
+		path, err := transcriptPath(sourceHome(home, codexBase, seed.Source), seed.Source, seed.Name)
 		if err == nil {
 			err = writeAtomically(path, seed.Data)
 		}

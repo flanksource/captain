@@ -63,7 +63,7 @@ type SubstrateConfigureOptions struct {
 	CodexAuthSecret        string `flag:"codex-auth-secret" help:"Annotate namespace/secret for auth.json write-back on trusted private Codex runs. Use 'none' to disconnect locally."`
 	CodexLogin             bool   `flag:"codex-login" help:"Use Codex device login to create a new Kubernetes Secret with write-back enabled"`
 	TrustBundle            string `flag:"trust-bundle" help:"Absolute path of the egress gateway CA inside the environment"`
-	Egress                 string `flag:"egress" help:"Additional destinations separated by commas (host, host:port or http://host:port)"`
+	Egress                 string `flag:"egress" help:"Additional destinations separated by commas (host, host:port or http://host:port). Use 'none' to remove the saved destinations."`
 }
 
 // SubstrateConfigureResult is what enrolling did: who this machine acts as, until when, and
@@ -229,6 +229,17 @@ func enrollSubstrate(ctx context.Context, opts SubstrateConfigureOptions) (Subst
 	if err := captainconfig.Update(func(cfg *captainconfig.Config) error {
 		if cfg.Sandbox.Backends == nil {
 			cfg.Sandbox.Backends = map[string]captainconfig.SandboxBackend{}
+		}
+		if opts.CodexAuthSecret == "" {
+			// A disconnect saved since this enrollment read the backend must not be undone by it.
+			latest := cfg.Sandbox.Backends[opts.Backend].Options
+			for _, key := range []string{"codexAuthSecret", "codexAuthContext"} {
+				if value, ok := latest[key]; ok {
+					backend.Options[key] = value
+				} else {
+					delete(backend.Options, key)
+				}
+			}
 		}
 		cfg.Sandbox.Backends[opts.Backend] = backend
 		return nil
