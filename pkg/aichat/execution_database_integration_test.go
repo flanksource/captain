@@ -3,6 +3,7 @@ package aichat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -449,8 +450,12 @@ var _ = Describe("Database execution authority", func() {
 		continueResolution := make(chan struct{})
 		var intercepted atomic.Bool
 		const callback = "test:pause_approval_after_prompt_run_read"
+		// Pauses after the authority reads the run's version. approval.Resolve's
+		// orphan check reads the run first, filtered on its pending approvals, and
+		// is not the read this race stages.
 		Expect(db.Gorm().Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
-			if tx.Statement.Table == "captain_prompt_runs" && intercepted.CompareAndSwap(false, true) {
+			if tx.Statement.Table == "captain_prompt_runs" && !strings.Contains(tx.Statement.SQL.String(), "captain_turn_requests") &&
+				intercepted.CompareAndSwap(false, true) {
 				close(versionRead)
 				<-continueResolution
 			}

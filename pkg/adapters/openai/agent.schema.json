@@ -7500,14 +7500,14 @@
           }
         },
         "excludeTurns": {
-          "description": "Turn identifiers omitted when loading the resumed thread.",
+          "description": "Omit prior turns from the resume response while preserving the thread history in Codex.",
           "readOnly": true,
-          "title": "Excluded turns",
+          "title": "Exclude turns from resume response",
           "type": "boolean",
           "x-captain-option": {
             "nativeName": "thread/resume.excludeTurns",
-            "note": "Captain resumes the complete stored Codex thread.",
-            "support": "unsupported"
+            "note": "Captain requests thread metadata without replaying prior turns in the resume response.",
+            "support": "managed"
           },
           "x-clicky-order": 360,
           "x-clicky-section": "workspace",
