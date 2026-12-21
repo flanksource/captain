@@ -604,34 +604,40 @@ function SubstrateBackendDetails({ view }: { view: SubstrateBackendView }) {
           </section>
           <section>
             <h4 className="mb-1 font-medium">Workers</h4>
-            <table className="w-full text-left">
-              <thead className="text-muted-foreground">
-                <tr>
-                  <Th>Name</Th>
-                  <Th>Pool</Th>
-                  <Th>Node</Th>
-                  <Th>State</Th>
-                  <Th>Environments</Th>
-                  <Th>CPU</Th>
-                  <Th>Memory</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {workers.map((worker) => (
-                  <tr key={worker.name} className="border-t border-border">
-                    <Td>
-                      <span className="font-mono">{worker.name}</span>
-                    </Td>
-                    <Td>{worker.pool}</Td>
-                    <Td>{worker.node}</Td>
-                    <Td>{worker.state}</Td>
-                    <Td>{`${worker.allocated.actors} / ${worker.capacity.actors}`}</Td>
-                    <Td>{`${cores(worker.allocated.cpuMillicores)} / ${cores(worker.capacity.cpuMillicores)} CPU`}</Td>
-                    <Td>{`${gibibytes(worker.allocated.memoryBytes)} / ${gibibytes(worker.capacity.memoryBytes)} GiB`}</Td>
+            {cluster.workersRestricted ? (
+              <p className="text-muted-foreground">
+                This backend lacks permission to list cluster workers.
+              </p>
+            ) : (
+              <table className="w-full text-left">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    <Th>Name</Th>
+                    <Th>Pool</Th>
+                    <Th>Node</Th>
+                    <Th>State</Th>
+                    <Th>Environments</Th>
+                    <Th>CPU</Th>
+                    <Th>Memory</Th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {workers.map((worker) => (
+                    <tr key={worker.name} className="border-t border-border">
+                      <Td>
+                        <span className="font-mono">{worker.name}</span>
+                      </Td>
+                      <Td>{worker.pool}</Td>
+                      <Td>{worker.node}</Td>
+                      <Td>{worker.state}</Td>
+                      <Td>{`${worker.allocated.actors} / ${worker.capacity.actors}`}</Td>
+                      <Td>{`${cores(worker.allocated.cpuMillicores)} / ${cores(worker.capacity.cpuMillicores)} CPU`}</Td>
+                      <Td>{`${gibibytes(worker.allocated.memoryBytes)} / ${gibibytes(worker.capacity.memoryBytes)} GiB`}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </section>
         </>
       )}

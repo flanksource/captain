@@ -247,6 +247,23 @@ describe("useSessionChat permission mode selection", () => {
 });
 
 describe("useSessionChat send()", () => {
+  it("reports a rejected send so the composer can keep the draft", async () => {
+    usePromptRunStreamMock.mockReturnValue(streamState());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response("session cannot receive messages", { status: 403 }),
+    ));
+    const { result } = renderHook(() => useSessionChat({ sessionID: "session-1" }));
+
+    await act(async () => {
+      expect(await result.current.send("hello")).toBe(false);
+    });
+
+    expect(result.current).toMatchObject({
+      messages: [],
+      actionError: "session cannot receive messages",
+    });
+  });
+
   it.each([["claude-socket", "sent"], ["codex-queue", "queued"]])("refreshes the transcript after %s delivery without opening a prompt stream", async (channel, status) => {
     usePromptRunStreamMock.mockReturnValue(streamState());
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
@@ -261,7 +278,7 @@ describe("useSessionChat send()", () => {
     );
 
     await act(async () => {
-      await result.current.send("hello");
+      expect(await result.current.send("hello")).toBe(true);
     });
 
     expect(onTerminal).toHaveBeenCalledOnce();
