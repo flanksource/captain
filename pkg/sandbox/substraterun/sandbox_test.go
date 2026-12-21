@@ -80,8 +80,8 @@ func environment() error {
 		if os.Getenv("CODEX_HOME") != "/tmp/captain-codex/.codex" {
 			return errors.New("missing isolated Codex home")
 		}
-		// The test guest maps absolute paths under its root, two levels above RunDir.
-		login := filepath.Join(dir, "../..", os.Getenv("CODEX_HOME"), "auth.json")
+		// The test guest maps absolute paths under its root, which RunDir is in.
+		login := filepath.Join(strings.TrimSuffix(dir, filepath.FromSlash(RunDir)), os.Getenv("CODEX_HOME"), "auth.json")
 		data, err := os.ReadFile(login)
 		if err != nil {
 			return err
