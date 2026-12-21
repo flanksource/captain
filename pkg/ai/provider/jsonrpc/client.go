@@ -16,9 +16,8 @@ import (
 // stopped (process exit, EOF, or Close).
 var ErrClosed = errors.New("jsonrpc: client closed")
 
-// maxLineBytes bounds a single JSON-RPC frame. Matches the codex_cli scanner
-// limit; agent tool payloads (large diffs, file contents) can be sizeable.
-const maxLineBytes = 4 * 1024 * 1024
+// MaxFrameBytes bounds one line from the Codex and Claude transports.
+const MaxFrameBytes = 10 << 20
 
 // Client speaks newline-delimited JSON-RPC 2.0 over a child's stdin/stdout.
 // A single Run goroutine owns the read side; Call/Notify are safe for concurrent
@@ -35,6 +34,7 @@ type Client struct {
 
 	closeOnce sync.Once
 	closed    chan struct{}
+	closeErr  error // published by closing closed
 }
 
 // New builds a client over the given stdin (writer) and stdout (reader) of a
@@ -61,7 +61,7 @@ func (c *Client) Run(ctx context.Context) error {
 	scanErr := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(c.r)
-		scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
+		scanner.Buffer(make([]byte, 64*1024), MaxFrameBytes)
 		for scanner.Scan() {
 			// Copy: scanner reuses its buffer between Scan calls.
 			b := append([]byte(nil), scanner.Bytes()...)
@@ -79,6 +79,12 @@ func (c *Client) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-scanErr:
+			if errors.Is(err, bufio.ErrTooLong) {
+				err = fmt.Errorf("JSON-RPC frame exceeds the %d MiB limit: %w", MaxFrameBytes>>20, err)
+			}
+			if err != nil {
+				c.closeWithError(fmt.Errorf("%w: %w", ErrClosed, err))
+			}
 			return err
 		case line := <-lines:
 			c.dispatch(line)
@@ -161,7 +167,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-c.closed:
-		return nil, ErrClosed
+		return nil, c.closeErr
 	}
 }
 
@@ -177,8 +183,15 @@ func (c *Client) Notify(method string, params any) error {
 // Close stops the client and unblocks any pending Call with ErrClosed. It is
 // idempotent and safe to call from any goroutine.
 func (c *Client) Close() error {
-	c.closeOnce.Do(func() { close(c.closed) })
+	c.closeWithError(ErrClosed)
 	return nil
+}
+
+func (c *Client) closeWithError(err error) {
+	c.closeOnce.Do(func() {
+		c.closeErr = err
+		close(c.closed)
+	})
 }
 
 func (c *Client) encodeParams(f *Frame, params any) error {
@@ -196,7 +209,7 @@ func (c *Client) encodeParams(f *Frame, params any) error {
 func (c *Client) write(f Frame) error {
 	select {
 	case <-c.closed:
-		return ErrClosed
+		return c.closeErr
 	default:
 	}
 	if !c.omitVersion {

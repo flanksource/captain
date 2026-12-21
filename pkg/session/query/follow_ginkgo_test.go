@@ -102,6 +102,21 @@ var _ = Describe("Follow", Ordered, func() {
 		Expect(err).To(MatchError(ErrTranscriptCursorExpired))
 	})
 
+	It("resumes a terminal session from the checkpoint its read returned", func(ctx SpecContext) {
+		ended := newSession(ctx)
+		putMessage(ctx, ended.ID, "m1", "final answer", false)
+		setLifecycle(ctx, ended.ID, database.SessionLifecycleFailed)
+
+		cursor, finish, err := TranscriptCheckpoint(ctx, db, ended.ID.String())
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+
+		events, err := Follow(ctx, db, ended.ID.String(), FollowOptions{Cursor: cursor})
+		Expect(err).NotTo(HaveOccurred(), "a cursor the read just issued must resume, not expire")
+		Expect(withoutFacets(nextState(events)).LifecycleStatus).To(Equal("failed"))
+		Eventually(events, followWait).Should(BeClosed())
+	})
+
 	It("emits only changes without replay, a state frame per revision, and closes on terminal", func(ctx SpecContext) {
 		followed := newSession(ctx)
 		putMessage(ctx, followed.ID, "old", "already seen", false)

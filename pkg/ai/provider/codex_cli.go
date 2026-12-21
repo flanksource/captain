@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	history "github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/ai/observation"
+	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/commons-db/shell"
@@ -106,7 +107,7 @@ func (c *CodexCLI) ExecuteStream(ctx context.Context, req ai.Request) (<-chan ai
 		defer closeSandbox()
 		defer func() { _ = stdout.Close() }()
 		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 1024*1024), 10*1024*1024)
+		scanner.Buffer(make([]byte, 1024*1024), jsonrpc.MaxFrameBytes)
 		state := codexCLIState{model: c.model, cwd: req.Cwd(), pending: map[string]history.CodexEvent{}}
 		for scanner.Scan() {
 			for _, ev := range state.mapLine(scanner.Bytes()) {

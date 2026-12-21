@@ -113,7 +113,9 @@ func (h *followHub) releaseThread(key threadKey, active *activeThread) {
 	if last {
 		<-active.done
 		h.threadsMu.Lock()
-		if active.err != nil || active.terminal {
+		// A terminal transcript no longer changes, so its follower stays retained
+		// like a live one: the cursor a read just issued from it must resume.
+		if active.err != nil {
 			if err := h.recent.Del(context.Background(), key.cacheKey()); err != nil {
 				logger.Warnf("drop expired Captain session %s transcript cursor: %v", key.id, err)
 			}

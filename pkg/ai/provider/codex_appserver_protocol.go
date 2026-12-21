@@ -464,7 +464,8 @@ func buildResumeParams(req ai.Request, callerTools *api.CallerToolEndpoint) (map
 	// Unlike thread/start, Codex's versioned thread/resume schema does not expose
 	// experimentalRawEvents. A cold-resumed thread therefore uses the ordinary
 	// command-output fallback until Codex adds that protocol capability.
-	p := map[string]any{"threadId": req.SessionID}
+	// The caller only needs the thread ID. Returning the full history can exceed the RPC frame limit.
+	p := map[string]any{"threadId": req.SessionID, "excludeTurns": true}
 	if req.Memory.SkipMemory || req.Memory.Bare || req.Permissions.HasPreset(api.PresetBare) || req.Permissions.EffectiveAccess().ReadOnly() {
 		_, path, err := history.FindCodexRollout(history.CodexRolloutQuery{SessionID: req.SessionID})
 		if err != nil {

@@ -111,8 +111,7 @@ interface InitializeParams {
   // loads every ambient server: .mcp.json, user settings, plugins.
   strictMcpConfig?: boolean;
   callerToolUseIDKey?: string;
-  // guardGitCommits blocks the agent's own git add/commit; captain sets it only
-  // when it (or its host) owns the run's commits.
+  // Managed commits block git commit and require explicit permission for git add.
   guardGitCommits?: boolean;
   // env holds variables Claude Code starts with on top of the bridge's own,
   // such as API_TIMEOUT_MS from the run's budget.requestTimeout.
@@ -190,7 +189,7 @@ function buildOptions(params: InitializeParams): Options {
     strictMcpConfig: params.strictMcpConfig || undefined,
     stderr: (data: string) => process.stderr.write(data),
     hooks: {
-      PreToolUse: preToolUseGuards(params.guardGitCommits === true),
+      PreToolUse: preToolUseGuards(params.guardGitCommits === true, params.allowedTools),
     },
   };
 
