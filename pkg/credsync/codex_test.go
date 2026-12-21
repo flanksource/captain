@@ -26,13 +26,27 @@ var _ = Describe("Secret-managed Codex sessions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return secret
 	}
-	It("creates a marked Secret on login and never overwrites another login", func(ctx SpecContext) {
+	It("creates a marked Secret and renews the same login", func(ctx SpecContext) {
 		auth.Name = "fresh"
-		Expect(auth.CreateLogin(ctx, []byte(original))).To(Succeed())
+		Expect(auth.SaveLogin(ctx, []byte(original))).To(Succeed())
 		Expect(read(ctx).Annotations).To(Equal(map[string]string{marker: "auth.json"}))
-		Expect(auth.CreateLogin(ctx, []byte(rotated))).To(HaveOccurred())
+		Expect(auth.SaveLogin(ctx, []byte(rotated))).To(Succeed())
+		Expect(read(ctx).Data["auth.json"]).To(Equal([]byte(rotated)))
+		account, access, err := auth.Inspect(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(account).To(Equal("alice"))
+		Expect(access).To(Equal("second"))
+	})
+	It("only renews a matching, idle login and preserves unrelated fields", func(ctx SpecContext) {
+		Expect(auth.SaveLogin(ctx, bytes.ReplaceAll([]byte(original), []byte("alice"), []byte("bob")))).To(HaveOccurred())
+		session, err := auth.Acquire(ctx, "busy")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(auth.SaveLogin(ctx, []byte(rotated))).To(MatchError(ContainSubstring("in use")))
+		Expect(session.Finish(ctx, nil)).To(Succeed())
 		Expect(read(ctx).Data["auth.json"]).To(Equal([]byte(original)))
-		Expect(auth.Check(ctx)).To(Succeed())
+		Expect(auth.SaveLogin(ctx, []byte(rotated))).To(Succeed())
+		Expect(read(ctx).Data["other"]).To(Equal([]byte("keep")))
+		Expect(read(ctx).Annotations["keep"]).To(Equal("yes"))
 	})
 	It("requires setup before use and respects revocation during a run", func(ctx SpecContext) {
 		s, err := auth.Acquire(ctx, "one")
@@ -44,7 +58,8 @@ var _ = Describe("Secret-managed Codex sessions", func() {
 		Expect(s.Finish(ctx, []byte(rotated))).To(MatchError(ContainSubstring(marker)))
 		Expect(read(ctx).Data["auth.json"]).To(Equal([]byte(original)))
 		Expect(read(ctx).Annotations).To(Equal(map[string]string{"keep": "yes"}))
-		Expect(auth.Check(ctx)).To(MatchError(ContainSubstring(marker)))
+		_, _, err = auth.Inspect(ctx)
+		Expect(err).To(MatchError(ContainSubstring(marker)))
 		_, err = auth.Acquire(ctx, "two")
 		Expect(err).To(MatchError(ContainSubstring(marker)))
 		Expect(auth.EnableWriteBack(ctx)).To(Succeed())

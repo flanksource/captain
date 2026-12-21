@@ -52,5 +52,5 @@ func loginCodex(ctx context.Context, auth credsync.CodexAuth) (err error) {
 	if err != nil {
 		return fmt.Errorf("read new Codex login: %w", err)
 	}
-	return auth.CreateLogin(ctx, data)
+	return auth.SaveLogin(ctx, data)
 }

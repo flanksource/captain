@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -59,20 +60,33 @@ func (o *options) configureCodex(in backendOptions) error {
 }
 
 func (s codexSecret) auth() (credsync.CodexAuth, error) {
+	secrets, err := secretClient(s.context, s.namespace)
+	if err != nil {
+		return credsync.CodexAuth{}, err
+	}
+	return credsync.CodexAuth{Secrets: secrets, Name: s.name}, nil
+}
+
+func secretClient(cluster, namespace string) (core.SecretInterface, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
 	cfg, err := rules.Load()
 	if err != nil {
-		return credsync.CodexAuth{}, err
+		return nil, err
 	}
-	config, err := clientcmd.NewNonInteractiveClientConfig(*cfg, s.context, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
+	config, err := clientcmd.NewNonInteractiveClientConfig(*cfg, cluster, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
 	if err != nil {
-		return credsync.CodexAuth{}, fmt.Errorf("load Codex Secret context %q: %w", s.context, err)
+		return nil, fmt.Errorf("load Secret context %q: %w", cluster, err)
+	}
+	// Give Secret requests their own client-go transport even on clusters without custom TLS.
+	// The CLI's shared transport records URLs and response bodies in logs and HAR files.
+	if config.Proxy == nil {
+		config.Proxy = http.ProxyFromEnvironment
 	}
 	client, err := core.NewForConfig(config)
 	if err != nil {
-		return credsync.CodexAuth{}, err
+		return nil, err
 	}
-	return credsync.CodexAuth{Secrets: client.Secrets(s.namespace), Name: s.name}, nil
+	return client.Secrets(namespace), nil
 }
 
 func installCodexAuth(ctx context.Context, env *substrate.Env, auth credsync.CodexAuth) (func() error, error) {
