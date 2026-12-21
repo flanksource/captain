@@ -70,7 +70,10 @@ func environment() error {
 	if err := checkOutWorkspace(context.Background(), dir, filepath.Join(dir, "src"), task.Ref); err != nil {
 		return err
 	}
-	serve := remoterun.Stdio(os.Stdout, os.Stdin)
+	serve, err := remoterun.Outbox(filepath.Join(dir, OutboxDir), os.Stdout, os.Stdin)
+	if err != nil {
+		return err
+	}
 	spec := task.Job.Input(filepath.Join(RunDir, "src")).Resolved.Spec
 	if spec.Sandbox == nil || spec.Sandbox.Mode != api.SandboxOff || spec.Sandbox.Within != api.SandboxSubstrate || spec.Sandbox.Backend != "" {
 		return fmt.Errorf("the environment is the run's boundary, so the run in it is unsandboxed within substrate, but its sandbox is %+v", spec.Sandbox)

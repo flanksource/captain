@@ -24,17 +24,21 @@ import (
 type HostFor func(job remoterun.Job, src string, call remoterun.HostCall) (remoterun.Host, error)
 
 // RunTask runs the task in dir, the run's directory, with out and in as its channel to the
-// caller. It checks the task's workspace out in dir/src, or prepares the checkout the environment
-// already holds when the task names one, runs the job there with what hostFor
-// adds, commits what the run left uncommitted, bundles what the run committed into
-// CommitsBundle, and sends the run's result last. A run that can't start sends why as its result.
+// caller: its messages go to the outbox in dir/OutboxDir, which out notes. It checks the task's
+// workspace out in dir/src, or prepares the checkout the environment already holds when the task
+// names one, runs the job there with what hostFor adds, commits what the run left uncommitted,
+// bundles what the run committed into CommitsBundle, and sends the run's result last. A run that
+// can't start sends why as its result; one that can't make its outbox sends why on out itself.
 // RunTask returns the run's error, after sending it.
 func RunTask(ctx context.Context, dir string, out io.Writer, in io.Reader, hostFor HostFor) error {
-	serve := remoterun.Stdio(out, in)
 	// Git runs in the checkout, so the run's directory must not be relative to where this runs.
 	dir, err := filepath.Abs(dir)
+	var serve remoterun.Serve
+	if err == nil {
+		serve, err = remoterun.Outbox(filepath.Join(dir, OutboxDir), out, in)
+	}
 	if err != nil {
-		return errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+		return errors.Join(err, remoterun.Stdio(out, in).Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
 	task, src, host, err := prepareTask(ctx, dir, hostFor, serve.HostCall)
 	if err != nil {

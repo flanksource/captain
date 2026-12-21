@@ -108,11 +108,15 @@ func runTask(t *testing.T, dir string) (promptrun.Result, []api.Spec, error, err
 		ran <- runSubstrateTask(ctx, dir, stdoutW, stdinR)
 		_ = stdoutW.Close()
 	}()
+	// The caller reads the run's messages from its outbox, by the segments its output notes.
+	read := func(_ context.Context, path string) (io.ReadCloser, error) { return os.Open(path) }
+	messages := remoterun.Messages(ctx, stdoutR, filepath.Join(dir, substraterun.OutboxDir), read, 64<<20)
+	defer messages.Close()
 	var started []api.Spec
 	result, err := remoterun.Relay(ctx, promptrun.Input{}, func(spec api.Spec) error {
 		started = append(started, spec)
 		return nil
-	}, nil, stdoutR, stdinW)
+	}, nil, messages, stdinW)
 	_ = stdinW.Close()
 	return result, started, err, <-ran
 }
