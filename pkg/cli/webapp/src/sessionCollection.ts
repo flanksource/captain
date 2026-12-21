@@ -17,14 +17,32 @@ export function sessionResultCollection(
   if (!rootID) return undefined;
   const sessions = result.sessions.map(sessionCollectionItem);
   if (!sessions.some((item) => item.id === rootID)) return undefined;
+  const guardians = new Set(
+    result.sessions.filter(isCodexGuardianSession).map((item) => item.captainId),
+  );
   return {
     kind: "session-collection",
     id: rootID,
     currentSessionId: rootID,
-    defaultSelectedSessionIds: directChildIDs(sessions, rootID),
+    // An empty default falls back to the root session's own turns.
+    defaultSelectedSessionIds: directChildIDs(sessions, rootID).filter(
+      (id) => !guardians.has(id),
+    ),
     sessions,
   };
 }
+
+// Codex approval reviews run as guardian subagents: they record the
+// codex-auto-review model, or only the "Guardian review" title before a turn lands.
+function isCodexGuardianSession({ summary }: SessionGetItem) {
+  return (
+    summary.source === "codex" &&
+    (summary.model === CODEX_AUTO_REVIEW_MODEL ||
+      summary.title === "Guardian review")
+  );
+}
+
+const CODEX_AUTO_REVIEW_MODEL = "codex-auto-review";
 
 export function batchSessionCollection(
   handle: PromptBatchHandle,
