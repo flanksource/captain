@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/flanksource/captain/pkg/ai/agent/verify"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons/logger"
@@ -115,6 +116,7 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 	messages := json.NewDecoder(out)
 	replies := &replier{out: json.NewEncoder(input)}
 	var calls sync.WaitGroup
+	var spec *api.Spec
 	defer calls.Wait()
 	for {
 		var message Message
@@ -126,16 +128,25 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 		}
 		switch message.Kind {
 		case KindStarted:
-			var spec api.Spec
-			if message.Spec != nil {
-				spec = *message.Spec
+			spec = message.Spec
+			if spec == nil {
+				return promptrun.Result{}, errors.New("relocated run started without a spec")
 			}
-			if err := started(spec); err != nil {
+			if err := started(*spec); err != nil {
 				return promptrun.Result{}, fmt.Errorf("the relocated run started, but its start couldn't be recorded: %w", err)
 			}
 		case KindEvent:
 			if in.OnEvent != nil {
-				in.OnEvent(message.Iteration, message.DecodedEvent())
+				event := message.DecodedEvent()
+				if event.Kind == api.EventTurnStart {
+					if spec == nil {
+						return promptrun.Result{}, errors.New("relocated run sent turn_start before its start spec")
+					}
+					event.Raw = &api.TurnStart{
+						Iteration: message.Iteration, MaxIterations: verify.MaxIterationsForWorkflow(spec.Workflow), Request: *spec,
+					}
+				}
+				in.OnEvent(message.Iteration, event)
 			}
 		case KindProgress:
 			if in.Verify.Progress != nil && message.Progress != nil {

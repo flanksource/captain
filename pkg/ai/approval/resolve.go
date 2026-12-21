@@ -5,14 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/captain/pkg/runowner"
 	"github.com/google/uuid"
 )
 
 // ErrInvalidResolution reports a decision that cannot be recorded as asked.
 var ErrInvalidResolution = errors.New("invalid approval resolution")
+
+// ErrRunOrphaned reports an answer to a request whose run was held by a driver
+// that has exited: no broker is left to hand the agent the answer.
+var ErrRunOrphaned = errors.New("the run waiting on this approval lost its driver")
 
 // ResolveInput is one person's answer to one durable tool approval.
 type ResolveInput struct {
@@ -73,11 +79,41 @@ func Resolve(ctx context.Context, db *database.DB, input ResolveInput) (*databas
 	if err := input.decision().Validate(request); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidResolution, err)
 	}
+	if err := refuseOrphaned(ctx, db, row); err != nil {
+		return nil, err
+	}
 	return db.ResolveToolApprovalRequest(ctx, database.ResolveToolApprovalRequestInput{
 		SessionID: sessionID, RequestID: input.RequestID, ExpectedTurnID: input.ExpectedTurnID, Approved: input.Approved,
 		UpdatedInput: input.UpdatedInput, ResolvedBy: input.ResolvedBy, Reason: input.Reason,
 		Interrupt: input.Interrupt, Scope: input.Scope, Grants: input.Grants,
 	})
+}
+
+// refuseOrphaned reclaims the run holding row when its driver is gone, which
+// cancels row with it, and refuses the answer: recorded, it would read as
+// approved while the agent waits forever on a broker that no longer exists.
+// Like the orphan sweep, it judges without a lock first, so answering a run
+// whose driver is plainly running never locks the run.
+func refuseOrphaned(ctx context.Context, db *database.DB, row *database.TurnRequest) error {
+	if row.PromptRunID == nil {
+		return nil
+	}
+	held, err := db.GetPromptRunHeldOnApproval(ctx, *row.PromptRunID)
+	if err != nil || held == nil {
+		return err
+	}
+	if alive, _ := runowner.Judge(time.Now())(*held); alive {
+		return nil
+	}
+	reclaimed, err := runowner.Reclaim(ctx, db, *row.PromptRunID)
+	if err != nil {
+		return fmt.Errorf("check the driver of prompt run %s: %w", *row.PromptRunID, err)
+	}
+	if reclaimed == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: prompt run %s was cancelled (%s), and its pending requests with it; run it again",
+		ErrRunOrphaned, reclaimed.ID, reclaimed.Error)
 }
 
 func (input ResolveInput) validate() error {

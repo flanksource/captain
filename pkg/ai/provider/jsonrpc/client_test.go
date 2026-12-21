@@ -22,7 +22,7 @@ func pipePair(t *testing.T, h Handlers) (c *Client, peerIn *bufio.Scanner, peerO
 
 	c = New(cw, sr, false, h)
 	scanner := bufio.NewScanner(cr)
-	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
+	scanner.Buffer(make([]byte, 64*1024), MaxFrameBytes)
 	return c, scanner, sw
 }
 

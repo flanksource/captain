@@ -1,6 +1,7 @@
 package promptrun_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"time"
@@ -8,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/captain/pkg/ai/approval"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
@@ -155,6 +157,118 @@ var _ = Describe("reclaiming a run whose driver is gone", func() {
 
 		Expect(err).To(MatchError(database.ErrPromptRunConflict))
 		Expect(reload(ctx, parked).State).To(Equal(database.PromptRunStateWaiting))
+	})
+
+	// holdOnApproval parks run on a pending tool approval as the approval broker
+	// in its driver does, and returns the approval.
+	holdOnApproval := func(ctx SpecContext, run *database.PromptRun) *database.TurnRequest {
+		GinkgoHelper()
+		request, err := db.CreateToolApprovalRequest(ctx, database.CreateToolApprovalRequestInput{
+			SessionID: run.SessionID, PromptRunID: run.ID, ToolCallID: "call-" + uuid.NewString(), Tool: "Bash",
+			Input: map[string]any{"command": "git stash drop stash@{0}"}, ExpiresAt: time.Now().Add(time.Hour),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, moved, err := db.HoldPromptRunForApprovals(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(moved).To(BeTrue())
+		return request
+	}
+	requestState := func(ctx SpecContext, request *database.TurnRequest) database.TurnRequestState {
+		GinkgoHelper()
+		stored, err := db.GetTurnRequest(ctx, request.ID)
+		Expect(err).NotTo(HaveOccurred())
+		return stored.State
+	}
+
+	// The broker answering a held run's approval lives in its driver: once that
+	// process is gone, nothing will ever hand the agent an answer.
+	It("reclaims a run held on an approval once its driver is gone, so the session can be resumed", func(ctx SpecContext) {
+		orphan, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		request := holdOnApproval(ctx, orphan)
+		dead := exitedDriver()
+		driveBy(ctx, orphan, dead)
+
+		resumed, err := admit(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resumed.SessionID).To(Equal(orphan.SessionID))
+		reclaimed := reload(ctx, orphan)
+		Expect(reclaimed.State).To(Equal(database.PromptRunStateCancelled))
+		Expect(reclaimed.Error).To(Equal("reclaimed: driver " + dead.Describe() + " has exited"))
+		Expect(requestState(ctx, request)).To(Equal(database.TurnRequestStateCancelled))
+	})
+
+	It("sweeps a run held on an approval whose driver is gone", func(ctx SpecContext) {
+		orphan, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		request := holdOnApproval(ctx, orphan)
+		driveBy(ctx, orphan, exitedDriver())
+		sessions = hostTree()
+		live, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		liveRequest := holdOnApproval(ctx, live)
+
+		reclaimed, err := runowner.ReclaimOrphans(ctx, db)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reclaimed).To(Equal(1))
+		Expect(reload(ctx, orphan).State).To(Equal(database.PromptRunStateCancelled))
+		Expect(requestState(ctx, request)).To(Equal(database.TurnRequestStateCancelled))
+		Expect(reload(ctx, live).State).To(Equal(database.PromptRunStateWaiting))
+		Expect(requestState(ctx, liveRequest)).To(Equal(database.TurnRequestStatePending))
+	})
+
+	It("never reclaims a held run parked on a durable checkpoint, which any process can resume", func(ctx SpecContext) {
+		parked, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		request := holdOnApproval(ctx, parked)
+		parked = reload(ctx, parked)
+		_, err = db.UpdatePromptRun(ctx, database.UpdatePromptRunInput{
+			ID: parked.ID, ExpectedVersion: parked.Version,
+			ApprovalState: &api.ToolApprovalState{
+				Messages: []api.Message{{Role: api.RoleAssistant, Parts: []api.Part{{
+					Type: api.PartToolRequest, ToolRequest: &api.ToolRequest{ToolCallID: "call-1", Name: "Bash", Input: json.RawMessage(`{}`)},
+				}}}},
+				Calls: []api.ToolApprovalCall{{Request: api.ToolApprovalRequest{ToolCallID: "call-1", Tool: "Bash", Input: json.RawMessage(`{}`)}}},
+			},
+			ProviderCheckpoint: &database.PromptRunCheckpoint{Codec: "test-provider", Version: 1, Payload: []byte("checkpoint")},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		driveBy(ctx, parked, exitedDriver())
+
+		reclaimed, err := runowner.ReclaimOrphans(ctx, db)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reclaimed).To(BeZero())
+		Expect(reload(ctx, parked).State).To(Equal(database.PromptRunStateWaiting))
+		Expect(requestState(ctx, request)).To(Equal(database.TurnRequestStatePending))
+	})
+
+	It("refuses an answer the held run's exited driver can never deliver, cancelling the run", func(ctx SpecContext) {
+		orphan, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		request := holdOnApproval(ctx, orphan)
+		dead := exitedDriver()
+		driveBy(ctx, orphan, dead)
+
+		_, err = approval.Resolve(ctx, db, approval.ResolveInput{RequestID: request.ID, Approved: true, ResolvedBy: "test"})
+
+		Expect(err).To(MatchError(approval.ErrRunOrphaned))
+		Expect(err).To(MatchError(ContainSubstring("driver " + dead.Describe() + " has exited")))
+		Expect(reload(ctx, orphan).State).To(Equal(database.PromptRunStateCancelled))
+		Expect(requestState(ctx, request)).To(Equal(database.TurnRequestStateCancelled))
+	})
+
+	It("records an answer while the driver holding the run is running", func(ctx SpecContext) {
+		live, err := admit(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		request := holdOnApproval(ctx, live)
+
+		resolved, err := approval.Resolve(ctx, db, approval.ResolveInput{RequestID: request.ID, Approved: true, ResolvedBy: "test"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.State).To(Equal(database.TurnRequestStateApproved))
 	})
 
 	It("sweeps every orphaned run and leaves driven ones alone", func(ctx SpecContext) {
