@@ -34,9 +34,11 @@ import (
 )
 
 // The run's directory in its environment, and what the two sides of the run leave in it. The
-// environment's program runs in RunDir, so the other paths are relative to it.
+// environment's program runs in RunDir, so the other paths are relative to it. RunDir is on the
+// environment's disk: /tmp may be a tmpfs, which a checkout would fill the environment's memory
+// with.
 const (
-	RunDir = "/tmp/captain-run"
+	RunDir = "/var/tmp/captain-run"
 	// TaskFile holds the Task.
 	TaskFile = "task.json"
 	// WorkspaceBundle carries the caller's checkout, uncommitted work included, as Task.Ref.
