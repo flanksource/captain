@@ -20,14 +20,21 @@ import (
 // Stdio is the environment's side of the channel: it sends messages on out, the process's
 // stdout, and reads the caller's replies from in, its stdin.
 func Stdio(out io.Writer, in io.Reader) Serve {
-	s := &stdio{out: json.NewEncoder(out), pending: map[string]chan Reply{}}
+	encoder := json.NewEncoder(out)
+	return serveWith(func(message Message) error { return encoder.Encode(message) }, in)
+}
+
+// serveWith is the environment's side of a channel that sends messages with write, one at a time,
+// and reads the caller's replies from in, its stdin.
+func serveWith(write func(Message) error, in io.Reader) Serve {
+	s := &stdio{write: write, pending: map[string]chan Reply{}}
 	go s.read(json.NewDecoder(in))
 	return Serve{Send: s.send, Call: s.call}
 }
 
 type stdio struct {
 	sending sync.Mutex
-	out     *json.Encoder
+	write   func(Message) error
 
 	mu      sync.Mutex
 	pending map[string]chan Reply
@@ -38,7 +45,7 @@ type stdio struct {
 func (s *stdio) send(message Message) error {
 	s.sending.Lock()
 	defer s.sending.Unlock()
-	return s.out.Encode(message)
+	return s.write(message)
 }
 
 // call sends message as a call and waits for its reply.
