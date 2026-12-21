@@ -25,8 +25,8 @@ func Reclaim(ctx context.Context, db *database.DB, runID uuid.UUID) (*database.P
 	return run, nil
 }
 
-// ReclaimOrphans reclaims every pending or running run whose driver is gone,
-// and reports how many it reclaimed. Each run is judged again under its row
+// ReclaimOrphans reclaims every pending, running or approval-held run whose
+// driver is gone, and reports how many it reclaimed. Each run is judged again under its row
 // lock before it is cancelled; the unlocked first pass only spares the runs
 // that are plainly driven from being locked at all.
 func ReclaimOrphans(ctx context.Context, db *database.DB) (int, error) {

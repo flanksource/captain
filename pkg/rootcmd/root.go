@@ -277,7 +277,7 @@ func New(info BuildInfo) *cobra.Command {
 		clicky.AddNamedCommand("list", substrateCmd, cli.SubstrateListOptions{}, cli.RunSubstrateList).Short =
 			"List substrate backends configured in ~/.captain.yaml without contacting their clusters"
 		clicky.AddNamedCommandWithContext("doctor", substrateCmd, cli.SubstrateDoctorOptions{}, cli.RunSubstrateDoctor).Short =
-			"Check saved credentials, API connectivity and actor template access without changing the backend"
+			"Check credentials, provider models, usage limits, connectivity and actor template access"
 		substrateRunTask := clicky.AddNamedCommandWithContext("run-task", substrateCmd, cli.SubstrateRunTaskOptions{}, cli.RunSubstrateRunTask)
 		substrateRunTask.Short = "Internal: run a substrate run's task in its environment and relay it on stdout"
 		substrateRunTask.Hidden = true
