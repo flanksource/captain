@@ -285,7 +285,9 @@ func generatedModelFromModelsDev(provider, id string, model modelsDevModel, expl
 	if !supportedFamily(identity) {
 		return generatedModel{}, false
 	}
-	label := strings.TrimSpace(model.Name)
+	// models.dev marks an undated alias "(latest)" on release, which goes stale once a newer
+	// version ships.
+	label := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(model.Name), "(latest)"))
 	if label == "" {
 		label = titleModelID(id)
 	}

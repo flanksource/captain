@@ -1,6 +1,9 @@
 package registry
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestEmbeddedRegistryLoads guards the go:embed + JSON parse path: the generated
 // models.json must load into a non-empty slice whose every entry is well-formed
@@ -80,6 +83,16 @@ func TestRegistryDataCarriesAliasesAndSuccessors(t *testing.T) {
 		}
 		if m.SupersededBy != "claude-sonnet-4-6" {
 			t.Errorf("%q supersededBy = %q, want claude-sonnet-4-6", retired, m.SupersededBy)
+		}
+	}
+}
+
+// TestNoLabelClaimsToBeTheLatest guards models.json: "(latest)" in a label goes stale once a newer
+// version ships, as it did for Claude Opus, Sonnet and Haiku 4.5.
+func TestNoLabelClaimsToBeTheLatest(t *testing.T) {
+	for _, m := range knownModels {
+		if strings.Contains(strings.ToLower(m.Label), "(latest)") {
+			t.Errorf("%s is labelled %q", m.ID, m.Label)
 		}
 	}
 }
