@@ -136,6 +136,8 @@ type Message struct {
 	// something of the host's own, by name, with data only the host reads.
 	Name string          `json:"name,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`
+	// Seq is the outbox segment a segment notice names.
+	Seq int `json:"seq,omitempty"`
 }
 
 // Transcript is a transcript file whole, as the caller seeds a resumed session with.
