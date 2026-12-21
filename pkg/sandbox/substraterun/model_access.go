@@ -49,7 +49,7 @@ func checkModelAccess(o options, record func(string, string, error)) {
 	if len(models) == 0 {
 		record("Model credentials", "", fmt.Errorf("no model credential configured; use configure --model-only -i"))
 	} else {
-		record("Model credentials", strings.Join(models, ", ")+" (references only)", validateReferences(o))
+		record("Model credentials", strings.Join(models, ", "), validateReferences(o))
 	}
 	if len(o.egress.Credentials) > 0 || o.client.TrustBundle != "" {
 		if o.client.TrustBundle == "" {

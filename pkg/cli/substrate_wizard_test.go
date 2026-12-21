@@ -359,6 +359,8 @@ var _ = Describe("substrate configure wizard", func() {
 				Expect(form.Title).To(Equal("Model access for demo"))
 				Expect(schema.Properties).To(HaveKey("anthropic-api-key-uri"))
 				Expect(schema.Properties).To(HaveKey("anthropic-oauth-token-uri"))
+				Expect(schema.Properties).To(HaveKey("claude-setup-token"))
+				Expect(form.Default["claude-setup-token"]).To(Equal(""))
 				Expect(schema.Properties).To(HaveKey("openai-api-key-uri"))
 				return map[string]any{"anthropic-api-key-uri": "ate-secret://example/claude/key", "egress": "registry.example.com"}, nil
 			}

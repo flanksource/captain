@@ -47,7 +47,7 @@ var _ = Describe("substrate doctor diagnostics", func() {
 				"clientCert": filepath.Join(dir, "missing.crt"), "clientKey": filepath.Join(dir, "missing.key"), "tokenFile": path,
 			}},
 		}}
-		checks, err := Doctor(ctx, defaults, "demo")
+		checks, err := Doctor(ctx, defaults, DoctorOptions{Backend: "demo"})
 		Expect(err).To(MatchError(ContainSubstring("captain substrate configure")))
 		Expect(checks).To(ContainElements(
 			MatchFields(IgnoreExtras, Fields{"Check": Equal("Client certificate"), "Status": Equal("failed"), "Detail": ContainSubstring("missing.crt")}),
@@ -60,7 +60,7 @@ var _ = Describe("substrate doctor diagnostics", func() {
 
 	DescribeTable("rejects invalid selections", func(ctx SpecContext, name, message string) {
 		defaults := captainconfig.SandboxDefaults{Backends: map[string]captainconfig.SandboxBackend{"local": {Kind: "docker"}}}
-		_, err := Doctor(ctx, defaults, name)
+		_, err := Doctor(ctx, defaults, DoctorOptions{Backend: name})
 		Expect(err).To(MatchError(ContainSubstring(message)))
 	}, Entry("no configured substrate", "", "no substrate backends"),
 		Entry("unknown backend", "missing", "unknown backend"),

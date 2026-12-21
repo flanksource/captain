@@ -7,15 +7,18 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/substrate"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Cluster is what a substrate backend's cluster holds: its atespace's templates, the environments
 // in the atespace, and the workers environments run on.
 type Cluster struct {
-	Atespace     string             `json:"atespace"`
-	Templates    []ClusterTemplate  `json:"templates"`
-	Environments []substrate.Actor  `json:"environments"`
-	Workers      []substrate.Worker `json:"workers"`
+	Atespace          string             `json:"atespace"`
+	Templates         []ClusterTemplate  `json:"templates"`
+	Environments      []substrate.Actor  `json:"environments"`
+	Workers           []substrate.Worker `json:"workers"`
+	WorkersRestricted bool               `json:"workersRestricted,omitempty"`
 }
 
 // ClusterTemplate is a template of the atespace, and the CPU and memory its environments boot
@@ -46,10 +49,12 @@ func InspectBackend(ctx context.Context, cfg api.SandboxConfig) (Cluster, error)
 		return Cluster{}, err
 	}
 	workers, err := client.ListWorkers(ctx)
-	if err != nil {
+	if err != nil && status.Code(err) != codes.PermissionDenied {
 		return Cluster{}, err
 	}
-	cluster := Cluster{Atespace: options.Atespace, Environments: environments, Workers: workers}
+	cluster := Cluster{
+		Atespace: options.Atespace, Environments: environments, Workers: workers, WorkersRestricted: err != nil,
+	}
 	for _, template := range templates {
 		cluster.Templates = append(cluster.Templates, ClusterTemplate{
 			Name: template.Name, CPUMillicores: template.Size.CPUMillicores, MemoryBytes: template.Size.MemoryBytes,

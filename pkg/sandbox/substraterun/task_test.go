@@ -69,6 +69,7 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 
 	spec := api.Spec{Model: api.Model{Name: "claude-sonnet-5", Provider: api.Anthropic, Mode: api.ModeAgent}, Prompt: api.Prompt{User: "fix the build"}}
 	spec.SetCwd(repo)
+	spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
 	job := remoterun.JobFor(promptrun.Input{Resolved: api.ResolvedSpec{Spec: spec}, Timeout: time.Minute}, json.RawMessage(`{"file":"hosted.txt"}`))
 	job.Root = repo
 	task, err := json.Marshal(Task{Job: job, Ref: ref})
@@ -78,6 +79,7 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 	var checkout string
 	hostFor := func(job remoterun.Job, src string, call remoterun.HostCall) (remoterun.Host, error) {
 		checkout = src
+		assert.Equal(t, &api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}, job.Resolved.Spec.Sandbox)
 		answer, err := call("greet", json.RawMessage(`"the environment"`))
 		if err != nil {
 			return remoterun.Host{}, err

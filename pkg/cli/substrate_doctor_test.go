@@ -75,6 +75,7 @@ var _ = Describe("substrate doctor", func() {
 		Expect(checks).To(ContainElements(
 			HaveKeyWithValue("check", "Environment API"), HaveKeyWithValue("check", "Actor template"),
 			HaveKeyWithValue("check", "Model credentials"), HaveKeyWithValue("check", "Trust bundle"),
+			And(HaveKeyWithValue("check", "Claude token"), HaveKeyWithValue("detail", ContainSubstring("API key"))),
 			And(HaveKeyWithValue("check", "Egress"), HaveKeyWithValue("detail", ContainSubstring("api.anthropic.com"))),
 		))
 		Expect(out).NotTo(ContainSubstring("private-ref"))
@@ -112,15 +113,27 @@ var _ = Describe("substrate doctor", func() {
 		var mu sync.Mutex
 		seed := []byte(`{"tokens":{"access_token":"first","refresh_token":"private-refresh","id_token":"id","account_id":"team"}}`)
 		secret := &v1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "private", Name: "session"}, Data: map[string][]byte{"auth.json": seed}}
+		if login {
+			secret = nil
+		}
 		kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
 			mu.Lock()
 			defer mu.Unlock()
+			if r.URL.Path == "/api/v1/namespaces/demo/secrets/private-ref" {
+				Expect(r.Method).To(Equal(http.MethodGet))
+				http.Error(w, "private-ref", http.StatusForbidden)
+				return
+			}
 			if r.Method == http.MethodPost {
 				Expect(login).To(BeTrue())
 				Expect(r.URL.Path).To(Equal("/api/v1/namespaces/private/secrets"))
 			} else {
 				Expect(r.URL.Path).To(Equal("/api/v1/namespaces/private/secrets/session"))
+			}
+			if r.Method == http.MethodGet && secret == nil {
+				http.NotFound(w, r)
+				return
 			}
 			if r.Method == http.MethodPut || r.Method == http.MethodPost {
 				body, err := io.ReadAll(r.Body)
@@ -160,6 +173,8 @@ var _ = Describe("substrate doctor", func() {
 		out, stderr, err := run(ctx, "substrate", "doctor", "--backend-name", "demo", "--json")
 		Expect(err).NotTo(HaveOccurred(), stderr)
 		Expect(out + stderr).NotTo(ContainSubstring("private-refresh"))
+		Expect(out + stderr).NotTo(ContainSubstring("private-ref"))
+		Expect(out).To(ContainSubstring("cannot read gateway Secret in private-runner"))
 		saved, err := os.ReadFile(filepath.Join(home, ".captain.yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(saved)).To(And(ContainSubstring("codexAuthSecret: private/session"), ContainSubstring("codexAuthContext: private-runner")))

@@ -47,6 +47,7 @@ import (
 type Server struct {
 	Atespaces           []string
 	RefuseListTemplates error
+	RefuseListWorkers   error
 	PolicyBearer        string
 	// RefusePolicy, when set, is the error CreateActorEgressPolicy answers with.
 	RefusePolicy error
@@ -546,6 +547,9 @@ func (env *Environment) actorMessage() *ateapipb.Actor {
 // time.
 func (c control) ListWorkers(_ context.Context, req *ateapipb.ListWorkersRequest) (*ateapipb.ListWorkersResponse, error) {
 	s := c.s
+	if s.RefuseListWorkers != nil {
+		return nil, s.RefuseListWorkers
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	start, end, next, err := s.page(req.GetOptions(), len(s.workers))

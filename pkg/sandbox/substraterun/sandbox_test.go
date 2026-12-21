@@ -75,8 +75,8 @@ func environment() error {
 		return err
 	}
 	spec := task.Job.Input(filepath.Join(RunDir, "src")).Resolved.Spec
-	if spec.Sandbox == nil || spec.Sandbox.Mode != api.SandboxOff || spec.Sandbox.Within != api.SandboxSubstrate || spec.Sandbox.Backend != "" {
-		return fmt.Errorf("the environment is the run's boundary, so the run in it is unsandboxed within substrate, but its sandbox is %+v", spec.Sandbox)
+	if spec.Sandbox == nil || *spec.Sandbox != (api.SandboxRef{Mode: api.SandboxOff}) {
+		return fmt.Errorf("the task must carry plain sandbox off on the wire, got %+v", spec.Sandbox)
 	}
 	switch spec.Prompt.User {
 	case "rotate Codex login":
