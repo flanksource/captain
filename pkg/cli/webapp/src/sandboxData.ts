@@ -110,14 +110,15 @@ export type SubstrateBackendView = {
       node?: string;
       crash?: string;
     }[];
-    workers?: {
+    workersRestricted?: boolean;
+    workers: {
       name: string;
       pool: string;
       node: string;
       state: string;
       capacity: SubstrateResources;
       allocated: SubstrateResources;
-    }[];
+    }[] | null;
   };
   error?: string;
 };

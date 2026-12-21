@@ -9,6 +9,7 @@ import {
   batchChatTargets,
   batchSessionCollection,
   batchStreamRevision,
+  sessionResultCollection,
 } from "./sessionCollection";
 
 const HANDLE: PromptBatchHandle = {
@@ -139,6 +140,29 @@ describe("batch session collection", () => {
         revision({ ...first, "run-2": stream("error") }),
       ).not.toEqual(revision(first));
     });
+  });
+
+  it("leaves Codex guardian review sessions out of the default thread selection", () => {
+    const item = (captainId: string, title: string, model?: string) => ({
+      captainId,
+      ...(captainId === "root" ? {} : { parentSessionId: "root" }),
+      detailAvailable: false,
+      summary: { key: captainId, id: captainId, source: "codex", title, model, toolCalls: 0, messages: 0 },
+    });
+    const collection = (...children: ReturnType<typeof item>[]) =>
+      sessionResultCollection({
+        rootSessionId: "root",
+        total: children.length + 1,
+        sessions: [item("root", "Root"), ...children],
+      });
+
+    expect(collection(item("guardian", "Guardian review"))?.defaultSelectedSessionIds).toEqual([]);
+    expect(
+      collection(
+        item("auto", "Review", "codex-auto-review"),
+        item("worker", "Worker"),
+      )?.defaultSelectedSessionIds,
+    ).toEqual(["worker"]);
   });
 
   it("hydrates a chat target from its polled child session state", () => {

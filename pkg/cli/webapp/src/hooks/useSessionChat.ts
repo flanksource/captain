@@ -253,7 +253,7 @@ export function useSessionChat(options: UseSessionChatOptions) {
   const sessionPermissionMode = permissionModeKnown ? permissionMode : undefined;
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<boolean> => {
       const messageID = crypto.randomUUID();
       const message = userMessage(messageID, text);
       setOptimistic((current) => mergeSessionMessages(current, [message]));
@@ -304,11 +304,13 @@ export function useSessionChat(options: UseSessionChatOptions) {
           terminalHandled.current = undefined;
           setActiveRunID(response.runId);
         }
+        return true;
       } catch (error) {
         setOptimistic((current) =>
           current.filter((item) => item.id !== messageID),
         );
         setActionError(errorMessage(error));
+        return false;
       }
     },
     [

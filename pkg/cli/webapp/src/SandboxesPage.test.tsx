@@ -618,6 +618,29 @@ describe("SandboxesPage substrate", () => {
     expect(screen.getByText("Substrate backend kind-substrate")).toBeTruthy();
   });
 
+  it("shows templates and environments when worker inventory is restricted", async () => {
+    stubFetch({
+      catalog: { ...SUBSTRATE_CATALOG, invalid: [] },
+      substrate: {
+        ...SUBSTRATE_VIEW,
+        cluster: {
+          ...SUBSTRATE_VIEW.cluster,
+          workers: null,
+          workersRestricted: true,
+        },
+      },
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText(/lacks permission to list cluster workers/),
+    ).toBeVisible();
+    expect(screen.getByRole("row", { name: /gavel-runner 2 CPU/ })).toBeVisible();
+    expect(screen.getByText("captain-run-abc")).toBeVisible();
+    expect(screen.queryByRole("columnheader", { name: "Pool" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("warns when the backend's template is not in its atespace", async () => {
     stubFetch({
       catalog: SUBSTRATE_CATALOG,
