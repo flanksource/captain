@@ -26,7 +26,11 @@ captain substrate doctor --backend-name beta-substrate
 captain sandbox substrate doctor --json
 ```
 
-Doctor checks the saved configuration, client certificate and key, and control token when configured. It reports expiry dates when available. It makes a read-only environment lookup and asks the control plane to list actor templates in the configured atespace. Each API check has a ten-second timeout. Doctor checks gateway credential references, the CA path and egress destinations locally. For a configured Codex auth Secret, it reads and validates the file and checks for a lock without printing credentials. Doctor never creates an environment, mints a token or calls a model.
+Doctor checks configuration, certificate and control token expiry, gateway references, the CA path, egress destinations, environment lookup and actor template access. It checks the Codex login for a lock and reports the access token expiry. It never starts a runner, refreshes a token or submits a prompt.
+
+Doctor reads the configured Codex Secret and checks Kubernetes gateway references in the backend's saved Codex context. For a backend without a saved context, use `captain substrate doctor --backend-name beta-substrate --kube-context substrate`. The selected context needs read access to the referenced Secrets. Other gateway providers receive reference checks only.
+
+Doctor queries provider metadata from your machine. It separates models listed by the provider from those disabled in Captain and flags a missing default. The Codex catalog uses the local Codex CLI version. The runner image can have a different version. Subscription checks show usage percentages and reset times when available. A Claude token without `user:profile` can list models while usage remains unavailable. The JSON report includes model arrays and structured usage windows.
 
 If a check fails, Doctor prints the results and exits nonzero. For expired credentials or a permission denial, run `captain substrate configure -i --backend-name beta-substrate` and verify the atespace and template before submitting.
 
@@ -50,11 +54,23 @@ captain substrate doctor --backend-name beta-substrate
 
 Use either `--anthropic-api-key-uri` or `--anthropic-oauth-token-uri` for Anthropic. Use `--openai-api-key-uri` for OpenAI. Setting a provider replaces its previous named credential and keeps the other providers. The wizard suggests the gateway CA path mounted by `gavel-runner`. Each credential automatically allows its model host. Supply `--egress` only to replace the list of additional destinations.
 
+### Set up Claude with a subscription
+
+Run this from an interactive terminal with Claude Code installed. Choose a dedicated Secret in a namespace the Substrate gateway can read.
+
+```bash
+captain substrate configure --model-only --backend-name beta-substrate \
+  --kube-context substrate --claude-setup-token private/claude-runner
+captain substrate doctor --backend-name beta-substrate
+```
+
+Captain launches `claude setup-token`. Complete the login and paste the generated token at Captain's hidden prompt. The flag takes a Secret destination. Keep the token out of shell arguments. Captain stores the token under `CLAUDE_CODE_OAUTH_TOKEN` and saves only the `ate-secret://k8s.io/default/private/claude-runner/CLAUDE_CODE_OAUTH_TOKEN` reference in the backend. Repeat the command to renew a Captain-managed Claude Secret. The wizard offers the same destination field. Clear other Anthropic credential fields before choosing this option.
+
 ### Persist a Codex login between private runs
 
 Use this only for trusted private repositories on trusted disposable runners. Code in the environment can read the refresh token. Follow [OpenAI's CI authentication guidance](https://learn.chatgpt.com/docs/auth/ci-cd-auth) to seed a dedicated mutable Kubernetes Secret with the complete Codex login under `auth.json`. Use a separate login for each concurrent runner. The redacted `codex.auth.json` from `captain sandbox credentials sync` lacks the refresh token needed here.
 
-Give the Captain host `get` and `update` on just that Secret. For a new login, select **New Codex login** in the wizard or add `--codex-login` to the configure command below. Captain runs `codex login --device-auth` with an isolated `CODEX_HOME` and creates a new Secret. This requires `create` permission in the selected namespace. An existing Secret cannot be overwritten by a new login.
+Give the Captain host `get` and `update` on just that Secret. For a new login or renewal, select **Create or renew Codex login** in the wizard or add `--codex-login` to the configure command below. Captain runs `codex login --device-auth` with an isolated `CODEX_HOME`. A missing Secret requires `create` permission in the selected namespace. For an existing Secret, Captain replaces only `auth.json` and requires the same account, write-back enabled and no active run.
 
 For an existing Secret named `codex-runner` in namespace `private`, setup validates the file and adds the write-back annotation without replacing its contents.
 

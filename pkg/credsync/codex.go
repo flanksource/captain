@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
@@ -86,16 +87,48 @@ func (a CodexAuth) available(ctx context.Context) (*corev1.Secret, error) {
 	return secret, checkWriteBack(secret)
 }
 
-func (a CodexAuth) Check(ctx context.Context) error {
-	_, err := a.available(ctx)
-	return err
+// Inspect reads the access credential without claiming the login or exposing its refresh token.
+func (a CodexAuth) Inspect(ctx context.Context) (account, access string, err error) {
+	secret, err := a.available(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var file struct {
+		Tokens struct {
+			Account string `json:"account_id"`
+			Access  string `json:"access_token"`
+		} `json:"tokens"`
+	}
+	if err := json.Unmarshal(secret.Data[CodexAuthFile], &file); err != nil {
+		return "", "", err
+	}
+	return file.Tokens.Account, file.Tokens.Access, nil
 }
 
-func (a CodexAuth) CreateLogin(ctx context.Context, data []byte) error {
-	if _, err := codexAccount(data); err != nil {
+func (a CodexAuth) SaveLogin(ctx context.Context, data []byte) error {
+	account, err := codexAccount(data)
+	if err != nil {
 		return err
 	}
-	_, err := a.Secrets.Create(ctx, &corev1.Secret{
+	secret, err := a.available(ctx)
+	if err == nil {
+		existing, err := codexAccount(secret.Data[CodexAuthFile])
+		if err != nil {
+			return err
+		}
+		if existing != account {
+			return fmt.Errorf("cannot renew Codex Secret %s for another account, use a different Secret", a.Name)
+		}
+		secret.Data[CodexAuthFile] = data
+		if _, err := a.Secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("renew Codex Secret %s: %w", a.Name, err)
+		}
+		return nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	_, err = a.Secrets.Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: a.Name, Annotations: map[string]string{writeBack: CodexAuthFile}},
 		Type:       corev1.SecretTypeOpaque,
 		Data:       map[string][]byte{CodexAuthFile: data},

@@ -41,6 +41,11 @@ func (opts SubstrateConfigureOptions) applyModels(options map[string]any) error 
 		options["codexAuthContext"] = cluster
 		options["codexAuthSecret"] = opts.CodexAuthSecret
 	}
+	if opts.ClaudeSetupToken != "" {
+		if err := opts.configureClaude(); err != nil {
+			return err
+		}
+	}
 	if opts.AnthropicAPIKeyURI != "" && opts.AnthropicOAuthTokenURI != "" {
 		return fmt.Errorf("choose one Anthropic credential, API key or OAuth token")
 	}
@@ -84,10 +89,10 @@ func (opts SubstrateConfigureOptions) applyModels(options map[string]any) error 
 }
 
 func updateSubstrateModels(ctx context.Context, opts SubstrateConfigureOptions) error {
-	if opts.CodexAuthSecret == "" && opts.Egress == "" && opts.TrustBundle == "" && opts.OpenAIAPIKeyURI == "" && opts.AnthropicAPIKeyURI == "" && opts.AnthropicOAuthTokenURI == "" {
+	if opts.ClaudeSetupToken == "" && opts.CodexAuthSecret == "" && opts.Egress == "" && opts.TrustBundle == "" && opts.OpenAIAPIKeyURI == "" && opts.AnthropicAPIKeyURI == "" && opts.AnthropicOAuthTokenURI == "" {
 		return fmt.Errorf("supply model settings or use --model-only -i")
 	}
-	if opts.CodexAuthSecret != "" && opts.CodexAuthSecret != "none" {
+	if opts.ClaudeSetupToken != "" || (opts.CodexAuthSecret != "" && opts.CodexAuthSecret != "none") {
 		config, _, err := captainconfig.Load()
 		if err != nil {
 			return err
@@ -99,8 +104,10 @@ func updateSubstrateModels(ctx context.Context, opts SubstrateConfigureOptions) 
 		if err := opts.applyModels(backend.Options); err != nil {
 			return err
 		}
-		opts.KubeContext, _ = backend.Options["codexAuthContext"].(string)
-		if err := opts.setupCodex(ctx, backend.Options); err != nil {
+		if opts.KubeContext == "" {
+			opts.KubeContext, _ = backend.Options["codexAuthContext"].(string)
+		}
+		if err := opts.setupLogins(ctx, backend.Options); err != nil {
 			return err
 		}
 	}
@@ -172,7 +179,7 @@ func substrateModelForm(cmd *cobra.Command, options map[string]any, template str
 	for _, field := range modelURIFlags {
 		var value string
 		for _, entry := range entries {
-			if field.provider == "anthropic" && (cmd.Flag("anthropic-api-key-uri").Changed || cmd.Flag("anthropic-oauth-token-uri").Changed) {
+			if field.provider == "anthropic" && (cmd.Flag("anthropic-api-key-uri").Changed || cmd.Flag("anthropic-oauth-token-uri").Changed || cmd.Flag("claude-setup-token").Changed) {
 				break
 			}
 			c, _ := entry.(map[string]any)
@@ -183,13 +190,14 @@ func substrateModelForm(cmd *cobra.Command, options map[string]any, template str
 		add(field.key, field.label, value)
 		fields[field.key].(map[string]any)["pattern"] = `^$|^ate-secret://[^/\s]+/\S+$`
 	}
+	add("claude-setup-token", "Claude setup token destination (namespace/secret)", "")
 	secret, _ := options["codexAuthSecret"].(string)
 	add("codex-auth-secret", "Codex auth Secret", secret)
 	login, err := cmd.Flags().GetBool("codex-login")
 	if err != nil {
 		return clicky.PromptFormOptions{}, err
 	}
-	fields["codex-login"] = map[string]any{"type": "boolean", "title": "New Codex login", "description": cmd.Flag("codex-login").Usage}
+	fields["codex-login"] = map[string]any{"type": "boolean", "title": "Create or renew Codex login", "description": cmd.Flag("codex-login").Usage}
 	defaults["codex-login"] = login
 	order = append(order, "codex-login")
 	bundle, _ := options["trustBundle"].(string)

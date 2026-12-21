@@ -52,15 +52,18 @@ func RunSubstrateList(_ SubstrateListOptions) ([]substraterun.BackendSummary, er
 }
 
 type SubstrateDoctorOptions struct {
-	Backend string `flag:"backend-name" help:"Check one named substrate backend (default: all configured substrate backends)"`
+	Backend     string `flag:"backend-name" help:"Check one named substrate backend (default: all configured substrate backends)"`
+	KubeContext string `flag:"kube-context" help:"Cluster for gateway model Secret checks (default: backend's saved Codex context)"`
 }
 
-func RunSubstrateDoctor(ctx context.Context, opts SubstrateDoctorOptions) ([]substraterun.Check, error) {
+func RunSubstrateDoctor(ctx context.Context, opts SubstrateDoctorOptions) (SubstrateChecks, error) {
 	config, _, err := LoadCaptainConfigOnce()
 	if err != nil {
 		return nil, err
 	}
-	return substraterun.Doctor(ctx, config.Sandbox, opts.Backend)
+	return substraterun.Doctor(ctx, config.Sandbox, substraterun.DoctorOptions{
+		Backend: opts.Backend, KubeContext: opts.KubeContext, AI: config.AI,
+	})
 }
 
 // SubstrateSweepOptions names the substrate backend whose left-behind environments to delete.

@@ -111,6 +111,10 @@ func prepareTask(ctx context.Context, dir string, hostFor HostFor, call remoteru
 	if err := json.Unmarshal(data, &task); err != nil {
 		return task, "", remoterun.Host{}, fmt.Errorf("decode the substrate run's task: %w", err)
 	}
+	// The runner knows its isolation boundary. Keep that local context out of the task protocol.
+	if ref := task.Job.Resolved.Spec.Sandbox; ref != nil && ref.Mode == api.SandboxOff {
+		ref.Within = api.SandboxSubstrate
+	}
 	src := filepath.Join(dir, "src")
 	if task.Prepared != nil {
 		src = task.Prepared.Dir

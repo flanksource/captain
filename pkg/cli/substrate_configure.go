@@ -61,7 +61,8 @@ type SubstrateConfigureOptions struct {
 	AnthropicOAuthTokenURI string `flag:"anthropic-oauth-token-uri" help:"Anthropic OAuth token reference (ate-secret://provider/path)"`
 	OpenAIAPIKeyURI        string `flag:"openai-api-key-uri" help:"OpenAI API key reference (ate-secret://provider/path)"`
 	CodexAuthSecret        string `flag:"codex-auth-secret" help:"Annotate namespace/secret for auth.json write-back on trusted private Codex runs. Use 'none' to disconnect locally."`
-	CodexLogin             bool   `flag:"codex-login" help:"Use Codex device login to create a new Kubernetes Secret with write-back enabled"`
+	CodexLogin             bool   `flag:"codex-login" help:"Use Codex device login to create or renew a dedicated Secret for the same account"`
+	ClaudeSetupToken       string `flag:"claude-setup-token" help:"Run claude setup-token and store the resulting token in namespace/secret (requires a terminal)"`
 	TrustBundle            string `flag:"trust-bundle" help:"Absolute path of the egress gateway CA inside the environment"`
 	Egress                 string `flag:"egress" help:"Additional destinations separated by commas (host, host:port or http://host:port). Use 'none' to remove the saved destinations."`
 }
@@ -217,7 +218,7 @@ func enrollSubstrate(ctx context.Context, opts SubstrateConfigureOptions) (Subst
 		}
 		reach.Atespace = pending.Atespace
 	}
-	if err := opts.setupCodex(ctx, backend.Options); err != nil {
+	if err := opts.setupLogins(ctx, backend.Options); err != nil {
 		return SubstrateConfigureResult{}, err
 	}
 	for src, dst := range map[string]string{pending.ClientCertFile: files.Cert, pending.ClientKeyFile: files.Key, pending.ControlTokenFile: files.Token} {

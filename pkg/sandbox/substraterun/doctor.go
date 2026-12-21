@@ -20,14 +20,23 @@ import (
 )
 
 type Check struct {
-	Backend string `json:"backend" pretty:"label=Backend"`
-	Check   string `json:"check" pretty:"label=Check"`
-	Status  string `json:"status" pretty:"label=Status"`
-	Detail  string `json:"detail" pretty:"label=Detail"`
+	Backend string   `json:"backend" pretty:"label=Backend"`
+	Check   string   `json:"check" pretty:"label=Check"`
+	Status  string   `json:"status" pretty:"label=Status"`
+	Detail  string   `json:"detail" pretty:"label=Detail"`
+	Models  []string `json:"models,omitempty" pretty:"-"`
+	Limit   *Limit   `json:"limit,omitempty" pretty:"-"`
+}
+
+type DoctorOptions struct {
+	Backend     string
+	KubeContext string
+	AI          captainconfig.AIDefaults
 }
 
 // Doctor checks each configured backend independently so one bad entry cannot hide the rest.
-func Doctor(ctx context.Context, defaults captainconfig.SandboxDefaults, name string) ([]Check, error) {
+func Doctor(ctx context.Context, defaults captainconfig.SandboxDefaults, opts DoctorOptions) ([]Check, error) {
+	name := opts.Backend
 	names := slices.Sorted(maps.Keys(defaults.Backends))
 	if name != "" {
 		if _, found := defaults.Backends[name]; !found {
@@ -45,7 +54,7 @@ func Doctor(ctx context.Context, defaults captainconfig.SandboxDefaults, name st
 			}
 			continue
 		}
-		checks = append(checks, checkBackend(ctx, api.SandboxConfig{Name: key, Kind: kind, Options: backend.Options})...)
+		checks = append(checks, checkBackend(ctx, api.SandboxConfig{Name: key, Kind: kind, Options: backend.Options}, opts)...)
 	}
 	if len(checks) == 0 {
 		return nil, fmt.Errorf("no substrate backends configured; run captain substrate configure")
@@ -54,7 +63,7 @@ func Doctor(ctx context.Context, defaults captainconfig.SandboxDefaults, name st
 		if check.Status == "failed" {
 			flags := "-i"
 			switch check.Check {
-			case "Model credentials", "Egress", "Trust bundle", "Codex Secret":
+			case "Model credentials", "Egress", "Trust bundle", "Codex Secret", "Codex token", "Claude token", "OpenAI token":
 				flags = "--model-only -i"
 			}
 			return checks, fmt.Errorf("substrate checks failed. Review the reported settings or run captain substrate configure %s --backend-name %q", flags, check.Backend)
@@ -63,7 +72,7 @@ func Doctor(ctx context.Context, defaults captainconfig.SandboxDefaults, name st
 	return checks, nil
 }
 
-func checkBackend(ctx context.Context, cfg api.SandboxConfig) []Check {
+func checkBackend(ctx context.Context, cfg api.SandboxConfig, opts DoctorOptions) []Check {
 	var checks []Check
 	record := func(label, detail string, err error) {
 		row := Check{Backend: cfg.Name, Check: label, Status: "ok", Detail: detail}
@@ -81,14 +90,9 @@ func checkBackend(ctx context.Context, cfg api.SandboxConfig) []Check {
 	options := decoded.client
 	record("Configuration", options.Atespace+"/"+options.Template, nil)
 	checkModelAccess(decoded, record)
-	if ref := decoded.codex; ref != nil {
-		check, cancel := context.WithTimeout(ctx, 10*time.Second)
-		auth, err := ref.auth()
-		if err == nil {
-			err = auth.Check(check)
-		}
-		cancel()
-		record("Codex Secret", ref.context+" · "+ref.namespace+"/"+ref.name+" (auth.json)", err)
+	for _, row := range opts.modelChecks(ctx, decoded) {
+		row.Backend = cfg.Name
+		checks = append(checks, row)
 	}
 	var certErr, tokenErr error
 	if options.ClientCertFile != "" {
