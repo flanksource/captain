@@ -61,6 +61,7 @@ func withDaemon(ctx context.Context, home string, run func(*jsonrpc.Client) erro
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	conn.SetReadLimit(jsonrpc.MaxFrameBytes)
 	stream := &daemonStream{ctx: ctx, conn: conn}
 	client := jsonrpc.New(stream, stream, true, jsonrpc.Handlers{})
 	done := make(chan error, 1)

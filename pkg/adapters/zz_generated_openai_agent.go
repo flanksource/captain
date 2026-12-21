@@ -255,7 +255,8 @@ type OpenAIAgentOptionsThreadResume struct {
 	// Developer instructions attached while resuming a thread.
 	DeveloperInstructions OpenAIAgentOptionsThreadResumeDeveloperInstructions `json:"developerInstructions,omitempty,omitzero"`
 
-	// Turn identifiers omitted when loading the resumed thread.
+	// Omit prior turns from the resume response while preserving the thread history
+	// in Codex.
 	ExcludeTurns *bool `json:"excludeTurns,omitempty,omitzero"`
 
 	// Replacement conversation history supplied while resuming.

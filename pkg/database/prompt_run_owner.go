@@ -30,9 +30,20 @@ func (o PromptRunOwner) Describe() string {
 }
 
 // drivenPromptRunStates are the states a run's driver is still meant to be
-// settling. A waiting run is parked on an answer, not on a process, so nothing
-// reclaims it.
+// settling. A waiting run is driven too while it is held on an approval: see
+// heldOnApprovalSQL.
 var drivenPromptRunStates = []PromptRunState{PromptRunStatePending, PromptRunStateRunning}
+
+// heldOnApprovalSQL selects the waiting runs whose answer only their driver can
+// deliver: a pending tool approval, and no durable approval state and provider
+// checkpoint a continuation could resume from. The approval broker waiting on
+// such a request lives in the driver, so once the driver is gone the answer has
+// nowhere to go. A waiting run with a durable checkpoint is parked on its answer
+// instead, and whichever process answers resumes it; one waiting on a person's
+// reply to a question has no approval pending and no driver to wait for.
+const heldOnApprovalSQL = `(approval_state IS NULL OR provider_checkpoint IS NULL) AND EXISTS (
+	SELECT 1 FROM captain_turn_requests request
+	WHERE request.prompt_run_id = captain_prompt_runs.id AND request.kind = 'tool_approval' AND request.state = 'pending')`
 
 // claimablePromptRunStates are the states a driver may hold a run in.
 var claimablePromptRunStates = []PromptRunState{PromptRunStatePending, PromptRunStateRunning, PromptRunStateWaiting}
@@ -114,14 +125,16 @@ func (db *DB) TouchPromptRunOwner(ctx context.Context, id, token uuid.UUID) (boo
 	return result.RowsAffected == 1, nil
 }
 
-// ListDrivenPromptRuns returns the pending and running runs, oldest first: the
-// runs a driver is meant to be settling, which the orphan sweep judges.
+// ListDrivenPromptRuns returns the pending and running runs, and the waiting
+// runs held on an approval, oldest first: the runs a driver is meant to be
+// settling, which the orphan sweep judges.
 func (db *DB) ListDrivenPromptRuns(ctx context.Context) ([]PromptRun, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, err
 	}
 	var records []promptRunRecord
-	if err := db.gorm.WithContext(ctx).Where("state IN ?", drivenPromptRunStates).
+	if err := db.gorm.WithContext(ctx).
+		Where("state IN ? OR (state = ? AND "+heldOnApprovalSQL+")", drivenPromptRunStates, PromptRunStateWaiting).
 		Order("queued_at, id").Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("list driven Captain prompt runs: %w", err)
 	}
@@ -135,12 +148,12 @@ func (db *DB) ListDrivenPromptRuns(ctx context.Context) ([]PromptRun, error) {
 // PromptRunJudge decides whether anything is still driving run, and why.
 type PromptRunJudge func(run PromptRun) (alive bool, reason string)
 
-// ReclaimPromptRun cancels a pending or running run that judge finds nothing is
-// driving, with "reclaimed: <reason>" as its error, and cancels its pending
-// turn requests with it: left pending, a dashboard would offer to answer them
-// and an answer would unblock a broker no longer there. It returns the
-// reclaimed run, or nil when the run is not reclaimable: settled, waiting on an
-// answer, or still driven.
+// ReclaimPromptRun cancels a pending, running or approval-held waiting run that
+// judge finds nothing is driving, with "reclaimed: <reason>" as its error, and
+// cancels its pending turn requests with it: left pending, a dashboard would
+// offer to answer them and an answer would unblock a broker no longer there. It
+// returns the reclaimed run, or nil when the run is not reclaimable: settled,
+// parked on an answer any process can resume, or still driven.
 //
 // The run is judged under a row lock, so a driver's settle, a fresh claim and a
 // second reclaimer all serialise against the judgement instead of racing it.
@@ -160,8 +173,9 @@ func (db *DB) ReclaimPromptRun(ctx context.Context, id uuid.UUID, judge PromptRu
 			}
 			return fmt.Errorf("lock Captain prompt run %s: %w", id, err)
 		}
-		if record.State != PromptRunStatePending && record.State != PromptRunStateRunning {
-			return nil
+		driven, err := tx.drivenPromptRun(ctx, record)
+		if err != nil || !driven {
+			return err
 		}
 		run := promptRunFromRecord(record)
 		alive, reason := judge(run)
@@ -185,4 +199,43 @@ func (db *DB) ReclaimPromptRun(ctx context.Context, id uuid.UUID, judge PromptRu
 		return nil
 	})
 	return reclaimed, err
+}
+
+// GetPromptRunHeldOnApproval returns run id while it is waiting held on an
+// approval only its driver can deliver (heldOnApprovalSQL), and nil otherwise.
+// It reads without a lock: a caller judging the run's driver reclaims through
+// ReclaimPromptRun, which judges again under the row lock.
+func (db *DB) GetPromptRunHeldOnApproval(ctx context.Context, id uuid.UUID) (*PromptRun, error) {
+	if err := db.requireGorm(); err != nil {
+		return nil, err
+	}
+	var records []promptRunRecord
+	if err := db.gorm.WithContext(ctx).
+		Where("id = ? AND state = ? AND "+heldOnApprovalSQL, id, PromptRunStateWaiting).
+		Limit(1).Find(&records).Error; err != nil {
+		return nil, fmt.Errorf("read Captain prompt run %s held on an approval: %w", id, err)
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	run := promptRunFromRecord(records[0])
+	return &run, nil
+}
+
+// drivenPromptRun reports whether record is a run its driver is still meant to
+// settle, by the same rule ListDrivenPromptRuns selects with.
+func (db *DB) drivenPromptRun(ctx context.Context, record promptRunRecord) (bool, error) {
+	switch record.State {
+	case PromptRunStatePending, PromptRunStateRunning:
+		return true, nil
+	case PromptRunStateWaiting:
+		var held int64
+		err := db.gorm.WithContext(ctx).Model(&promptRunRecord{}).
+			Where("id = ? AND "+heldOnApprovalSQL, record.ID).Count(&held).Error
+		if err != nil {
+			return false, fmt.Errorf("check whether Captain prompt run %s is held on an approval: %w", record.ID, err)
+		}
+		return held == 1, nil
+	}
+	return false, nil
 }
