@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -46,7 +47,13 @@ const (
 	// CommitsBundle is what the run committed, as HEAD on top of Task.Ref. The program writes it
 	// before it sends the run's result, and leaves it out when the run committed nothing.
 	CommitsBundle = "out/commits.bundle"
+	// OutboxDir holds the run's messages, in the segments its output notes (remoterun.Outbox):
+	// the process's output is too small to carry them.
+	OutboxDir = "outbox"
 )
+
+// outboxSegmentLimit is the most bytes the caller reads of one segment of a run's outbox.
+const outboxSegmentLimit = 64 << 20
 
 // Task is what the environment's program is handed: the run, and the ref the workspace bundle
 // carries the caller's checkout as, or that the prepared checkout's commit gets.
@@ -263,7 +270,9 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		defer puller.finish(ctx)
 		listTranscripts = puller.list
 	}
-	result, err = remoterun.Relay(ctx, in, started, listTranscripts, proc.Stdout(ctx), proc.Input(ctx))
+	messages := remoterun.Messages(ctx, proc.Stdout(ctx), path.Join(RunDir, OutboxDir), readOutbox(env), outboxSegmentLimit)
+	defer func() { _ = messages.Close() }()
+	result, err = remoterun.Relay(ctx, in, started, listTranscripts, messages, proc.Input(ctx))
 	if ctx.Err() != nil {
 		if killErr := proc.Kill(context.WithoutCancel(ctx)); killErr != nil {
 			logger.Warnf("substrate run %s stopped, but killing it failed: %v", run, killErr)
@@ -541,6 +550,33 @@ func writeBundle(ctx context.Context, env *substrate.Env, bundle string) error {
 	}
 	defer func() { _ = file.Close() }()
 	return writeFile(ctx, env, WorkspaceBundle, file)
+}
+
+// readOutbox reads a file of the run's outbox from env, with one that is missing, which substrate
+// says from the call or from the first read, as fs.ErrNotExist.
+func readOutbox(env *substrate.Env) func(context.Context, string) (io.ReadCloser, error) {
+	return func(ctx context.Context, name string) (io.ReadCloser, error) {
+		file, err := env.ReadFile(ctx, name)
+		if err != nil {
+			return nil, notExist(err)
+		}
+		return outboxFile{file}, nil
+	}
+}
+
+type outboxFile struct{ io.ReadCloser }
+
+func (f outboxFile) Read(p []byte) (int, error) {
+	n, err := f.ReadCloser.Read(p)
+	return n, notExist(err)
+}
+
+// notExist is err, as fs.ErrNotExist too when substrate says the file isn't there.
+func notExist(err error) error {
+	if status.Code(err) == codes.NotFound {
+		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+	}
+	return err
 }
 
 // fetchCommits fetches what the run committed into repo as branch into, points the result's
