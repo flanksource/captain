@@ -55,6 +55,20 @@ func (c *channel) relayStarted(t *testing.T, in promptrun.Input, started func(ap
 	return Relay(ctx, in, started, nil, c.stdoutR, c.stdinW)
 }
 
+func TestRelayRebuildsTurnStartFromTheRemoteSpec(t *testing.T) {
+	c := newChannel(t)
+	spec := api.Spec{Prompt: api.Prompt{User: "check the build"}}
+	c.environment(func(serve Serve) {
+		_ = serve.Send(StartedMessage(spec))
+		_ = serve.Send(EventMessage(0, api.Event{Kind: api.EventTurnStart, Model: "example"}))
+		_ = serve.Send(ResultMessage(promptrun.Result{}, nil))
+	})
+	var got api.Event
+	_, err := c.relay(t, promptrun.Input{OnEvent: func(_ int, event api.Event) { got = event }})
+	require.NoError(t, err)
+	assert.Equal(t, api.Event{Kind: api.EventTurnStart, Model: "example", Raw: &api.TurnStart{Request: spec, MaxIterations: 1}}, got)
+}
+
 func TestTheCallerSeesTheRunAndAnswersItsCalls(t *testing.T) {
 	c := newChannel(t)
 	var events []api.Event

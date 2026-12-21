@@ -19,6 +19,21 @@ func TestCodexAppServerLifecycle(t *testing.T) {
 	RunSpecs(t, "Codex App Server Lifecycle Suite")
 }
 
+var _ = Describe("Codex app-server resume", func() {
+	It("resumes the same thread without downloading past turns into a single RPC frame", func(ctx SpecContext) {
+		server, err := NewCodexAppServer(ai.Config{Model: api.Model{Name: "gpt-6.3-astra"}})
+		Expect(err).NotTo(HaveOccurred())
+		sent := codexWire(server)
+		id, err := server.startThread(ctx, ai.Request{SessionID: "thread-1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).To(Equal("thread-1"))
+		Expect(sent("thread/resume")).To(And(
+			HaveKeyWithValue("threadId", "thread-1"),
+			HaveKeyWithValue("excludeTurns", true),
+		))
+	})
+})
+
 var _ = Describe("Codex app-server tool lifecycle", func() {
 	It("emits one command use and one complete correlated result", func() {
 		client, turn := activeGinkgoTurn()

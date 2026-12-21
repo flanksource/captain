@@ -120,6 +120,7 @@ var codexAgentArguments = []runtimeArgumentBinding{
 	mappedArgument("thread/start.runtimeWorkspaceRoots", "permissions.directories"),
 	mappedArgument("thread/start.ephemeral", "memory.skipMemory|memory.bare|permissions.presets"),
 	mappedArgument("thread/resume.threadId", "sessionId"),
+	managedArgument("thread/resume.excludeTurns", "Captain requests thread metadata without replaying prior turns in the resume response."),
 	mappedArgument("thread/resume.cwd", "setup.cwd"),
 	mappedArgument("thread/resume.approvalPolicy", "permissions.mode"),
 	mappedArgument("thread/resume.approvalsReviewer", "permissions.mode"),
