@@ -19,6 +19,6 @@ var _ = Describe("Runtime candidates", func() {
 		},
 		Entry("selector with exact id", api.Model{Name: "agent:claude-sonnet-5"}, "claude-sonnet-5"),
 		Entry("frontmatter model and mode", api.Model{Name: "claude-sonnet-5", Mode: api.ModeAgent}, "claude-sonnet-5"),
-		Entry("selector with alias", api.Model{Name: "agent:sonnet"}, "claude-sonnet-5-5"),
+		Entry("selector with alias", api.Model{Name: "agent:sonnet"}, "claude-sonnet-5-6"),
 	)
 })

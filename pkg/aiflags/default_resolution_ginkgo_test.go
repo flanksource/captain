@@ -19,7 +19,7 @@ var _ = Describe("final model saved defaults", func() {
 	It("proposes the current Sonnet for an unconfigured Anthropic provider", func() {
 		view, err := EffectiveDefaults(captainconfig.AIDefaults{}, registry.Anthropic)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(view.Model).To(Equal("claude-sonnet-5-5"))
+		Expect(view.Model).To(Equal("claude-sonnet-5-6"))
 	})
 	It("proposes Jev Latest for an unconfigured Jev provider", func() {
 		view, err := EffectiveDefaults(captainconfig.AIDefaults{}, registry.Jev)
