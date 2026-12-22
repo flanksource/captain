@@ -19,6 +19,7 @@ package promptrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -208,7 +209,8 @@ type ApprovalOptions struct {
 // With Input.Record set the run is filed as it happens: admitted before
 // anything else (a Link failure dispatches nothing), started by a hook that
 // trails setup, and finished with its outcome whether it passed, failed or was
-// stopped. Result.PromptRunID names the row; a store error fails the run.
+// stopped. A run its caller detached from is not finished: it stays running, for the caller that
+// takes it over to finish. Result.PromptRunID names the row; a store error fails the run.
 func Run(ctx context.Context, in Input) (Result, error) {
 	if err := validateApprovalOptions(in, true); err != nil {
 		return Result{}, err
@@ -231,7 +233,13 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	rec := newRecorder(ctx, in.Record, run)
+	if len(in.TakeOver) > 0 {
+		rec.continueTakenOver(run)
+	}
 	result, stopped, runErr := execute(ctx, in, rec)
+	if errors.Is(runErr, ErrDetached) {
+		return rec.Detach(result, runErr)
+	}
 	return rec.Complete(in.Record.Outcome, result, runErr, stopped)
 }
 
