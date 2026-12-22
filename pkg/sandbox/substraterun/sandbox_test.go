@@ -356,6 +356,43 @@ func TestAWholeRunReportsWhereItsEnvironmentRuns(t *testing.T) {
 	assert.Equal(t, "created environment "+environment+" on worker worker-a, node node-a", created.Message)
 }
 
+// A host whose template mounts external volumes registers what they serve under the actor's UID,
+// which only exists once the run's environment is created.
+func TestAWholeRunCallsBeforeEnvironmentBeforeItsActorResumes(t *testing.T) {
+	f := newFixture(t)
+	client, err := substrate.Dial(f.server.Options())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	in := f.input("fix the build")
+	var uids []string
+	var seen []substrate.Actor
+	in.BeforeEnvironment = func(ctx context.Context, actorUID string) error {
+		uids = append(uids, actorUID)
+		actors, err := client.ListActors(ctx, "ate-env")
+		seen = append(seen, actors...)
+		return err
+	}
+
+	_, err = promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	require.Len(t, seen, 1)
+	assert.Equal(t, []string{seen[0].UID}, uids)
+	assert.Equal(t, "suspended", seen[0].State, "the actor hasn't run yet")
+}
+
+func TestARunWhoseBeforeEnvironmentFailsNeverRuns(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.BeforeEnvironment = func(context.Context, string) error { return errors.New("gavel-proxy refused the actor") }
+	var events []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { events = append(events, event) }
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.ErrorContains(t, err, "gavel-proxy refused the actor")
+	assert.Empty(t, events, "no environment was started")
+	assert.Len(t, f.server.Deleted(), 1, "the actor is deleted")
+}
+
 func TestARunThatEndsWithoutAResultReportsItsExit(t *testing.T) {
 	f := newFixture(t)
 	in := f.input("exit without a result")

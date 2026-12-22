@@ -176,7 +176,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	defer func() { _ = client.Close() }()
-	env, err := s.environment(ctx, client, run)
+	env, err := s.environment(ctx, client, run, in.BeforeEnvironment)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
@@ -304,12 +304,12 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 // environment is the run's environment: the one the caller keeps, opened with an empty run
 // directory, or else one created for the run, after sweeping what earlier runs left behind when
 // captain names it.
-func (s *substrateSandbox) environment(ctx context.Context, client *substrate.Client, run string) (*substrate.Env, error) {
+func (s *substrateSandbox) environment(ctx context.Context, client *substrate.Client, run string, beforeResume func(context.Context, string) error) (*substrate.Env, error) {
 	if !s.options.keep {
 		if s.options.environment == "" {
 			s.sweepNow(ctx, client)
 		}
-		return client.Create(ctx, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: s.options.egress})
+		return client.Create(ctx, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: s.options.egress, BeforeResume: beforeResume})
 	}
 	env, err := client.Open(ctx, substrate.Environment{ID: s.options.environment, Egress: s.options.egress})
 	if err != nil {

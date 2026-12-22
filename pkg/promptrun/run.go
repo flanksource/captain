@@ -93,6 +93,11 @@ type Input struct {
 	// program's own log, for a caller that shows it; nil leaves it to the
 	// sandbox, which keeps a log of its own.
 	EnvironmentOutput io.Writer
+	// BeforeEnvironment is called with the UID of the actor a whole run's environment is created as,
+	// once it exists and before it first runs, for a host that registers what the environment's
+	// external volumes serve. An error ends the run and deletes the environment. A kept environment
+	// that already exists doesn't call it.
+	BeforeEnvironment func(ctx context.Context, actorUID string) error
 	// OnEnvironmentEvent receives what happens to a whole run's environment as it happens: created
 	// or opened, the workspace written into it, the commits brought back, the program's exit, and
 	// whether the environment was deleted or kept. nil drops them.
