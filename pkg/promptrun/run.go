@@ -99,6 +99,10 @@ type Input struct {
 	// external volumes serve. An error ends the run and deletes the environment. A kept environment
 	// that already exists doesn't call it.
 	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// TakeOver, when set, is the attachment a whole run's sandbox reported, in its attached
+	// environment event's data, for a run already running in its environment: the run is taken
+	// over there, its messages handed over from its start, instead of a run being started.
+	TakeOver json.RawMessage
 	// OnEnvironmentEvent receives what happens to a whole run's environment as it happens: created
 	// or opened, the workspace written into it, the commits brought back, the program's exit, and
 	// whether the environment was deleted or kept. nil drops them.

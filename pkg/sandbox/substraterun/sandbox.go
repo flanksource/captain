@@ -112,8 +112,12 @@ func (s *substrateSandbox) ProvidesEgressProxy() bool { return true }
 // RunRemote runs in in an environment created for it, or the one the backend keeps, from the
 // caller's checkout as it is, and fetches what the run committed into the checkout's repository as
 // captain/substrate/<run>. An environment created for the run is deleted however the run ends; a
-// kept one is left running, with nothing of the run's still running in it.
+// kept one is left running, with nothing of the run's still running in it. A caller that detaches
+// (promptrun.ErrDetached) leaves the run running, and one with in.TakeOver takes such a run over.
 func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (result promptrun.Result, runErr error) {
+	if len(in.TakeOver) > 0 {
+		return s.takeOver(ctx, in, started)
+	}
 	spec := in.Resolved.Spec
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
 		return promptrun.Result{}, errors.New("sandbox substrate runs the whole run in its environment, where the caller's hooks can't run; set Input.HostData for the environment's program to rebuild them from")
@@ -158,18 +162,13 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, fmt.Errorf("encode the task of substrate run %s: %w", run, err)
 	}
-	output := outputLog{to: in.EnvironmentOutput}
+	output := &outputLog{to: in.EnvironmentOutput}
 	if output.to == nil {
 		if output.path, err = logPath(run); err != nil {
 			return promptrun.Result{}, err
 		}
 	}
-
-	report := func(kind, message string, data map[string]any) {
-		if in.OnEnvironmentEvent != nil {
-			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: kind, Message: message, Data: data})
-		}
-	}
+	report := reporter(in)
 	client, err := substrate.Dial(s.options.client)
 	if err != nil {
 		return promptrun.Result{}, err
@@ -187,26 +186,8 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		placed["template"] = s.options.client.Template
 		report("created", "created environment "+env.ID()+where, placed)
 	}
-	// A detached run is left running for a caller to take over: its process, its environment and
-	// what it holds there stay.
-	detached := false
-	defer output.wait()
-	defer func() {
-		if detached {
-			return
-		}
-		if s.options.keep {
-			report("kept", "left environment "+env.ID()+" running for the next run", map[string]any{"environment": env.ID()})
-			return
-		}
-		if err := env.Delete(context.WithoutCancel(ctx)); err != nil {
-			logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", run, err)
-			report("delete-failed", "deleting environment "+env.ID()+" failed, so it is left behind until it is swept",
-				map[string]any{"environment": env.ID(), "error": err.Error()})
-			return
-		}
-		report("deleted", "deleted environment "+env.ID(), map[string]any{"environment": env.ID()})
-	}()
+	r := &running{run: run, env: env, output: output, report: report}
+	defer s.release(ctx, r)
 	if err := writeFile(ctx, env, TaskFile, bytes.NewReader(task)); err != nil {
 		return promptrun.Result{}, err
 	}
@@ -218,7 +199,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	process := substrate.Process{Command: s.options.command, Cwd: RunDir, Env: s.options.env, Stdin: true, Timeout: lifetime}
-	managedCodex := s.options.codex != nil && spec.Provider == api.OpenAI && (spec.Mode == api.ModeAgent || spec.Mode == api.ModeCLI)
+	managedCodex := s.managesCodex(spec)
 	if managedCodex {
 		auth, err := s.options.codex.auth()
 		if err != nil {
@@ -240,15 +221,77 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	into := firstNonEmpty(s.options.branch, branch(run))
-	attachment := Attachment{Run: run, Environment: env.ID(), Process: proc.ID(), Repository: repo, Base: start.base, Setup: start.setup, Branch: into}
-	report("attached", "the run's program runs as process "+proc.ID()+" in environment "+env.ID(), attachment.data())
+	r.proc = proc
+	r.attachment = Attachment{Run: run, Environment: env.ID(), Process: proc.ID(), Repository: repo, Base: start.base, Setup: start.setup,
+		Branch: firstNonEmpty(s.options.branch, branch(run))}
+	report("attached", "the run's program runs as process "+proc.ID()+" in environment "+env.ID(), r.attachment.data())
+	return s.follow(ctx, in, started, r, managedCodex)
+}
+
+// takeOver takes over the run in.TakeOver attaches to, which runs in its environment with no
+// caller relaying it, as when the caller that started it is gone: the run's messages are handed to
+// in's handlers from its start, and the run ends as one RunRemote started does.
+func (s *substrateSandbox) takeOver(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+	var attachment Attachment
+	if err := json.Unmarshal(in.TakeOver, &attachment); err != nil {
+		return promptrun.Result{}, fmt.Errorf("decode the attachment of the substrate run to take over: %w", err)
+	}
+	run := attachment.Run
+	if attachment.Environment == "" || attachment.Process == "" {
+		return promptrun.Result{}, fmt.Errorf("take over substrate run %s: its attachment names no environment or process", run)
+	}
+	if s.managesCodex(in.Resolved.Spec) {
+		return promptrun.Result{}, fmt.Errorf("take over substrate run %s: its Codex login is leased to the caller that started it", run)
+	}
+	output := &outputLog{to: in.EnvironmentOutput}
+	if output.to == nil {
+		var err error
+		if output.path, err = logPath(run); err != nil {
+			return promptrun.Result{}, err
+		}
+	}
+	report := reporter(in)
+	client, err := substrate.Dial(s.options.client)
+	if err != nil {
+		return promptrun.Result{}, err
+	}
+	defer func() { _ = client.Close() }()
+	env, err := client.Open(ctx, substrate.Environment{ID: attachment.Environment, Egress: s.options.egress})
+	if status.Code(err) == codes.NotFound {
+		return promptrun.Result{}, fmt.Errorf("take over substrate run %s: its environment %s is gone: %w", run, attachment.Environment, err)
+	}
+	if err != nil {
+		return promptrun.Result{}, fmt.Errorf("take over substrate run %s: %w", run, err)
+	}
+	r := &running{run: run, env: env, proc: env.Process(attachment.Process), attachment: attachment, output: output, report: report}
+	defer s.release(ctx, r)
+	report("taken-over", "took over the run, whose program runs as process "+attachment.Process+" in environment "+env.ID(), attachment.data())
+	return s.follow(ctx, in, started, r, false)
+}
+
+// running is a run whose program runs in its environment: one RunRemote started, or one taken over.
+type running struct {
+	run        string
+	env        *substrate.Env
+	proc       *substrate.Proc
+	attachment Attachment
+	output     *outputLog
+	report     func(kind, message string, data map[string]any)
+	// detached is set once the caller detaches from the run, which is left running: its process,
+	// its environment and what it holds there stay.
+	detached bool
+}
+
+// follow relays r's run to in's handlers until it ends, and brings back what it committed. A
+// managed Codex login is read back only once the run's program is gone.
+func (s *substrateSandbox) follow(ctx context.Context, in promptrun.Input, started func(api.Spec) error, r *running, managedCodex bool) (promptrun.Result, error) {
+	run, env, proc, report := r.run, r.env, r.proc, r.report
 	if s.options.keep || managedCodex {
 		// The environment outlives the run, so nothing the run started may: the next run would
 		// share it with what this one left running. A managed Codex login is read back only once
 		// its writer is gone, and this runs before that read.
 		defer func() {
-			if detached {
+			if r.detached {
 				return
 			}
 			if err := proc.Kill(context.WithoutCancel(ctx)); err != nil {
@@ -256,7 +299,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 			}
 		}()
 	}
-	if err := output.copy(ctx, proc); err != nil {
+	if err := r.output.copy(ctx, proc); err != nil {
 		return promptrun.Result{}, err
 	}
 
@@ -283,11 +326,11 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	}
 	messages := remoterun.Messages(ctx, proc.Stdout(ctx), path.Join(RunDir, OutboxDir), readOutbox(env), outboxSegmentLimit)
 	defer func() { _ = messages.Close() }()
-	result, err = remoterun.Relay(ctx, in, started, listTranscripts, messages, proc.Input(ctx))
+	result, err := remoterun.Relay(ctx, in, started, listTranscripts, messages, proc.Input(ctx))
 	if errors.Is(context.Cause(ctx), promptrun.ErrDetached) {
-		detached = true
-		output.stop()
-		report("detached", "the caller detached, leaving the run running in environment "+env.ID(), attachment.data())
+		r.detached = true
+		r.output.stop()
+		report("detached", "the caller detached, leaving the run running in environment "+env.ID(), r.attachment.data())
 		return result, fmt.Errorf("substrate run %s: %w", run, promptrun.ErrDetached)
 	}
 	if ctx.Err() != nil {
@@ -303,11 +346,12 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 			report("exited", fmt.Sprintf("the run's program exited %d without a result", code), map[string]any{"code": code})
 		}
 		if waitErr != nil {
-			return result, fmt.Errorf("substrate run %s ended without a result, and its exit code is unknown (%v); its output %s", run, waitErr, output.where())
+			return result, fmt.Errorf("substrate run %s ended without a result, and its exit code is unknown (%v); its output %s", run, waitErr, r.output.where())
 		}
-		return result, fmt.Errorf("substrate run %s exited %d without a result; its output %s", run, code, output.where())
+		return result, fmt.Errorf("substrate run %s exited %d without a result; its output %s", run, code, r.output.where())
 	}
-	head, fetchErr := fetchCommits(ctx, env, repo, run, into, start, &result)
+	into := r.attachment.Branch
+	head, fetchErr := fetchCommits(ctx, env, r.attachment.Repository, run, into, start{base: r.attachment.Base, setup: r.attachment.Setup}, &result)
 	if fetchErr != nil {
 		return result, errors.Join(err, fetchErr)
 	}
@@ -315,6 +359,41 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		report("commits", "brought the run's commits back on "+into+" at "+head, map[string]any{"branch": into, "head": head})
 	}
 	return result, err
+}
+
+// release ends what r's run held, once its caller is done with it, unless the caller detached: an
+// environment created for the run is deleted, and a kept one left running for the next run. It
+// then waits for the run's output to be copied.
+func (s *substrateSandbox) release(ctx context.Context, r *running) {
+	defer r.output.wait()
+	if r.detached {
+		return
+	}
+	if s.options.keep {
+		r.report("kept", "left environment "+r.env.ID()+" running for the next run", map[string]any{"environment": r.env.ID()})
+		return
+	}
+	if err := r.env.Delete(context.WithoutCancel(ctx)); err != nil {
+		logger.Warnf("substrate run %s ended, but deleting its environment failed, so it is left behind until it is deleted by hand: %v", r.run, err)
+		r.report("delete-failed", "deleting environment "+r.env.ID()+" failed, so it is left behind until it is swept",
+			map[string]any{"environment": r.env.ID(), "error": err.Error()})
+		return
+	}
+	r.report("deleted", "deleted environment "+r.env.ID(), map[string]any{"environment": r.env.ID()})
+}
+
+// managesCodex reports whether spec's run gets the backend's managed Codex login.
+func (s *substrateSandbox) managesCodex(spec api.Spec) bool {
+	return s.options.codex != nil && spec.Provider == api.OpenAI && (spec.Mode == api.ModeAgent || spec.Mode == api.ModeCLI)
+}
+
+// reporter reports what happens to a run's environment to in's OnEnvironmentEvent, when set.
+func reporter(in promptrun.Input) func(kind, message string, data map[string]any) {
+	return func(kind, message string, data map[string]any) {
+		if in.OnEnvironmentEvent != nil {
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: kind, Message: message, Data: data})
+		}
+	}
 }
 
 // Attachment is where a run lives, which RunRemote reports as the data of its `attached`
