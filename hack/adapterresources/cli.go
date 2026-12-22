@@ -13,6 +13,7 @@ func inventoryCLIOptions() {
 	longFlag := regexp.MustCompile(`--[a-zA-Z][a-zA-Z0-9-]*`)
 	for _, provider := range []struct{ name, help, version string }{
 		{"anthropic", "claude", "claude-cli 2.1.309"},
+		{"subq", "claude", "claude-cli 2.1.309"},
 		{"openai", "codex", "codex-cli 0.164.0"},
 		{"google", "gemini", "gemini-cli 0.64.0"},
 	} {

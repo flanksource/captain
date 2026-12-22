@@ -54,6 +54,9 @@ func TestCatalogInfoMatchesCatalog(t *testing.T) {
 		}
 		if !m.IsAgent() {
 			want := m.Provider == Anthropic && m.Mode == ModeAPI
+			if m.Provider == Bash {
+				want = binaryOnPath("bash")
+			}
 			if got.Configured != want {
 				t.Fatalf("row %d (%s) configured = %v, want %v", i, m.ID, got.Configured, want)
 			}

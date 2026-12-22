@@ -53,7 +53,7 @@ var _ = Describe("CLI model selection", func() {
 		Expect(cfg.Model.Name).To(Equal("gemini-3.6-flash"))
 		Expect(cfg.Model.Provider).To(Equal(api.Google))
 		Expect(cfg.Model.Mode).To(Equal(api.ModeAPI))
-		Expect(cfg.Model.Effort).To(Equal(api.EffortHigh))
+		Expect(cfg.Model.Effort).To(Equal(api.EffortMedium))
 		Expect(resolved.Resolution.Provenance["/effort"].Source.Name).To(Equal("CLI flags"))
 		Expect(resolved.Resolution.Provenance["/effort"].NormalizedBy).To(HaveField("Kind", api.FieldSourceCatalog))
 		Expect(resolved.Resolution.Trace).To(HaveExactElements(HaveField("Spec.Model.Name", "api:gemini-3.6-flash:xhigh")))
