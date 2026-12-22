@@ -4,7 +4,9 @@ package promptrun_test
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -158,6 +160,119 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(admission.CWD).To(Equal("/workspace/src"), "the run started where the runner says it did")
 		Expect(admission.ProviderSessionID).To(Equal(providerSessionID), "the relayed events are observed")
+	})
+
+	// detachedRun records a run whose runner starts it, relays what before does, and returns once
+	// its caller detaches, leaving it running.
+	detachedRun := func(ctx context.Context, in promptrun.Input, before func(promptrun.Input)) promptrun.Result {
+		sandbox.run = func(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			Expect(started(in.Resolved.Spec)).To(Succeed())
+			before(in)
+			<-ctx.Done()
+			return promptrun.Result{}, fmt.Errorf("substrate run 0123456789ab: %w", context.Cause(ctx))
+		}
+		ctx, detach := context.WithCancelCause(ctx)
+		time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+		result, err := promptrun.Run(ctx, in)
+		Expect(err).To(MatchError(promptrun.ErrDetached))
+		return result
+	}
+
+	sessionOf := func(ctx context.Context, db *database.DB, run uuid.UUID) uuid.UUID {
+		recorded, err := db.GetPromptRun(ctx, run)
+		Expect(err).NotTo(HaveOccurred())
+		return recorded.SessionID
+	}
+
+	It("leaves a recorded run running when its caller detaches", func(ctx SpecContext) {
+		db := openRecordDB()
+		in := wholeRun()
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+
+		result := detachedRun(ctx, in, func(promptrun.Input) {})
+
+		Expect(result.PromptRunID).NotTo(Equal(uuid.Nil))
+		run, err := db.GetPromptRun(ctx, result.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.State).To(Equal(database.PromptRunStateRunning), "a caller takes the run over from where it runs on")
+		Expect(run.FinishedAt).To(BeNil())
+	})
+
+	It("takes a recorded run over in place, keeping what its environment said before", func(ctx SpecContext) {
+		db := openRecordDB()
+		in := wholeRun()
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+		first := detachedRun(ctx, in, func(in promptrun.Input) {
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "created", Data: map[string]any{"environment": "captain-run-0123456789ab", "worker": "worker-1"}})
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "attached", Data: map[string]any{"process": "p-1"}})
+		})
+
+		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			Expect(string(in.TakeOver)).To(Equal(`{"process":"p-1"}`))
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "taken-over", Data: map[string]any{"process": "p-1"}})
+			Expect(started(in.Resolved.Spec)).To(Succeed())
+			return promptrun.Result{Response: &api.Response{Text: "done after the take-over"}, Passed: true}, nil
+		}
+		takeOver := wholeRun()
+		takeOver.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{SessionID: sessionOf(ctx, db, first.PromptRunID)},
+			PromptRunID: first.PromptRunID, AdmissionKey: in.Record.AdmissionKey}
+		takeOver.TakeOver, takeOver.Seen = []byte(`{"process":"p-1"}`), 1
+		result, err := promptrun.Run(ctx, takeOver)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(result.PromptRunID).To(Equal(first.PromptRunID), "the run taken over is the run, not another")
+		run, err := db.GetPromptRun(ctx, first.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.State).To(Equal(database.PromptRunStateSucceeded))
+		Expect(run.ResultText).To(Equal("done after the take-over"))
+		Expect(run.Metadata["sandbox"]).To(And(
+			HaveKeyWithValue("environment", "captain-run-0123456789ab"),
+			HaveKeyWithValue("worker", "worker-1"),
+			HaveKeyWithValue("process", "p-1"),
+		), "what the environment said before the take-over stays")
+	})
+
+	It("rewrites a taken-over API-mode run's transcript from the turns it replays", func(ctx SpecContext) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		db := openRecordDB()
+		in := wholeRun()
+		in.Resolved.Spec.Model = api.Model{Name: apiModel, Provider: api.Anthropic, Mode: api.ModeAPI}
+		in.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{Sessions: hostTree()}, AdmissionKey: "admission-" + uuid.NewString()}
+		asked := apiTurn(api.RoleUser, nil, api.Part{Type: api.PartText, Text: "Triage this TODO."})
+		answered := apiTurn(api.RoleAssistant, &ai.Usage{InputTokens: 2000, OutputTokens: 500}, api.Part{Type: api.PartText, Text: "Looking."})
+		first := detachedRun(ctx, in, func(in promptrun.Input) {
+			in.OnEvent(1, asked)
+			in.OnEvent(1, answered)
+		})
+
+		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
+			Expect(started(in.Resolved.Spec)).To(Succeed())
+			in.OnEvent(1, asked)
+			in.OnEvent(1, answered)
+			in.OnEvent(2, apiTurn(api.RoleAssistant, &ai.Usage{InputTokens: 100, OutputTokens: 50}, api.Part{Type: api.PartText, Text: `{"summary":"done"}`}))
+			return promptrun.Result{Response: &api.Response{Text: `{"summary":"done"}`}, Passed: true}, nil
+		}
+		takeOver := wholeRun()
+		takeOver.Resolved.Spec.Model = in.Resolved.Spec.Model
+		takeOver.Record = &promptrun.Recording{DB: db, Placement: promptrun.Placement{SessionID: sessionOf(ctx, db, first.PromptRunID)},
+			PromptRunID: first.PromptRunID, AdmissionKey: in.Record.AdmissionKey}
+		takeOver.TakeOver, takeOver.Seen = []byte(`{}`), 3
+		_, err := promptrun.Run(ctx, takeOver)
+		Expect(err).NotTo(HaveOccurred())
+
+		run, err := db.GetPromptRun(ctx, first.PromptRunID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.ExecutionSessionID).NotTo(BeNil())
+		transcript, err := db.GetSession(ctx, *run.ExecutionSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		path, err := history.APITranscriptPath(transcript.ProviderSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		data, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Count(string(data), `"subtype":"init"`)).To(Equal(1), "one conversation, started once")
+		Expect(strings.Count(string(data), "Triage this TODO.")).To(Equal(1))
+		Expect(strings.Count(string(data), "Looking.")).To(Equal(1))
+		Expect(strings.Count(string(data), `{\"summary\":\"done\"}`)).To(Equal(1), string(data))
 	})
 
 	It("writes a recorded API-mode run's transcript from the turns the runner relays, which files their calls", func(ctx SpecContext) {

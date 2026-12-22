@@ -78,7 +78,7 @@ func (c *apiConversation) observe(ev ai.Event) {
 		ev.Model = usage.Model
 	}
 	if c.transcript == nil {
-		transcript, err := startAPITranscript(uuid.NewString(), c.cwd, c.provider.GetModel(), nil)
+		transcript, err := startAPITranscript(uuid.NewString(), c.cwd, c.provider.GetModel(), nil, false)
 		if err != nil {
 			logger.Warnf("promptrun: the run's API-mode calls can't be transcribed: %v", err)
 			c.unwritable = true
@@ -138,7 +138,7 @@ func (j *transcribedJudge) transcribe(req ai.Request, response *ai.Response, cal
 	if response != nil && response.Model != "" {
 		model = response.Model
 	}
-	transcript, err := startAPITranscript(uuid.NewString(), j.cwd, model, nil)
+	transcript, err := startAPITranscript(uuid.NewString(), j.cwd, model, nil, false)
 	if err != nil {
 		return err
 	}
