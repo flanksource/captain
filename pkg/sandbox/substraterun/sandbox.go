@@ -235,6 +235,9 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if err != nil {
 		return promptrun.Result{}, err
 	}
+	into := firstNonEmpty(s.options.branch, branch(run))
+	attachment := Attachment{Run: run, Environment: env.ID(), Process: proc.ID(), Repository: repo, Base: start.base, Setup: start.setup, Branch: into}
+	report("attached", "the run's program runs as process "+proc.ID()+" in environment "+env.ID(), attachment.data())
 	if s.options.keep || managedCodex {
 		// The environment outlives the run, so nothing the run started may: the next run would
 		// share it with what this one left running. A managed Codex login is read back only once
@@ -290,7 +293,6 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		}
 		return result, fmt.Errorf("substrate run %s exited %d without a result; its output %s", run, code, output.where())
 	}
-	into := firstNonEmpty(s.options.branch, branch(run))
 	head, fetchErr := fetchCommits(ctx, env, repo, run, into, start, &result)
 	if fetchErr != nil {
 		return result, errors.Join(err, fetchErr)
@@ -299,6 +301,31 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		report("commits", "brought the run's commits back on "+into+" at "+head, map[string]any{"branch": into, "head": head})
 	}
 	return result, err
+}
+
+// Attachment is where a run lives, which RunRemote reports as the data of its `attached`
+// environment event once the run's program starts, before it relays any of the run's messages: what
+// a caller needs to take the run over once the caller that started it is gone.
+type Attachment struct {
+	// Run names the run: its environment, when captain named it, branch and log.
+	Run string `json:"run"`
+	// Environment and Process are the run's environment and its program's process in it.
+	Environment string `json:"environment"`
+	Process     string `json:"process"`
+	// Repository is where the run's commits come back to, as Branch, from the commit the run
+	// started at, Setup: Base with the caller's uncommitted work on top, or Base itself.
+	Repository string `json:"repository"`
+	Base       string `json:"base"`
+	Setup      string `json:"setup"`
+	Branch     string `json:"branch"`
+}
+
+// data is the attachment as an environment event's data.
+func (a Attachment) data() map[string]any {
+	return map[string]any{
+		"run": a.Run, "environment": a.Environment, "process": a.Process,
+		"repository": a.Repository, "base": a.Base, "setup": a.Setup, "branch": a.Branch,
+	}
 }
 
 // environment is the run's environment: the one the caller keeps, opened with an empty run

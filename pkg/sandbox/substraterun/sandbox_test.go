@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -318,7 +319,7 @@ func TestAWholeRunReportsWhatHappensToItsEnvironment(t *testing.T) {
 		kinds[index] = event.Kind
 		assert.NotEmpty(t, event.Message, event.Kind)
 	}
-	require.Equal(t, []string{"created", "workspace", "commits", "deleted"}, kinds)
+	require.Equal(t, []string{"created", "workspace", "attached", "commits", "deleted"}, kinds)
 	environment := events[0].Data["environment"]
 	assert.Regexp(t, `^captain-run-[0-9a-f]{12}$`, environment)
 	assert.Equal(t, "ate-env", events[0].Data["atespace"])
@@ -326,8 +327,32 @@ func TestAWholeRunReportsWhatHappensToItsEnvironment(t *testing.T) {
 	worktree := result.Response.Workspace.Worktree
 	assert.Equal(t, worktree.Setup, events[1].Data["commit"], "the run starts from the snapshot of the caller's work")
 	assert.Greater(t, events[1].Data["bundleBytes"], int64(0))
-	assert.Equal(t, map[string]any{"branch": worktree.Branch, "head": worktree.Head}, events[2].Data)
-	assert.Equal(t, environment, events[3].Data["environment"])
+	attachment := events[2].Data
+	run := strings.TrimPrefix(environment.(string), "captain-run-")
+	assert.Equal(t, run, attachment["run"])
+	assert.Equal(t, environment, attachment["environment"])
+	assert.NotEmpty(t, attachment["process"], "the process a caller takes the run over through")
+	assert.Equal(t, f.repo, attachment["repository"])
+	assert.Equal(t, worktree.Base, attachment["base"])
+	assert.Equal(t, worktree.Setup, attachment["setup"])
+	assert.Equal(t, worktree.Branch, attachment["branch"])
+	assert.Equal(t, map[string]any{"branch": worktree.Branch, "head": worktree.Head}, events[3].Data)
+	assert.Equal(t, environment, events[4].Data["environment"])
+}
+
+func TestTheRunsAttachmentIsReportedBeforeAnyOfItsMessages(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	var order []string
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { order = append(order, event.Kind) }
+	in.OnEvent = func(int, ai.Event) { order = append(order, "message") }
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	attached, message := slices.Index(order, "attached"), slices.Index(order, "message")
+	require.GreaterOrEqual(t, attached, 0, "%v", order)
+	require.GreaterOrEqual(t, message, 0, "%v", order)
+	assert.Less(t, attached, message, "a caller keeps the attachment before it handles the run's first message")
 }
 
 func TestAWholeRunReportsWhereItsEnvironmentRuns(t *testing.T) {
