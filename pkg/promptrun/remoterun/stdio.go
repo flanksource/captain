@@ -108,21 +108,29 @@ var ErrNoResult = errors.New("the relocated run ended without a result")
 // to in's OnEvent and Verify.Progress, and the transcript files listed as they change and with the
 // result to transcripts, when set; answers tool calls,
 // approvals and host calls with in's tools, OnApproval and HostCalls on input, its stdin; and
-// returns the run's result and error. Handlers get ctx. A message of a kind it doesn't know is
-// skipped, and a call of one refused. Relay returns when the run sends its result, out ends, or started fails, so a caller cancels a run by
-// ending its process.
+// returns the run's result and error. Handlers get ctx, with the ID of the call they answer
+// (promptrun.CallID). Each message is numbered from the run's start and told to in's OnRelaying
+// before it is handled. A run taken over sends its messages again from its start: the first
+// in.Seen are replayed, and their calls are answered one at a time, in the order the run made
+// them, while every later call is answered as it comes. A message of a kind it doesn't know is
+// skipped, and a call of one refused. Relay returns when the run sends its result, out ends, or
+// started fails, so a caller cancels a run by ending its process.
 func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, transcripts func(TranscriptFiles), out io.Reader, input io.Writer) (promptrun.Result, error) {
 	messages := json.NewDecoder(out)
 	replies := &replier{out: json.NewEncoder(input)}
 	var calls sync.WaitGroup
 	defer calls.Wait()
-	for {
+	for n := 1; ; n++ {
 		var message Message
 		if err := messages.Decode(&message); err != nil {
 			if errors.Is(err, io.EOF) {
 				return promptrun.Result{}, ErrNoResult
 			}
 			return promptrun.Result{}, fmt.Errorf("read the relocated run's messages: %w", err)
+		}
+		replayed := n <= in.Seen
+		if in.OnRelaying != nil {
+			in.OnRelaying(n, replayed)
 		}
 		switch message.Kind {
 		case KindStarted:
@@ -146,6 +154,11 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 				transcripts(*message.Transcripts)
 			}
 		case KindTool, KindApproval, KindHost:
+			if replayed {
+				// What a replayed call's handler records may build on the calls before it.
+				replies.send(answer(ctx, in, message))
+				continue
+			}
 			calls.Add(1)
 			go func() {
 				defer calls.Done()
@@ -174,6 +187,7 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 
 // answer is the caller's reply to call: its tool's output, or its approval decision.
 func answer(ctx context.Context, in promptrun.Input, call Message) Reply {
+	ctx = promptrun.WithCallID(ctx, call.ID)
 	reply := Reply{ID: call.ID}
 	if call.Kind == KindHost {
 		handle, ok := in.HostCalls[call.Name]

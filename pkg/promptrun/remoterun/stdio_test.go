@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -232,4 +234,79 @@ func TestTheCallerAnswersTheHostsCalls(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `"hello ada"`, string(greeted.Output))
 	assert.Equal(t, `the caller has no host call "launch"`, unknown.Error)
+}
+
+// replayedRun writes, as a run taken over would send them from its start: its start, two calls the
+// caller that relayed it before had answered, an event, a call made while no caller relayed it,
+// and its result.
+func replayedRun(t *testing.T, out io.Writer) {
+	t.Helper()
+	encoder := json.NewEncoder(out)
+	call := func(id, query string) Message {
+		message := ToolCallMessage("todo_search", map[string]any{"query": query})
+		message.ID = id
+		return message
+	}
+	for _, message := range []Message{
+		StartedMessage(api.Spec{}),
+		call("call-1", "first"),
+		call("call-2", "second"),
+		EventMessage(1, api.Event{Kind: api.EventText, Text: "looking"}),
+		call("call-3", "third"),
+		ResultMessage(promptrun.Result{Passed: true}, nil),
+	} {
+		require.NoError(t, encoder.Encode(message))
+	}
+}
+
+func TestTheCallsACallerSawBeforeAreAnsweredAgainInTheirOrder(t *testing.T) {
+	stdoutR, stdoutW := io.Pipe()
+	go func() {
+		replayedRun(t, stdoutW)
+		_ = stdoutW.Close()
+	}()
+	var mu sync.Mutex
+	var answered []string
+	in := promptrun.Input{Seen: 3}
+	in.Config.Tools = []api.ToolDefinition{{Name: "todo_search", Handler: func(ctx context.Context, input map[string]any) (any, error) {
+		// The first call takes longest: answered at once, the second would overtake it.
+		if input["query"] == "first" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		answered = append(answered, promptrun.CallID(ctx)+" "+input["query"].(string))
+		return map[string]any{"found": input["query"]}, nil
+	}}}
+	var numbered []string
+	in.OnRelaying = func(n int, replayed bool) { numbered = append(numbered, fmt.Sprintf("%d %t", n, replayed)) }
+
+	_, err := Relay(t.Context(), in, func(api.Spec) error { return nil }, nil, stdoutR, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1 true", "2 true", "3 true", "4 false", "5 false", "6 false"}, numbered,
+		"each message is numbered from the run's start, those the caller saw before as replayed")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"call-1 first", "call-2 second", "call-3 third"}, answered,
+		"the calls the caller saw before are answered one at a time, in the order the run made them")
+}
+
+func TestAHandlerKnowsWhichCallItAnswers(t *testing.T) {
+	c := newChannel(t)
+	in := promptrun.Input{}
+	in.Config.Tools = []api.ToolDefinition{{Name: "todo_search", Handler: func(ctx context.Context, _ map[string]any) (any, error) {
+		return promptrun.CallID(ctx), nil
+	}}}
+	var reply Reply
+	c.environment(func(serve Serve) {
+		reply, _ = serve.Call(ToolCallMessage("todo_search", nil))
+		_ = serve.Send(ResultMessage(promptrun.Result{}, nil))
+	})
+
+	_, err := c.relay(t, in)
+	require.NoError(t, err)
+	var answered string
+	require.NoError(t, json.Unmarshal(reply.Output, &answered))
+	assert.Equal(t, reply.ID, answered)
+	assert.NotEmpty(t, answered)
 }

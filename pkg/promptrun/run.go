@@ -102,6 +102,13 @@ type Input struct {
 	// environment event's data, for a run already running in its environment: the run is taken
 	// over there, its messages handed over from its start, instead of a run being started.
 	TakeOver json.RawMessage
+	// Seen is how many of a taken-over run's messages the caller that relayed it before handled, as
+	// OnRelaying numbered them. They are relayed again as replayed, and their calls are answered one
+	// at a time, in the order the run made them.
+	Seen int
+	// OnRelaying, when set, is told each of a whole run's messages' number, counted from the run's
+	// start, before the message is handled, and whether it is replayed (at most Seen).
+	OnRelaying func(n int, replayed bool)
 	// OnEnvironmentEvent receives what happens to a whole run's environment as it happens: created
 	// or opened, the workspace written into it, the commits brought back, the program's exit, and
 	// whether the environment was deleted or kept. nil drops them.
