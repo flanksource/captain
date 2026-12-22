@@ -122,9 +122,21 @@ captain sandbox substrate configure --backend-name beta-substrate \
 3. It writes the run's task and the bundle to `/var/tmp/captain-run` (on the environment's disk, as `/tmp` may be a tmpfs that takes the environment's memory) and starts the backend's `command` there, by default `captain sandbox substrate run-task`.
 4. The run's events, verification progress, tool calls and approvals go to an outbox in the run's directory, in segments captain reads as the process's stdout notes each one; substrate keeps only 10 MiB of a process's output, so a long run's messages couldn't go there. The caller's answers go in on its stdin. Its stderr goes to `~/.captain/sandbox/substrate/<run>/agent.log`, or to `Input.EnvironmentOutput` when an embedding host sets it. The agent's transcripts come back every 10 seconds while they change, and are kept under your `~/.claude/projects` or `~/.codex/sessions`, as a local run's are, unless the host takes them with `Input.OnTranscript`. The calls those transcripts miss come back as captain's API transcripts, under `~/.captain/transcripts/api`: an agent's API-mode fallback, the verification prompts an API-mode model judges, and the token counts the Gemini CLI, which keeps no transcript the environment sends, reports.
 5. What the run committed, plus anything it left uncommitted, comes back as branch `captain/substrate/<run>`. A spec whose setup makes a worktree gets it in the environment, and the worktree's branch is what comes back. The result's `Workspace.Worktree` names it: `Base` is your `HEAD`, `Setup` the snapshot of your uncommitted work, `Head` the branch's tip. Your checkout is left as it was.
-6. The environment is deleted however the run ends. If substrate can't delete it, captain warns and the run's outcome stands.
+6. The environment is deleted however the run ends, unless its caller [hands it to another caller](#hand-a-run-to-another-caller). If substrate can't delete it, captain warns and the run's outcome stands.
 
 Stopping a run kills its process. A run whose process exits without a result fails with `substrate run <run> exited <code> without a result; its output is in <log>`.
+
+## Hand a run to another caller
+
+A host that restarts, as a server does on each deploy, need not lose the runs it was relaying.
+
+1. Once a run's process starts, before any of its messages, the run reports an `attached` environment event. Its data is the run's attachment: the environment, the process, and where its commits come back from. The host keeps it.
+2. The host stops relaying by cancelling the run's context with cause `promptrun.ErrDetached`. The run returns that error, reports `detached`, and is left running in its environment. A recorded run stays `running`.
+3. Another caller, the restarted host for one, calls `promptrun.Run` with `Input.TakeOver` set to the attachment, and the recording names the same run. The run reports `taken-over`, and its messages are relayed again from its start. Its commits come back as they would have, and its environment is deleted when it ends.
+
+Every message is numbered from the run's start. `Input.OnRelaying` hears each number before the message is handled, so the host can keep how many it has handled. A host taking over sets `Input.Seen` to that count. Those messages come again as replayed, and their tool calls, approvals and host calls are answered again one at a time, in the order the run made them. Each call has the same ID it had the first time, and a handler finds it with `promptrun.CallID(ctx)`, so a handler can answer a call it already answered without doing its work twice. A recorded run's API transcript is written again from the turns the run relays.
+
+A run whose environment is gone can't be taken over. Neither can a Codex run whose login the caller that started it leased.
 
 ## Environments left behind
 
