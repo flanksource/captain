@@ -188,8 +188,14 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		placed["template"] = s.options.client.Template
 		report("created", "created environment "+env.ID()+where, placed)
 	}
+	// A detached run is left running for a caller to take over: its process, its environment and
+	// what it holds there stay.
+	detached := false
 	defer output.wait()
 	defer func() {
+		if detached {
+			return
+		}
 		if s.options.keep {
 			report("kept", "left environment "+env.ID()+" running for the next run", map[string]any{"environment": env.ID()})
 			return
@@ -243,6 +249,9 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		// share it with what this one left running. A managed Codex login is read back only once
 		// its writer is gone, and this runs before that read.
 		defer func() {
+			if detached {
+				return
+			}
 			if err := proc.Kill(context.WithoutCancel(ctx)); err != nil {
 				logger.Warnf("substrate run %s ended, but killing its program in kept environment %s failed: %v", run, env.ID(), err)
 			}
@@ -276,6 +285,12 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	messages := remoterun.Messages(ctx, proc.Stdout(ctx), path.Join(RunDir, OutboxDir), readOutbox(env), outboxSegmentLimit)
 	defer func() { _ = messages.Close() }()
 	result, err = remoterun.Relay(ctx, in, started, listTranscripts, messages, proc.Input(ctx))
+	if errors.Is(context.Cause(ctx), promptrun.ErrDetached) {
+		detached = true
+		output.stop()
+		report("detached", "the caller detached, leaving the run running in environment "+env.ID(), attachment.data())
+		return result, fmt.Errorf("substrate run %s: %w", run, promptrun.ErrDetached)
+	}
 	if ctx.Err() != nil {
 		if killErr := proc.Kill(context.WithoutCancel(ctx)); killErr != nil {
 			logger.Warnf("substrate run %s stopped, but killing it failed: %v", run, killErr)
@@ -676,6 +691,8 @@ type outputLog struct {
 	to   io.Writer
 	path string
 	done chan struct{}
+	// stopCopy ends the copy before the process does, as when the caller detaches from the run.
+	stopCopy context.CancelFunc
 }
 
 func (o *outputLog) copy(ctx context.Context, proc *substrate.Proc) error {
@@ -691,9 +708,12 @@ func (o *outputLog) copy(ctx context.Context, proc *substrate.Proc) error {
 		to, closeTo = file, file.Close
 	}
 	o.done = make(chan struct{})
-	stderr := proc.Stderr(context.WithoutCancel(ctx))
+	copyCtx, stopCopy := context.WithCancel(context.WithoutCancel(ctx))
+	o.stopCopy = stopCopy
+	stderr := proc.Stderr(copyCtx)
 	go func() {
 		defer close(o.done)
+		defer stopCopy()
 		defer func() { _ = closeTo() }()
 		defer func() { _ = stderr.Close() }()
 		_, _ = io.Copy(to, stderr)
@@ -709,7 +729,14 @@ func (o *outputLog) where() string {
 	return "is in " + o.path
 }
 
-// wait waits for the copy to finish, which it does once the process is gone.
+// stop ends the copy while the process runs on.
+func (o *outputLog) stop() {
+	if o.stopCopy != nil {
+		o.stopCopy()
+	}
+}
+
+// wait waits for the copy to finish, which it does once the process is gone or the copy is stopped.
 func (o *outputLog) wait() {
 	if o.done != nil {
 		<-o.done

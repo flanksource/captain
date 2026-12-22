@@ -509,6 +509,55 @@ func TestAStoppedRunIsKilledAndItsEnvironmentDeleted(t *testing.T) {
 	assert.Len(t, f.server.Deleted(), 1)
 }
 
+func TestADetachedRunIsLeftRunningInItsEnvironment(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("hang")
+	ctx, detach := context.WithCancelCause(t.Context())
+	var events []promptrun.EnvironmentEvent
+	var attachment map[string]any
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		events = append(events, event)
+		if event.Kind == "attached" {
+			attachment = event.Data
+			time.AfterFunc(time.Second, func() { detach(promptrun.ErrDetached) })
+		}
+	}
+
+	begun := time.Now()
+	_, err := promptrun.Run(ctx, in)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, promptrun.ErrDetached)
+	assert.Less(t, time.Since(begun), 30*time.Second, "detaching doesn't wait for the run")
+	assert.Empty(t, f.server.Deleted(), "the environment is left for a caller to take the run over in")
+	require.NotNil(t, attachment)
+	assert.Equal(t, "detached", events[len(events)-1].Kind)
+	assert.Equal(t, attachment["environment"], events[len(events)-1].Data["environment"])
+
+	env, err := f.client(t).Open(t.Context(), substrate.Environment{ID: attachment["environment"].(string)})
+	require.NoError(t, err)
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stopWaiting()
+	_, err = env.Process(attachment["process"].(string)).Wait(waitCtx)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the run's program still runs")
+}
+
+func TestARunStoppedForAnyOtherReasonIsStillKilledAndDeleted(t *testing.T) {
+	f := newFixture(t)
+	ctx, stop := context.WithCancelCause(t.Context())
+	in := f.input("hang")
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			time.AfterFunc(time.Second, func() { stop(errors.New("the user stopped it")) })
+		}
+	}
+
+	_, err := promptrun.Run(ctx, in)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, promptrun.ErrDetached)
+	assert.Contains(t, err.Error(), "the user stopped it")
+	assert.Len(t, f.server.Deleted(), 1)
+}
+
 func TestACallersHooksWithoutTheirDataAreRefused(t *testing.T) {
 	f := newFixture(t)
 	in := f.input("fix the build")
