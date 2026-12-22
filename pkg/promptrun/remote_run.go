@@ -4,6 +4,7 @@ package promptrun
 
 import (
 	"context"
+	"errors"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
@@ -18,6 +19,11 @@ import (
 type RemoteRunner interface {
 	RunRemote(ctx context.Context, in Input, started func(api.Spec) error) (Result, error)
 }
+
+// ErrDetached is the cause a caller ends a remote run's context with to leave the run running in
+// its environment instead of stopping it, so a caller can take it over from the attachment the
+// runner reported. The runner returns an error wrapping it.
+var ErrDetached = errors.New("the caller detached from the run, which runs on without it")
 
 func init() {
 	api.RegisterSandboxCapabilityCheck(api.CapabilityRemoteRun, func(sandbox api.Sandbox) bool {
