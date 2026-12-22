@@ -494,6 +494,10 @@ func (e *Env) Start(ctx context.Context, process Process) (*Proc, error) {
 	return &Proc{env: e, id: started.GetProcessId()}, nil
 }
 
+// Process is the process id started in the environment, as Start returned it: a caller that
+// didn't start it, as one taking over a run, follows, answers, waits on or kills it through this.
+func (e *Env) Process(id string) *Proc { return &Proc{env: e, id: id} }
+
 // ID is the process's ID in its environment.
 func (p *Proc) ID() string { return p.id }
 
