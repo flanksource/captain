@@ -244,7 +244,8 @@ export function CommandPalette({
               ? "+" + more + " more"
               : undefined)
       }
-      emptyState={searching ? "Searching…" : "No sessions or prompts match"}
+      loading={searching}
+      emptyState="No sessions or prompts match"
     />
   );
 }
