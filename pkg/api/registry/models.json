@@ -1,5 +1,66 @@
 [
   {
+    "id": "claude-opus-5-6",
+    "provider": "anthropic",
+    "family": "opus",
+    "version": "5.6",
+    "label": "Claude Opus 5.6",
+    "releaseDate": "2026-12-21",
+    "reasoning": true,
+    "contextWindow": 1000000,
+    "cost": {
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.2,
+      "cacheWrite": 5
+    },
+    "inputMediaTypes": [
+      "image/*",
+      "application/pdf"
+    ],
+    "preferred": true,
+    "adaptiveThinking": true,
+    "supportedEfforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "defaultEffort": "medium",
+    "priority": 1
+  },
+  {
+    "id": "claude-sonnet-5-6",
+    "provider": "anthropic",
+    "family": "sonnet",
+    "version": "5.6",
+    "label": "Claude Sonnet 5.6",
+    "releaseDate": "2026-12-21",
+    "reasoning": true,
+    "contextWindow": 1000000,
+    "cost": {
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5
+    },
+    "inputMediaTypes": [
+      "image/*",
+      "application/pdf"
+    ],
+    "preferred": true,
+    "adaptiveThinking": true,
+    "supportedEfforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "defaultEffort": "medium"
+  },
+  {
     "id": "claude-fable-5-2",
     "provider": "anthropic",
     "family": "fable",
@@ -78,7 +139,6 @@
       "image/*",
       "application/pdf"
     ],
-    "preferred": true,
     "adaptiveThinking": true,
     "supportedEfforts": [
       "low",
@@ -108,7 +168,6 @@
       "image/*",
       "application/pdf"
     ],
-    "preferred": true,
     "adaptiveThinking": true,
     "supportedEfforts": [
       "low",
@@ -117,8 +176,7 @@
       "xhigh",
       "max"
     ],
-    "defaultEffort": "medium",
-    "priority": 1
+    "defaultEffort": "medium"
   },
   {
     "id": "claude-fable-5-1",
@@ -1011,6 +1069,36 @@
     ]
   },
   {
+    "id": "gemini-helium",
+    "provider": "google",
+    "family": "gemini",
+    "version": "helium",
+    "label": "Gemini Helium",
+    "releaseDate": "2026-12-18",
+    "reasoning": true,
+    "temperature": true,
+    "contextWindow": 1048576,
+    "cost": {
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075
+    },
+    "inputMediaTypes": [
+      "image/*",
+      "video/*",
+      "audio/*",
+      "application/pdf"
+    ],
+    "preferred": true,
+    "supportedEfforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "priority": 4
+  },
+  {
     "id": "gemini-4-neon",
     "provider": "google",
     "family": "gemini",
@@ -1061,14 +1149,12 @@
       "audio/*",
       "application/pdf"
     ],
-    "preferred": true,
     "supportedEfforts": [
       "low",
       "medium",
       "high",
       "xhigh"
-    ],
-    "priority": 4
+    ]
   },
   {
     "id": "gemini-4-carbon",
@@ -1137,9 +1223,9 @@
     "temperature": true,
     "contextWindow": 1048576,
     "cost": {
-      "input": 0.75,
-      "output": 3.75,
-      "cacheRead": 0.075
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.15
     },
     "inputMediaTypes": [
       "image/*",
@@ -1166,9 +1252,9 @@
     "temperature": true,
     "contextWindow": 1048576,
     "cost": {
-      "input": 0.75,
-      "output": 3.75,
-      "cacheRead": 0.075
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.15
     },
     "inputMediaTypes": [
       "image/*",
@@ -1193,9 +1279,9 @@
     "temperature": true,
     "contextWindow": 1048576,
     "cost": {
-      "input": 0.75,
-      "output": 3.75,
-      "cacheRead": 0.075
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.15
     },
     "inputMediaTypes": [
       "image/*",
@@ -1247,9 +1333,9 @@
     "temperature": true,
     "contextWindow": 1048576,
     "cost": {
-      "input": 0.75,
-      "output": 3.75,
-      "cacheRead": 0.075
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.15
     },
     "inputMediaTypes": [
       "image/*",
@@ -1532,9 +1618,9 @@
     "temperature": true,
     "contextWindow": 1048576,
     "cost": {
-      "input": 0.75,
-      "output": 3.75,
-      "cacheRead": 0.075
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.15
     },
     "inputMediaTypes": [
       "image/*",
@@ -1548,8 +1634,8 @@
     "provider": "deepseek",
     "family": "deepseek",
     "version": "flash",
-    "label": "DeepSeek V4.1 Flash 1017",
-    "releaseDate": "2026-10-17",
+    "label": "DeepSeek V4.1 Flash 1214",
+    "releaseDate": "2026-12-14",
     "reasoning": true,
     "temperature": true,
     "contextWindow": 1048576,
@@ -1570,7 +1656,7 @@
     "family": "deepseek",
     "version": "v4-flash",
     "label": "DeepSeek V4 Flash",
-    "releaseDate": "2026-10-17",
+    "releaseDate": "2026-12-14",
     "reasoning": true,
     "temperature": true,
     "contextWindow": 1048576,
@@ -1589,7 +1675,7 @@
     "family": "deepseek",
     "version": "v4-flash-vision-exp",
     "label": "DeepSeek V4 Flash Vision Exp",
-    "releaseDate": "2026-10-17",
+    "releaseDate": "2026-12-14",
     "reasoning": true,
     "temperature": true,
     "contextWindow": 1048576,
@@ -1618,17 +1704,6 @@
       "cacheRead": 0.022
     },
     "preferred": true
-  },
-  {
-    "id": "bash",
-    "provider": "bash",
-    "family": "bash",
-    "version": "",
-    "label": "Bash",
-    "releaseDate": "2026-11-06",
-    "cost": {},
-    "preferred": true,
-    "priority": 1
   },
   {
     "id": "subq-savant-latest",
@@ -1670,6 +1745,17 @@
     "cost": {
       "input": 0.042
     },
+    "preferred": true,
+    "priority": 1
+  },
+  {
+    "id": "bash",
+    "provider": "bash",
+    "family": "bash",
+    "version": "",
+    "label": "Bash",
+    "releaseDate": "2026-11-06",
+    "cost": {},
     "preferred": true,
     "priority": 1
   }

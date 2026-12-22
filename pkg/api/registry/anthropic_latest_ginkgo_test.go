@@ -11,7 +11,7 @@ var _ = Describe("Claude Fable 5.2", func() {
 	DescribeTable("resolves the bare Claude sentinel to Opus", func(mode RuntimeMode) {
 		resolved, ok := Anthropic.ResolveExact(mode, "claude")
 		Expect(ok).To(BeTrue())
-		Expect(resolved).To(Equal("claude-opus-5-5"))
+		Expect(resolved).To(Equal("claude-opus-5-6"))
 	},
 		Entry("CLI", ModeCLI),
 		Entry("agent", ModeAgent),
@@ -66,8 +66,8 @@ var _ = Describe("Claude Fable 5.2", func() {
 	})
 })
 
-var _ = Describe("Claude Sonnet 5.5", func() {
-	const model = "claude-sonnet-5-5"
+var _ = Describe("Claude Sonnet 5.6", func() {
+	const model = "claude-sonnet-5-6"
 
 	DescribeTable("resolves the latest Sonnet on every Claude runtime", func(mode RuntimeMode) {
 		resolved, ok := Anthropic.ResolveExact(mode, "sonnet")
@@ -87,12 +87,12 @@ var _ = Describe("Claude Sonnet 5.5", func() {
 		entry, ok := Anthropic.Lookup(model)
 		Expect(ok).To(BeTrue())
 		Expect(entry.Preferred).To(BeTrue())
-		Expect(entry.ReleaseDate).To(Equal("2026-09-28"))
+		Expect(entry.ReleaseDate).To(Equal("2026-12-21"))
 		Expect(entry.ContextWindow).To(Equal(1_000_000))
 		Expect(entry.Temperature).To(BeFalse())
 		Expect(entry.AdaptiveThinking).To(BeTrue())
 		Expect(entry.SupportedEfforts).To(Equal([]Effort{EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax}))
-		Expect(entry.DefaultEffort).To(Equal(EffortHigh))
+		Expect(entry.DefaultEffort).To(Equal(EffortMedium))
 		price, ok := CostFor(model)
 		Expect(ok).To(BeTrue())
 		Expect(price).To(Equal(ModelCost{Input: 2, Output: 10, CacheRead: 0.1, CacheWrite: 2.5}))

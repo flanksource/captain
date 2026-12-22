@@ -52,13 +52,21 @@
     "preferred": false,
     "defaultEffort": "high"
   },
-  "claude-opus-5-5": {
+  "claude-opus-5-6": {
     "preferred": true,
     "priority": 1,
     "defaultEffort": "medium"
   },
-  "claude-sonnet-5-5": {
+  "claude-sonnet-5-6": {
     "preferred": true,
+    "defaultEffort": "medium"
+  },
+  "claude-opus-5-5": {
+    "preferred": false,
+    "defaultEffort": "medium"
+  },
+  "claude-sonnet-5-5": {
+    "preferred": false,
     "defaultEffort": "high"
   },
   "claude-haiku-5-5": {
@@ -200,9 +208,12 @@
     "preferred": true,
     "priority": 3
   },
-  "gemini-4-hydrogen": {
+  "gemini-helium": {
     "preferred": true,
     "priority": 4
+  },
+  "gemini-4-hydrogen": {
+    "preferred": false
   },
   "gemini-2.5-pro": {
     "preferred": false

@@ -81,8 +81,8 @@ var _ = Describe("authored model field presence", func() {
 		model := Model{Name: "agent:sonnet:ultra", Fallbacks: ModelList{{Name: "api:sonnet:ultra"}}}
 		resolved, err := ResolveModel(model)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resolved.Effort).To(Equal(EffortHigh))
-		Expect(resolved.Fallbacks[0].Effort).To(Equal(EffortHigh))
+		Expect(resolved.Effort).To(Equal(EffortMedium))
+		Expect(resolved.Fallbacks[0].Effort).To(Equal(EffortMedium))
 		Expect(model.Name).To(Equal("agent:sonnet:ultra"))
 		Expect(model.Fallbacks[0].Name).To(Equal("api:sonnet:ultra"))
 	})
