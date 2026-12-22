@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,6 +128,20 @@ func environment() error {
 	reply, err := serve.Call(remoterun.ToolCallMessage("todo_search", map[string]any{"query": "build"}))
 	if err != nil {
 		return err
+	}
+	if spec.Prompt.User == "fix the build after a pause" {
+		// The run goes on once its caller says so, whether or not a caller is relaying it then.
+		for {
+			if _, err := os.Stat("continue"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		second, err := serve.Call(remoterun.ToolCallMessage("todo_search", map[string]any{"query": "after the pause"}))
+		if err != nil {
+			return err
+		}
+		reply.Output = append(append(reply.Output, " and "...), second.Output...)
 	}
 	dirty := []byte("no work in progress")
 	if spec.Prompt.User != "fix the build without the caller's work" {
@@ -556,6 +572,83 @@ func TestARunStoppedForAnyOtherReasonIsStillKilledAndDeleted(t *testing.T) {
 	assert.NotErrorIs(t, err, promptrun.ErrDetached)
 	assert.Contains(t, err.Error(), "the user stopped it")
 	assert.Len(t, f.server.Deleted(), 1)
+}
+
+func TestARunIsTakenOverFromItsAttachmentAndFinishes(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var queries []any
+	tools := []api.ToolDefinition{{Name: "todo_search", DefaultPermission: api.ToolPolicyAllow, Handler: func(_ context.Context, input map[string]any) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		queries = append(queries, input["query"])
+		return map[string]any{"found": input["query"]}, nil
+	}}}
+
+	// The caller that starts the run detaches once the run's first call is answered.
+	first := f.input("fix the build after a pause")
+	first.Config.Tools = slices.Clone(tools)
+	ctx, detach := context.WithCancelCause(t.Context())
+	var attachment json.RawMessage
+	first.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			attachment, _ = json.Marshal(event.Data)
+		}
+	}
+	first.Config.Tools[0].Handler = func(ctx context.Context, input map[string]any) (any, error) {
+		time.AfterFunc(time.Second, func() { detach(promptrun.ErrDetached) })
+		return tools[0].Handler(ctx, input)
+	}
+	_, err := promptrun.Run(ctx, first)
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	require.NotEmpty(t, attachment)
+
+	// While no caller relays it, the run goes on and makes its second call.
+	var where Attachment
+	require.NoError(t, json.Unmarshal(attachment, &where))
+	env, err := f.client(t).Open(t.Context(), substrate.Environment{ID: where.Environment})
+	require.NoError(t, err)
+	require.NoError(t, env.WriteFile(t.Context(), path.Join(RunDir, "continue"), 0o644, strings.NewReader("")))
+
+	second := f.input("fix the build after a pause")
+	second.Config.Tools = tools
+	second.TakeOver = attachment
+	var kinds []string
+	second.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { kinds = append(kinds, event.Kind) }
+	result, err := promptrun.Run(t.Context(), second)
+	require.NoError(t, err, environmentLog(err))
+	assert.Equal(t, `fixed after {"found":"build"} and {"found":"after the pause"}, with work in progress`, result.Response.Text)
+	assert.Equal(t, []string{"taken-over", "commits", "deleted"}, kinds)
+	worktree := result.Response.Workspace.Worktree
+	require.NotNil(t, worktree)
+	assert.Equal(t, where.Branch, worktree.Branch, "the run's commits come back where its first caller would have brought them")
+	assert.Equal(t, f.head, worktree.Base)
+	assert.Equal(t, "fixed", f.git(t, "show", worktree.Branch+":fixed.txt"))
+	assert.Equal(t, []string{"ate-env/" + where.Environment}, f.server.Deleted())
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []any{"build", "build", "after the pause"}, queries,
+		"the caller that takes the run over is handed the run's calls from its start, the call made while no caller relayed it among them")
+}
+
+func TestARunWhoseEnvironmentIsGoneCannotBeTakenOver(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.TakeOver = json.RawMessage(`{"run":"0123456789ab","environment":"captain-run-0123456789ab","process":"p-1","repository":"` + f.repo + `","base":"` + f.head + `","setup":"` + f.head + `","branch":"captain/substrate/0123456789ab"}`)
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "take over substrate run 0123456789ab: its environment captain-run-0123456789ab is gone")
+}
+
+func TestATakeOverWithoutAnAttachmentIsRefused(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.TakeOver = json.RawMessage(`{"run":"0123456789ab"}`)
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "take over substrate run 0123456789ab: its attachment names no environment or process")
 }
 
 func TestACallersHooksWithoutTheirDataAreRefused(t *testing.T) {
