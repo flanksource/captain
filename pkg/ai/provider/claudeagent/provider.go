@@ -53,7 +53,7 @@ const (
 const methodCanUseTool = "can_use_tool"
 
 const (
-	defaultModel     = "claude-sonnet-5-5"
+	defaultModel     = "claude-sonnet-5-6"
 	errorOutputLimit = 16 * 1024
 	// initTimeout bounds the initialize handshake (after provisioning). The npm
 	// install / tsx cold start happen synchronously before this window.

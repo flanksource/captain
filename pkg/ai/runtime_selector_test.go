@@ -18,7 +18,7 @@ func TestResolveCompactSelectors(t *testing.T) {
 		{
 			name:     "api claude shorthand",
 			in:       api.Model{Name: "api:sonnet-5"},
-			wantName: "claude-sonnet-5-5",
+			wantName: "claude-sonnet-5-6",
 			wantMode: api.ModeAPI,
 		},
 		{
@@ -30,7 +30,7 @@ func TestResolveCompactSelectors(t *testing.T) {
 		{
 			name:     "agent claude shorthand",
 			in:       api.Model{Name: "agent:opus"},
-			wantName: "claude-opus-5-5",
+			wantName: "claude-opus-5-6",
 			wantMode: api.ModeAgent,
 		},
 		{
@@ -44,7 +44,7 @@ func TestResolveCompactSelectors(t *testing.T) {
 			// model name, so the two together name exactly one adapter.
 			name:     "exact mode",
 			in:       api.Model{Name: "cmux:opus"},
-			wantName: "claude-opus-5-5",
+			wantName: "claude-opus-5-6",
 			wantMode: api.ModeCmux,
 		},
 	}
@@ -74,7 +74,7 @@ func TestResolveRendersTheDriverModelID(t *testing.T) {
 		{"cmux:claude-opus-4-8", "claude-opus-4-8"},
 		{"cli:fable-5", "claude-fable-5-2"},
 		{"api:opus-4-8", "claude-opus-4-8"},
-		{"agent:sonnet", "claude-sonnet-5-5"},
+		{"agent:sonnet", "claude-sonnet-5-6"},
 		{"agent:sonnet-4", "claude-sonnet-4-6"},
 		{"agent:claude-sonnet-4-5", "claude-sonnet-4-6"},
 		{"agent:haiku", "claude-haiku-5-5"},
@@ -129,14 +129,14 @@ func TestResolve_FallbackSelectors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if got.Name != "claude-sonnet-5-5" || got.Provider != api.Anthropic || got.Mode != api.ModeAPI {
+	if got.Name != "claude-sonnet-5-6" || got.Provider != api.Anthropic || got.Mode != api.ModeAPI {
 		t.Fatalf("primary = %s %s/%s", got.Provider.Name, got.Mode, got.Name)
 	}
 	if len(got.Fallbacks) != 1 {
 		t.Fatalf("fallback count = %d, want 1", len(got.Fallbacks))
 	}
-	if fb := got.Fallbacks[0]; fb.Name != "claude-opus-5-5" || fb.Provider != api.Anthropic || fb.Mode != api.ModeCmux {
-		t.Fatalf("fallback = %s %s/%s, want anthropic cmux/claude-opus-5-5", fb.Provider.Name, fb.Mode, fb.Name)
+	if fb := got.Fallbacks[0]; fb.Name != "claude-opus-5-6" || fb.Provider != api.Anthropic || fb.Mode != api.ModeCmux {
+		t.Fatalf("fallback = %s %s/%s, want anthropic cmux/claude-opus-5-6", fb.Provider.Name, fb.Mode, fb.Name)
 	}
 }
 
@@ -153,8 +153,8 @@ func TestResolveMulti_ExpandsEachSelector(t *testing.T) {
 		labels = append(labels, model.Provider.Name+" "+string(model.Mode)+":"+model.Name)
 	}
 	want := []string{
-		"anthropic cli:claude-sonnet-5-5",
-		"anthropic cmux:claude-opus-5-5",
+		"anthropic cli:claude-sonnet-5-6",
+		"anthropic cmux:claude-opus-5-6",
 		"openai api:gpt-5.5",
 		"openai agent:gpt-5.5",
 		"openai cli:gpt-5.5",
