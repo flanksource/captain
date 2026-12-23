@@ -161,7 +161,9 @@ func Admit(ctx context.Context, in Input) (*database.PromptRun, error) {
 		if finishedRun(run.State) {
 			return fmt.Errorf("%w: admission resolved run %s, which is %s", ErrRunFinished, run.ID, run.State)
 		}
-		if run, err = runowner.Claim(ctx, tx, run.ID, runowner.ClaimOptions{}); err != nil {
+		// A run taken over is claimed from the caller that started it, whose heartbeat may not have
+		// gone stale yet.
+		if run, err = runowner.Claim(ctx, tx, run.ID, runowner.ClaimOptions{TakeOver: len(in.TakeOver) > 0}); err != nil {
 			return fmt.Errorf("promptrun: claim run: %w", err)
 		}
 		if rec.Link != nil {

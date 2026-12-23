@@ -207,6 +207,9 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "attached", Data: map[string]any{"process": "p-1"}})
 		})
 
+		// The caller that started it stopped a moment ago, on another host: its heartbeat is fresh.
+		Expect(db.Gorm().WithContext(ctx).Exec(`UPDATE captain_prompt_runs SET owner_host_id = 'caller-before', owner_pid = 1,
+			owner_started_at = now(), owner_token = ?, owner_heartbeat_at = now() WHERE id = ?`, uuid.New(), first.PromptRunID).Error).To(Succeed())
 		sandbox.run = func(_ context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
 			Expect(string(in.TakeOver)).To(Equal(`{"process":"p-1"}`))
 			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "taken-over", Data: map[string]any{"process": "p-1"}})
