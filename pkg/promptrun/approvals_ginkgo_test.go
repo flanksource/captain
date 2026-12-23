@@ -88,4 +88,47 @@ var _ = g.Describe("Captain approval binding", func() {
 		Eventually(outcomes, 3*time.Second).Should(Receive(&got))
 		Expect(got.err).To(MatchError(ContainSubstring("cancel")))
 	})
+
+	g.It("leaves an approval pending when the run's caller detaches, for the caller that takes it over", func(ctx g.SpecContext) {
+		handle := dbtest.ForGinkgo(dbtest.Options{Name: "captain_promptrun_approvals"})
+		db, err := database.Open(ctx, database.WithDSN(handle.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		g.DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+		events := make(chan ai.Event, 2)
+		recording := &Recording{
+			DB: db, Placement: Placement{Sessions: []database.CreateSessionInput{{
+				ID: uuid.New(), Source: "gavel", Provider: "todos", HostID: "approval-detach", CWD: "/work/repo",
+			}}},
+			Origin: "gavel.todos", PromptRunID: uuid.New(),
+		}
+		in := Input{
+			Resolved: api.ResolvedSpec{Spec: api.Spec{
+				Prompt:      api.Prompt{User: "push the change"},
+				Permissions: api.Permissions{ApprovalTimeout: "10s"},
+			}},
+			Record: recording, Approvals: &ApprovalOptions{RequestedBy: "gavel-dashboard"},
+			OnEvent: func(_ int, event ai.Event) { events <- event },
+		}
+		run, err := Admit(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		runCtx, detach := context.WithCancelCause(ctx)
+		defer detach(nil)
+		Expect(bindApprovals(runCtx, &in, newRecorder(ctx, recording, run))).To(Succeed())
+		failed := make(chan error, 1)
+		go func() {
+			_, err := in.Config.OnApproval(context.Background(), api.ApprovalRequest{
+				Kind: api.ApprovalKindTool, Tool: "Bash", Input: map[string]any{"command": "git push"}, ToolUseID: "toolu_detach",
+			})
+			failed <- err
+		}()
+		var event ai.Event
+		Eventually(events, 5*time.Second).Should(Receive(&event))
+
+		detach(ErrDetached)
+
+		Eventually(failed, 3*time.Second).Should(Receive(HaveOccurred()))
+		request, err := db.GetTurnRequest(ctx, uuid.MustParse(event.ApprovalID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.State).To(Equal(database.TurnRequestStatePending), "the question still stands for the caller that takes the run over")
+	})
 })

@@ -85,6 +85,11 @@ type Broker struct {
 	// mirrors the posture onto state of its own. Optional.
 	OnRunState func(context.Context, *database.PromptRun) error
 
+	// LeavesPending, when set, reports that the wait the calling context ended leaves its request
+	// pending rather than cancelled: the run's caller detached from the run, and the caller that
+	// takes it over waits on the same request when the run replays the call. Optional.
+	LeavesPending func(context.Context) bool
+
 	// ClaimToolUseID resolves a request whose tool-use ID the runtime generated
 	// locally onto the provider's own tool-call ID. Required only when a caller
 	// can set PermissionRequest.ToolUseIDGenerated.
@@ -175,7 +180,7 @@ func (b *Broker) OnApproval(
 	// exactly when it mattered. context.WithoutCancel is the point: ending the
 	// wait is the response to the cancellation, not a victim of it.
 	defer func() {
-		if err != nil {
+		if err != nil && (b.LeavesPending == nil || !b.LeavesPending(ctx)) {
 			err = b.abandon(ctx, pending.ID, err)
 		}
 		err = errors.Join(err, b.release(context.WithoutCancel(ctx)))
