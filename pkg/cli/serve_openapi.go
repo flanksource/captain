@@ -25,7 +25,7 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	}
 	spec.Paths["/api/captain/prompt/runs/{runId}/stream"] = rpc.OpenAPIPath{
 		"get": promptRunOperation("streamPromptRun", "Stream prompt run events", pathParameter, nil, rpc.OpenAPIResponse{
-			Description: "SSE events: run, entry, state, done, and error",
+			Description: "SSE events: run, entry, state, verify, workspace, done, and error",
 			Content: map[string]rpc.OpenAPIMediaType{
 				"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}},
 			},
@@ -40,6 +40,25 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	spec.Paths["/api/captain/prompt/runs/{runId}/stop"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("stopPromptRun", "Stop the entire prompt run", pathParameter, nil, jsonResponse(statusSchema())),
 	}
+	spec.Paths["/api/captain/prompt/runs/{runId}/finish"] = rpc.OpenAPIPath{
+		"post": promptRunOperation("finishPromptRun", "End an idle chat run as successful", pathParameter, nil, jsonResponse(statusSchema())),
+	}
+	answer := promptRunOperation("answerPromptRunApproval", "Answer a tool the run is waiting for approval on", pathParameter,
+		approvalAnswerRequestBody(), jsonResponse(statusSchema()))
+	answer.Parameters = append(answer.Parameters, rpc.OpenAPIParameter{Name: "approvalId", In: "path", Required: true, Schema: &rpc.OpenAPISchema{Type: "string"}})
+	spec.Paths["/api/captain/prompt/runs/{runId}/approvals/{approvalId}"] = rpc.OpenAPIPath{"post": answer}
+	spec.Paths["/api/captain/prompt/runs/{runId}/git"] = rpc.OpenAPIPath{
+		"get": promptRunOperation("getPromptRunGit", "What the run changed in its working tree", pathParameter, nil, jsonResponse(&rpc.OpenAPISchema{Type: "object"})),
+	}
+	diff := promptRunOperation("getPromptRunGitDiff", "One patch of the run's changes: a changed path or a commit it made", pathParameter, nil, jsonResponse(&rpc.OpenAPISchema{
+		Type: "object", Required: []string{"diff"},
+		Properties: map[string]*rpc.OpenAPISchema{"diff": {Type: "string"}, "truncated": {Type: "boolean"}},
+	}))
+	for _, name := range []string{"path", "commit"} {
+		diff.Parameters = append(diff.Parameters, rpc.OpenAPIParameter{Name: name, In: "query", Schema: &rpc.OpenAPISchema{Type: "string"}})
+	}
+	diff.Responses["410"] = rpc.OpenAPIResponse{Description: "The run's worktree was removed when it ended"}
+	spec.Paths["/api/captain/prompt/runs/{runId}/git/diff"] = rpc.OpenAPIPath{"get": diff}
 	spec.Paths["/api/captain/prompt/runs/{runId}/permission-mode"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("setPromptRunPermissionMode", "Switch the live prompt run's permission mode", pathParameter,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
@@ -286,6 +305,19 @@ func chatMessageRequestBody() *rpc.OpenAPIRequestBody {
 	}}
 }
 
+// approvalAnswerRequestBody is a RunApprovalAnswer.
+func approvalAnswerRequestBody() *rpc.OpenAPIRequestBody {
+	return &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
+		"application/json": {Schema: &rpc.OpenAPISchema{
+			Type: "object", Required: []string{"approved"},
+			Properties: map[string]*rpc.OpenAPISchema{
+				"approved": {Type: "boolean"}, "reason": {Type: "string"}, "updatedInput": {Type: "object"},
+				"interrupt": {Type: "boolean"}, "scope": {Type: "string"}, "grants": {Type: "object"},
+			},
+		}},
+	}}
+}
+
 // permissionModeRequestBody is a ChatPermissionModeRequest.
 func permissionModeRequestBody() *rpc.OpenAPIRequestBody {
 	return &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
@@ -458,12 +490,13 @@ func promptRunSnapshotSchema() *rpc.OpenAPISchema {
 	return &rpc.OpenAPISchema{
 		Type: "object", Required: []string{"run", "entries", "done"},
 		Properties: map[string]*rpc.OpenAPISchema{
-			"run":     {Type: "object"},
-			"entries": {Type: "array", Items: &rpc.OpenAPISchema{Type: "object"}},
-			"state":   {Type: "object", Nullable: true},
-			"done":    {Type: "boolean"},
-			"summary": {Type: "object", Nullable: true},
-			"error":   {Type: "string"},
+			"run":       {Type: "object"},
+			"entries":   {Type: "array", Items: &rpc.OpenAPISchema{Type: "object"}},
+			"workspace": {Type: "object", Nullable: true},
+			"state":     {Type: "object", Nullable: true},
+			"done":      {Type: "boolean"},
+			"summary":   {Type: "object", Nullable: true},
+			"error":     {Type: "string"},
 		},
 	}
 }

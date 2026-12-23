@@ -29,7 +29,11 @@ type ChatStateFrame struct {
 }
 
 type PromptRunFrame struct {
-	RunID        string           `json:"runId"`
+	RunID string `json:"runId"`
+	Name  string `json:"name,omitempty"`
+	// Prompt is the text the run starts with; the stream carries only what follows.
+	Prompt       string           `json:"prompt,omitempty"`
+	StartedAt    time.Time        `json:"startedAt,omitzero"`
 	SessionID    string           `json:"sessionId,omitempty"`
 	Status       string           `json:"status"`
 	Chat         bool             `json:"chat"`

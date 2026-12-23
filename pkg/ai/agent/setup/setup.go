@@ -154,6 +154,14 @@ func (r *relocation) retainReason() string {
 
 func (p *Plugin) Name() string { return "setup" }
 
+// Workspace is the git checkout PreRun prepared, nil without one or once torn down.
+func (p *Plugin) Workspace() *workspace.Workspace {
+	if p == nil || p.prepared == nil {
+		return nil
+	}
+	return p.prepared.Workspace
+}
+
 // IsolatesWorkspace reports whether this run's setup relocates the work into its
 // own tree, so agent.EnsureSingleIsolator can catch a second isolating hook.
 func (p *Plugin) IsolatesWorkspace(hc *agent.HookContext) bool {

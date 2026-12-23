@@ -21,7 +21,9 @@ func AttachPromptInputFiles(root *cobra.Command) error {
 			return fmt.Errorf("prompt input files require a generated prompt %s command", verb)
 		}
 		run := cmd.RunE
-		cmd.Use = verb + " [prompt] [files...] [flags]"
+		// The first argument also names the HTTP parameter carrying the prompt: "id",
+		// because clicky drops one named like a flag, and --prompt is a flag.
+		cmd.Use = verb + " [id] [files...] [flags]"
 		cmd.Args = cobra.ArbitraryArgs
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {

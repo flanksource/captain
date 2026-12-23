@@ -44,6 +44,14 @@ func interruptChat(r *http.Request, chat *chatSession) (any, error) {
 	return chat.interrupt(r.Context())
 }
 
+// finishChat ends an idle chat as successful.
+func finishChat(_ *http.Request, chat *chatSession) (any, error) {
+	if err := chat.finish(); err != nil {
+		return nil, err
+	}
+	return map[string]string{"status": "finishing"}, nil
+}
+
 // switchChatPermissionMode reads a ChatPermissionModeRequest and switches the
 // chat's posture: a ChatPermissionModeResponse.
 func switchChatPermissionMode(r *http.Request, chat *chatSession) (any, error) {

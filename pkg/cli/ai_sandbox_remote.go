@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/approval"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/sandbox/adapter"
 )
@@ -23,7 +24,8 @@ func remoteAwareTimeout(req ai.Request, cfg ai.Config, timeout time.Duration) ti
 
 // renderedTimeout is remoteAwareTimeout for an already-rendered prompt, used
 // by the stream and batch paths that size their own deadline. A spec that
-// declares no budget.timeout gets the CLI default; one that declares an
+// declares no budget.timeout gets the CLI default, or an approval's own ceiling
+// when a page is there to answer and stop the run; one that declares an
 // unparseable value is an error, not a run on a substituted deadline.
 func renderedTimeout(rendered PromptRenderResult) (time.Duration, error) {
 	declared, err := runtimeTimeout(rendered.Input.Budget.Timeout)
@@ -32,6 +34,9 @@ func renderedTimeout(rendered PromptRenderResult) (time.Duration, error) {
 	}
 	if declared <= 0 {
 		declared = defaultRunTimeout
+		if promptRuns.asksPage() {
+			declared = approval.ProviderTimeout
+		}
 	}
 	return remoteAwareTimeout(rendered.Input, rendered.Config, declared), nil
 }

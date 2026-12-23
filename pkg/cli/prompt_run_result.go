@@ -32,6 +32,10 @@ type PromptRunResult struct {
 	OutputTokens     int            `json:"outputTokens,omitempty" pretty:"label=Output Tokens"`
 	CostUSD          float64        `json:"costUSD,omitempty" pretty:"label=Cost USD"`
 	Duration         string         `json:"duration,omitempty" pretty:"label=Duration"`
+	// URL, PID and LogFile describe the server a detached --ui run leaves behind.
+	URL     string `json:"url,omitempty" pretty:"label=URL"`
+	PID     int    `json:"pid,omitempty" pretty:"label=PID"`
+	LogFile string `json:"logFile,omitempty" pretty:"label=Log"`
 
 	Total     int             `json:"total,omitempty" pretty:"label=Total"`
 	Succeeded int             `json:"succeeded,omitempty" pretty:"label=Succeeded"`

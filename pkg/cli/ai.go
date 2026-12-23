@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/collections"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/commons-db/shell"
 )
 
 func executePromptRequest(parent context.Context, req ai.Request, cfg ai.Config, timeout time.Duration, noStream bool) (any, error) {
@@ -28,7 +29,7 @@ func executePromptRequest(parent context.Context, req ai.Request, cfg ai.Config,
 		return nil, err
 	}
 
-	p, cleanup, err := buildProvider(ctx, &req, cfg)
+	p, _, cleanup, err := buildProvider(ctx, &req, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,10 @@ func baseModelName(id string) string {
 // req.Setup first so req describes the prepared workspace rather than asking for
 // one (see pkg/ai/agent/setup). Callers MUST defer the returned cleanup; ctx
 // should already carry the run timeout.
-func buildProvider(ctx context.Context, req *ai.Request, cfg ai.Config) (ai.Provider, func(), error) {
+// buildProvider applies req's setup and returns the provider serving it, the
+// prepared setup (nil when there is none, or the run executes remotely), and the
+// setup's cleanup.
+func buildProvider(ctx context.Context, req *ai.Request, cfg ai.Config) (ai.Provider, *shell.SetupResult, func(), error) {
 	for _, c := range cfg.Model.Candidates() {
 		warnIfLikelyModelTypo(c.Name)
 	}
@@ -154,11 +158,11 @@ func buildProvider(ctx context.Context, req *ai.Request, cfg ai.Config) (ai.Prov
 	// process, no streaming. Resolved before setup.Apply because the sandbox
 	// is itself a workspace isolator — a local checkout would double-isolate.
 	if remote, err := promptrun.RemoteProvider(req, cfg); err != nil || remote != nil {
-		return remote, cleanup, err
+		return remote, nil, cleanup, err
 	}
 	prepared, err := setup.Apply(ctx, req, "")
 	if err != nil {
-		return nil, cleanup, err
+		return nil, nil, cleanup, err
 	}
 	if prepared != nil && prepared.Cleanup != nil {
 		cleanup = func() { _ = prepared.Cleanup() }
@@ -166,13 +170,13 @@ func buildProvider(ctx context.Context, req *ai.Request, cfg ai.Config) (ai.Prov
 	p, err := ai.NewProvider(cfg)
 	if err != nil {
 		cleanup()
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	if p, err = middleware.Wrap(p, middleware.WithTracing(), middleware.WithLogging(), middleware.WithJevConversion(), middleware.WithSchemaValidation(cfg)); err != nil {
 		cleanup()
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
-	return p, cleanup, nil
+	return p, prepared, cleanup, nil
 }
 
 func runBuffered(ctx context.Context, p ai.Provider, req ai.Request) (output any, runErr error) {

@@ -64,10 +64,16 @@ func (p *promptTerminal) Close() error {
 // terminal: an agent-mode run of a provider that raises them, not bypassing
 // permissions, with an operator on both stdin and stderr.
 func terminalApprovals(rendered PromptRenderResult) bool {
+	return raisesApprovals(rendered) &&
+		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+}
+
+// raisesApprovals reports a run that asks before it uses a tool, and has no
+// callback to ask yet.
+func raisesApprovals(rendered PromptRenderResult) bool {
 	return rendered.Config.OnApproval == nil && rendered.Mode == "agent" &&
 		(rendered.Provider == "anthropic" || rendered.Provider == "openai") &&
-		(rendered.Provider != "anthropic" || rendered.Input.Permissions.Mode != "bypassPermissions") &&
-		term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+		(rendered.Provider != "anthropic" || rendered.Input.Permissions.Mode != "bypassPermissions")
 }
 
 // streamsToTerminal reports a run whose events reach this process as they

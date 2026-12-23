@@ -51,8 +51,10 @@ type chatSession struct {
 	sessionIDs  []uuid.UUID
 	lastOutcome database.PromptRunState
 	terminal    bool
-	startedAt   time.Time
-	binding     *promptSessionBinding
+	// finishing is set by finish and read by the idle chat it wakes.
+	finishing bool
+	startedAt time.Time
+	binding   *promptSessionBinding
 	// admissionSessionID is the captain session a fresh chat files every turn
 	// on; nil for a batch member or a chat that continues a provider session.
 	admissionSessionID uuid.UUID
@@ -112,6 +114,7 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	}
 
 	req, cfg := c.rendered.Input, c.rendered.Config
+	cfg.OnApproval = c.stream.approvalFunc(c.rendered)
 	if err := preparePromptAttachments(baseCtx, &req, cfg); err != nil {
 		return c.fail(t, err)
 	}
@@ -119,12 +122,21 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	if err != nil {
 		return c.fail(t, err)
 	}
-	provider, cleanup, err := buildProvider(baseCtx, &req, cfg)
+	checkout := checkoutOf(req)
+	c.stream.trackSandbox(cfg)
+	provider, prepared, cleanup, err := buildProvider(baseCtx, &req, cfg)
 	if err != nil {
 		return c.fail(t, err)
 	}
 	defer cleanup()
 	defer closeProvider(provider)
+	if !promptrun.Relocates(cfg) {
+		run := preparedRun{Cwd: req.Cwd(), Checkout: checkout}
+		if prepared != nil {
+			run.Workspace = prepared.Workspace
+		}
+		c.stream.trackWorkspace(baseCtx, run)
+	}
 	// One tools environment serves every turn: prepared where setup left the
 	// chat, and torn down before setup's own cleanup when the chat ends.
 	if tools != nil {
@@ -173,7 +185,28 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	}
 }
 
+// errChatIdle ends a chat as successful: it idled out, cannot take a follow-up,
+// or was finished.
 var errChatIdle = errors.New("chat idle timeout")
+
+// finish ends an idle chat as successful, where stop records it cancelled. A
+// message that arrives before the chat ends is answered first.
+func (c *chatSession) finish() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.terminal {
+		return newChatError(http.StatusConflict, "the run has already ended")
+	}
+	if c.state.Status != "idle" || len(c.queue) > 0 {
+		return newChatError(http.StatusConflict, "the agent is still working; stop it, or wait for its turn to end")
+	}
+	c.finishing = true
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
 
 // chatTurn is how one turn of a chat ended.
 type chatTurn struct {
@@ -279,13 +312,14 @@ func (c *chatSession) waitForMessage(ctx context.Context, summary PromptRunSumma
 		c.queue = slices.DeleteFunc(c.queue, func(msg ChatQueuedMessage) bool { return msg.Expired(now) })
 		c.state.Queued = slices.Clone(c.queue)
 		if len(c.queue) > 0 {
+			c.finishing = false
 			message := c.popQueueLocked()
 			state := c.stateCopyLocked()
 			c.mu.Unlock()
 			c.stream.setChatState(state)
 			return message, nil
 		}
-		if !c.state.Capabilities.FollowUp {
+		if c.finishing || !c.state.Capabilities.FollowUp {
 			c.mu.Unlock()
 			return ChatQueuedMessage{}, errChatIdle
 		}

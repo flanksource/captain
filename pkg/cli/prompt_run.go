@@ -51,6 +51,9 @@ func runPromptAction(ctx context.Context, id string, flags map[string]string) (P
 			return PromptRunResult{}, err
 		}
 		opts.InputFiles = inputFilesFromContext(ctx)
+		if ui := promptUIFromContext(ctx); ui != nil {
+			return ui.run(ctx, id, opts)
+		}
 		return RunPrompt(ctx, PromptInvocation{Reference: id, Options: opts})
 	}
 	req, err := readRenderRequest(ctx, flags)
@@ -61,7 +64,11 @@ func runPromptAction(ctx context.Context, id string, flags map[string]string) (P
 	if err != nil {
 		return PromptRunResult{}, err
 	}
-	return launchRendered(ctx, promptLaunch{ID: id, Rendered: rendered, Chat: req.Chat})
+	handle, err := launchRendered(ctx, promptLaunch{ID: id, Rendered: rendered, Chat: req.Chat})
+	if err == nil {
+		observePromptLaunch(ctx, handle)
+	}
+	return handle, err
 }
 
 // promptLaunch is one async launch: the rendered prompt under its reference
@@ -177,7 +184,7 @@ func launchAsyncRun(launch promptLaunch) (PromptRunResult, error) {
 	stream.onReplace = func(fallback PromptRenderResult) { rendered = fallback }
 	capabilities := chatCapabilitiesFor(rendered.Provider, rendered.Mode)
 	stream.setRun(PromptRunFrame{
-		RunID: runID, Status: "running", Chat: chat, Model: rendered.Model,
+		RunID: runID, Name: rendered.Name, Prompt: rendered.Input.Prompt.User, StartedAt: time.Now(), Status: "running", Chat: chat, Model: rendered.Model,
 		Provider: rendered.Provider, Mode: rendered.Mode, Capabilities: capabilities,
 	})
 

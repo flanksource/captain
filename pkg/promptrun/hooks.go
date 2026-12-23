@@ -5,9 +5,11 @@ import (
 	"fmt"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/agent"
 	"github.com/flanksource/captain/pkg/ai/agent/commit"
 	"github.com/flanksource/captain/pkg/ai/agent/setup"
 	"github.com/flanksource/captain/pkg/ai/agent/verify"
+	"github.com/flanksource/commons-db/workspace"
 )
 
 // Hooks assembles the run's hook list in the order the runner dispatches them:
@@ -64,8 +66,13 @@ func Hooks(ctx context.Context, in Input, provider ai.Provider) ([]any, error) {
 	hooks = append(hooks, verifyHooks...)
 	hooks = append(hooks, in.Hooks...)
 	hooks = append(hooks, afterHooks...)
+	var prepared *setup.Plugin
 	if in.Provider == nil && in.Resolved.Spec.Setup != nil {
-		hooks = append(hooks, &setup.Plugin{})
+		prepared = &setup.Plugin{}
+		hooks = append(hooks, prepared)
+	}
+	if in.Provider == nil && in.OnWorkspace != nil {
+		hooks = append(hooks, &workspaceHook{setup: prepared, notify: in.OnWorkspace})
 	}
 	// After setup: inline tool environments are prepared where setup moved the
 	// run, and torn down after it at PhaseRun.
@@ -84,5 +91,18 @@ func validateCommitOwnership(in Input) error {
 	if in.CallerOwnsCommits && len(in.Hooks) == 0 {
 		return fmt.Errorf("promptrun: CallerOwnsCommits is set but Input.Hooks is empty: nothing would commit")
 	}
+	return nil
+}
+
+// workspaceHook reports where setup left the run (Input.OnWorkspace).
+type workspaceHook struct {
+	setup  *setup.Plugin
+	notify func(context.Context, string, *workspace.Workspace)
+}
+
+func (h *workspaceHook) Name() string { return "workspace" }
+
+func (h *workspaceHook) PreRun(hc *agent.HookContext) error {
+	h.notify(hc, hc.Workspace().Cwd, h.setup.Workspace())
 	return nil
 }
