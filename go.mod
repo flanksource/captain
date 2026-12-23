@@ -18,8 +18,8 @@ require (
 	github.com/flanksource/clicky/cache/swr v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
 	github.com/flanksource/commons v1.67.0
-	github.com/flanksource/commons-db v0.1.138
-	github.com/flanksource/commons-db/recordstore v0.1.138
+	github.com/flanksource/commons-db v0.1.143
+	github.com/flanksource/commons-db/recordstore v0.1.143
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
 	github.com/flanksource/commons-db/recordstore/parquet v0.1.128
 	github.com/flanksource/deps v1.0.63
