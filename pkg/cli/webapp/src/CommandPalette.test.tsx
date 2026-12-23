@@ -209,7 +209,9 @@ describe("CommandPalette", () => {
     const { onNavigate } = renderPalette();
     const input = await type("review");
 
+    // Prompts match at once; the session arrives from the debounced history search.
     await screen.findByText("review-diff");
+    await screen.findByText("Refactor the billing importer");
 
     // Two rows total, starting on the session. ArrowDown crosses into the
     // prompt group...

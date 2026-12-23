@@ -33,5 +33,6 @@ describe("application error boundary", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "session renderer failed",
     );
-  });
+    // Importing the entry point transforms every clicky-ui module it reaches, about 5s on a busy machine.
+  }, 30_000);
 });
