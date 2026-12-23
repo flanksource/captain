@@ -458,9 +458,9 @@ func New(info BuildInfo) *cobra.Command {
 
 	portCmd := &cobra.Command{Use: "port", Short: "Port management commands"}
 	rootCmd.AddCommand(portCmd)
-	portKillCmd := clicky.AddNamedCommand("kill", portCmd, cli.PortKillOptions{}, cli.RunPortKill)
+	portKillCmd := clicky.AddNamedCommandWithContext("kill", portCmd, cli.PortKillOptions{}, cli.RunPortKill)
 	portKillCmd.Short = "Kill the process listening on a TCP port"
-	portKillCmd.Long = "Find the process bound to the specified TCP port using lsof and kill it with SIGKILL. Reports the process name and PID before killing."
+	portKillCmd.Long = "Find the process bound to the specified TCP port and kill it with SIGKILL. Reports the process name and PID before killing."
 
 	extensions.CobraExtensions(rootCmd).Interactive()
 	return rootCmd
