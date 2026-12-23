@@ -3,6 +3,7 @@
 package substraterun
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -103,10 +104,7 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 		ran <- RunTask(t.Context(), ".", stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	transcripts := map[string]string{}
-	in := promptrun.Input{OnTranscript: func(source, name string, data []byte) {
-		transcripts[source+"/"+name] = string(data)
-	}, HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		"greet": func(_ context.Context, data json.RawMessage) (json.RawMessage, error) {
 			var who string
 			if err := json.Unmarshal(data, &who); err != nil {
@@ -115,7 +113,10 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 			return json.Marshal("hello " + who)
 		},
 	}}
-	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	var listed []remoterun.TranscriptFiles
+	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, func(files remoterun.TranscriptFiles) {
+		listed = append(listed, files)
+	}, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -125,8 +126,16 @@ func TestAHostsProgramRunsTheHooksItRebuildsInTheCheckout(t *testing.T) {
 	assert.Equal(t, "greeting.json\nhosted.txt\n", git(checkout, "show", "--name-only", "--format=", "HEAD"), "the hooks' files came back in the run's commit")
 	assert.Equal(t, `"hello the environment"`, git(checkout, "show", "HEAD:greeting.json"), "the host's program called its caller")
 	assert.FileExists(t, filepath.Join(dir, CommitsBundle))
-	assert.Equal(t, map[string]string{"claude/-tmp-captain-run-src/session-1.jsonl": "from the host's hook\n"}, transcripts,
-		"the agent's transcript came to the caller before the result")
+	require.Len(t, listed, 2, "the transcript as it changed, then every transcript with the result")
+	for _, files := range listed {
+		assert.Equal(t, home, files.Home)
+		require.Len(t, files.Files, 1)
+		file := files.Files[0]
+		assert.Equal(t, "claude", file.Source)
+		assert.Equal(t, "-tmp-captain-run-src/session-1.jsonl", file.Name)
+		assert.Equal(t, int64(len("from the host's hook\n")), file.Size)
+		assert.False(t, file.Modified.IsZero())
+	}
 }
 
 func TestARunInASetupWorktreeBringsBackItsBranch(t *testing.T) {
@@ -165,7 +174,7 @@ func TestARunInASetupWorktreeBringsBackItsBranch(t *testing.T) {
 		ran <- RunTask(t.Context(), dir, stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -212,7 +221,7 @@ func relayTask(t *testing.T, dir string, hostFor HostFor) (promptrun.Result, err
 		ran <- RunTask(t.Context(), dir, stdoutW, stdinR, hostFor)
 		_ = stdoutW.Close()
 	}()
-	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	return result, errors.Join(err, <-ran)
 }
@@ -250,4 +259,47 @@ func TestAPreparedCheckoutAtAnotherCommitIsRefused(t *testing.T) {
 	_, err := relayTask(t, dir, hostFor)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("the prepared checkout %s is at %s, not %s", checkout, head, want))
+}
+
+// outboxMessages are the messages the run in dir sends, read from its outbox as its caller reads
+// them, by the segments stdout, the run's output, notes.
+func outboxMessages(t *testing.T, dir string, stdout io.Reader) io.Reader {
+	read := func(_ context.Context, path string) (io.ReadCloser, error) { return os.Open(path) }
+	messages := remoterun.Messages(t.Context(), stdout, filepath.Join(dir, OutboxDir), read, outboxSegmentLimit)
+	t.Cleanup(func() { _ = messages.Close() })
+	return messages
+}
+
+func TestARunSendsItsMessagesThroughItsOutbox(t *testing.T) {
+	dir, _, _ := preparedTask(t, "", nil)
+	hostFor := func(remoterun.Job, string, remoterun.HostCall) (remoterun.Host, error) {
+		return remoterun.Host{Provider: answering{text: "fixed"}}, nil
+	}
+	var stdout bytes.Buffer
+	stdinR, stdinW := io.Pipe()
+	defer stdinW.Close()
+	require.NoError(t, RunTask(t.Context(), dir, &stdout, stdinR, hostFor))
+
+	notes := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	require.NotEmpty(t, notes)
+	for _, line := range notes {
+		assert.Regexp(t, `^\{"kind":"segment","seq":\d+\}$`, line, "the run's output only notes its segments")
+	}
+	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, &stdout), io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, "fixed", result.Response.Text)
+}
+
+func TestARunThatCannotMakeItsOutboxSendsWhyOnItsOutput(t *testing.T) {
+	dir, _, _ := preparedTask(t, "", nil)
+	// A file where the outbox would go.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, OutboxDir), nil, 0o600))
+	hostFor := func(remoterun.Job, string, remoterun.HostCall) (remoterun.Host, error) {
+		return remoterun.Host{Provider: answering{text: "fixed"}}, nil
+	}
+	var stdout bytes.Buffer
+	require.ErrorContains(t, RunTask(t.Context(), dir, &stdout, strings.NewReader(""), hostFor), "make the run's outbox")
+
+	_, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, &stdout), io.Discard)
+	require.ErrorContains(t, err, "make the run's outbox", "the caller learns why")
 }

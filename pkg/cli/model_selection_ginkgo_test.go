@@ -53,6 +53,8 @@ var _ = Describe("CLI model selection", func() {
 		Expect(cfg.Model.Name).To(Equal("gemini-3.6-flash"))
 		Expect(cfg.Model.Provider).To(Equal(api.Google))
 		Expect(cfg.Model.Mode).To(Equal(api.ModeAPI))
+		// gemini-3.6-flash supports low|medium|high with no default, so xhigh
+		// resolves to the middle supported tier.
 		Expect(cfg.Model.Effort).To(Equal(api.EffortMedium))
 		Expect(resolved.Resolution.Provenance["/effort"].Source.Name).To(Equal("CLI flags"))
 		Expect(resolved.Resolution.Provenance["/effort"].NormalizedBy).To(HaveField("Kind", api.FieldSourceCatalog))

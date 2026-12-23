@@ -13,13 +13,13 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/coder/websocket v1.8.14
 	github.com/firebase/genkit/go v1.13.1
-	github.com/flanksource/clicky v1.21.129
-	github.com/flanksource/clicky/aichat v1.21.129
-	github.com/flanksource/clicky/cache/swr v1.21.129
-	github.com/flanksource/clicky/valkey v1.21.129
+	github.com/flanksource/clicky v1.21.135
+	github.com/flanksource/clicky/aichat v1.21.135
+	github.com/flanksource/clicky/cache/swr v1.21.135
+	github.com/flanksource/clicky/valkey v1.21.135
 	github.com/flanksource/commons v1.67.0
-	github.com/flanksource/commons-db v0.1.138
-	github.com/flanksource/commons-db/recordstore v0.1.138
+	github.com/flanksource/commons-db v0.1.143
+	github.com/flanksource/commons-db/recordstore v0.1.143
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
 	github.com/flanksource/commons-db/recordstore/parquet v0.1.128
 	github.com/flanksource/deps v1.0.63
@@ -160,7 +160,7 @@ require (
 	github.com/flanksource/commons-db/cmd/query v0.1.129 // indirect
 	github.com/flanksource/commons-db/tracing v0.1.129 // indirect
 	github.com/flanksource/gavel/sdk v0.1.1 // indirect
-	github.com/flanksource/gomplate/v4 v4.0.13 // indirect
+	github.com/flanksource/gomplate/v4 v4.0.15 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 // indirect
 	github.com/flanksource/sqlglot-go v1.7.15 // indirect

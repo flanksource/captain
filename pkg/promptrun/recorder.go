@@ -49,6 +49,34 @@ type Recorder struct {
 	// sandbox is what a whole run's environment events said of it, filed as the run's sandbox
 	// metadata.
 	sandbox map[string]any
+	// rewriteAPITranscript starts the API transcript afresh when it opens, for a run taken over,
+	// which relays every turn again from its start.
+	rewriteAPITranscript bool
+}
+
+// continueTakenOver files run, which this caller takes over from the caller that started it, from
+// what that caller recorded: what the run's environment said of it stays, a later detail
+// replacing an earlier one of the same name, and the API transcript is written again from the
+// turns the run relays again.
+func (r *Recorder) continueTakenOver(run *database.PromptRun) {
+	if sandbox, ok := run.Metadata["sandbox"].(map[string]any); ok {
+		r.sandbox = maps.Clone(sandbox)
+	}
+	r.rewriteAPITranscript = true
+}
+
+// Detach leaves the run running, for the caller that takes it over to file and finish: it only
+// lets go of what this process holds of its record, the API transcript's file.
+func (r *Recorder) Detach(result Result, runErr error) (Result, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result.PromptRunID = r.runID
+	var closeErr error
+	if r.apiLog != nil {
+		closeErr = r.apiLog.log.Close()
+		r.apiLog = nil
+	}
+	return result, errors.Join(runErr, r.firstWriteErr, closeErr)
 }
 
 func newRecorder(ctx context.Context, rec *Recording, run *database.PromptRun) *Recorder {
@@ -242,11 +270,11 @@ func (r *Recorder) openAPITranscript(transcript *database.Session) error {
 	if transcript.Source != api.TranscriptSourceAPI || r.apiLog != nil {
 		return nil
 	}
-	log, err := startAPITranscript(transcript.ProviderSessionID, r.cwd, r.model.Name, r.tools)
+	log, err := startAPITranscript(transcript.ProviderSessionID, r.cwd, r.model.Name, r.tools, r.rewriteAPITranscript)
 	if err != nil {
 		return fmt.Errorf("promptrun: API transcript of session %s: %w", transcript.ID, err)
 	}
-	r.apiLog = log
+	r.apiLog, r.rewriteAPITranscript = log, false
 	return nil
 }
 

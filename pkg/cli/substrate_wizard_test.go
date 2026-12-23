@@ -111,6 +111,11 @@ var _ = Describe("substrate configure wizard", func() {
 		var reviewed []string
 		kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
+			if r.URL.Path == "/api/v1/pods" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"kind":"PodList","apiVersion":"v1","items":[]}`))
+				return
+			}
 			Expect(r.URL.Path).To(Equal("/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"))
 			var review authv1.SelfSubjectAccessReview
 			body, err := io.ReadAll(r.Body)
@@ -145,6 +150,9 @@ var _ = Describe("substrate configure wizard", func() {
 			case "Model access for dev":
 				return form.Default, nil
 			default:
+				if strings.HasPrefix(form.Title, "Read access policies") {
+					return map[string]any{"read-as": "infra/admin"}, nil
+				}
 				schema, err := schemaform.Parse(form.Schema)
 				Expect(err).NotTo(HaveOccurred())
 				if schema.Properties["value"] != nil {
@@ -167,9 +175,16 @@ var _ = Describe("substrate configure wizard", func() {
 		Expect(err).NotTo(HaveOccurred())
 		target := server.Options()
 		target.Atespace = cmd.Flag("atespace").Value.String()
+		target.ControlTokenFile = filepath.Join(dir, "token")
+		Expect(os.WriteFile(target.ControlTokenFile, []byte("machine-token"), 0600)).To(Succeed())
 		wizard := cmd.Context().Value(substratePromptKey{}).(substrateWizard)
 		grant, err := wizard.promptGrant(cmd.Context(), target, client, "team/runner")
-		Expect(reviewed).To(ConsistOf("infra/admin", "team/grant", "team/denied"))
+		if denyAll {
+			// No owner is mintable, so the wizard falls back to asking which account may read policies.
+			Expect(reviewed).To(ConsistOf("infra/admin", "team/grant", "team/denied", "infra/admin"))
+		} else {
+			Expect(reviewed).To(ConsistOf("infra/admin", "team/grant", "team/denied"))
+		}
 		if problem != "" {
 			Expect(err).To(MatchError(ContainSubstring(problem)))
 			Expect(grant.as).To(BeNil())
@@ -180,7 +195,7 @@ var _ = Describe("substrate configure wizard", func() {
 		Expect(grant.role).To(Equal("editor"))
 	}, Entry("offers only accounts whose tokens the caller can mint", false, "team/grant", ""),
 		Entry("rejects an answer outside the list", false, "team/denied", "not an eligible"),
-		Entry("refuses enrollment when all token requests are forbidden", true, "", "cannot mint tokens"))
+		Entry("refuses enrollment when all token requests are forbidden", true, "", "cannot mint a token"))
 
 	It("never creates a policy under a missing atespace and lists available choices", func(ctx SpecContext) {
 		server := substratetest.Start(GinkgoTB())

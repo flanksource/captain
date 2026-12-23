@@ -1,9 +1,0 @@
----
-model: subq-savant-latest
-mode: cli
----
-{{role "system"}}
-You are using SubQ Savant through Claude Code. Keep the answer concise and actionable.
-{{role "user"}}
-Handle:
-{{task}}

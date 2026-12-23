@@ -175,6 +175,27 @@ func TestOutputReconnectsWhenTheRouterEndsTheStream(t *testing.T) {
 	assert.Equal(t, "line 1\nline 2\nline 3\nline 4\nline 5\n", readAll(t, proc.Output(ctx)), "each line exactly once, across reconnections")
 }
 
+func TestOutputFailsWhenSubstrateCannotDeliverTheBacklog(t *testing.T) {
+	server := substratetest.Start(t)
+	server.MessageLimit = 64
+	ctx := testContext(t)
+	env, err := dial(t, server).Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c", "head -c 1024 /dev/zero | tr '\\0' x"}})
+	require.NoError(t, err)
+	_, err = proc.Wait(ctx)
+	require.NoError(t, err)
+
+	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stdout := proc.Stdout(quick)
+	defer stdout.Close()
+	_, err = io.ReadAll(stdout)
+	require.Error(t, err)
+	assert.Equal(t, codes.ResourceExhausted, status.Code(errors.Unwrap(err)), "the reader gets substrate's refusal instead of waiting for a reconnect that fails the same way: %v", err)
+	assert.Contains(t, err.Error(), "follow the output of "+proc.ID()+" in substrate environment")
+}
+
 func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 	server := substratetest.Start(t)
 	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
@@ -299,6 +320,28 @@ func TestInputReachesAProcessStartedWithStdin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, input.Close())
 	assert.Equal(t, "got first\ngot second\nclosed\n", readAll(t, proc.Stdout(ctx)))
+}
+
+func TestAProcessIsTakenOverByAnotherClientFromItsID(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	env, err := dial(t, server).Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c", "echo before; read line; echo got $line; exit 3"}, Stdin: true})
+	require.NoError(t, err)
+
+	// A caller that started nothing, as a restarted one, opens the environment and takes the
+	// process over: it reads the process's output from its start and answers it.
+	reopened, err := dial(t, server).Open(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	taken := reopened.Process(proc.ID())
+	assert.Equal(t, proc.ID(), taken.ID())
+	_, err = io.WriteString(taken.Input(ctx), "after\n")
+	require.NoError(t, err)
+	assert.Equal(t, "before\ngot after\n", readAll(t, taken.Stdout(ctx)))
+	code, err := taken.Wait(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, code)
 }
 
 func TestInputIsRefusedForAProcessWithoutStdin(t *testing.T) {

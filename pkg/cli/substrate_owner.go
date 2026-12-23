@@ -152,8 +152,5 @@ func eligibleSubstrateOwners(ctx context.Context, client kubernetes.Interface, o
 			eligible = append(eligible, owner)
 		}
 	}
-	if len(eligible) == 0 {
-		return nil, fmt.Errorf("your Kubernetes context cannot mint tokens for any discovered owner")
-	}
 	return eligible, nil
 }

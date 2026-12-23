@@ -1,3 +1,5 @@
+// Runs Google's Gemini CLI headless: maps a request onto its flags and its stream-json output
+// onto captain's events, the terminal result carrying the run's token counts.
 package provider
 
 import (
@@ -129,6 +131,11 @@ func buildGeminiCLIArgs(model string, req ai.Request) ([]string, error) {
 	}
 	if mode := geminiApprovalMode(permissionMode(req)); mode != "" {
 		args = append(args, "--approval-mode", mode)
+	}
+	// Headless gemini exits in a folder it hasn't been told to trust, which a substrate
+	// environment's workspace never is; the environment bounds the run, so the run trusts it.
+	if req.Sandbox != nil && req.Sandbox.Within == api.SandboxSubstrate {
+		args = append(args, "--skip-trust")
 	}
 	return args, nil
 }

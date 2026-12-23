@@ -32,11 +32,8 @@ func (t *substrateGrantToken) authorize(ctx context.Context, kube kubernetes.Int
 		target.ControlTokenFile = path
 		return nil
 	}
-	allowed, err := account.CanMintToken(ctx, kube)
-	if err != nil {
-		return fmt.Errorf("check token permission for %s/%s: %w", account.Namespace, account.Name, err)
-	}
-	if !allowed {
+	// An access review that can't be answered isn't a refusal: CreateToken enforces the permission.
+	if allowed, err := account.CanMintToken(ctx, kube); err == nil && !allowed {
 		return fmt.Errorf("your Kubernetes context cannot mint a token for %s/%s", account.Namespace, account.Name)
 	}
 	token, expires, err := enroll.MintToken(ctx, kube, account.Namespace, account.Name, substrateAudience, 10*time.Minute)

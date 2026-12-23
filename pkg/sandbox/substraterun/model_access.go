@@ -1,6 +1,7 @@
 package substraterun
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -43,9 +44,7 @@ func checkModelAccess(o options, record func(string, string, error)) {
 	}
 	for _, c := range o.egress.Credentials {
 		hosts = append(hosts, c.Host)
-		if c.Env != "" {
-			models = append(models, c.Env)
-		}
+		models = append(models, cmp.Or(c.Env, c.Host))
 	}
 	if len(models) == 0 {
 		record("Model credentials", "", fmt.Errorf("no model credential configured; use configure --model-only -i"))

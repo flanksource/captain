@@ -177,6 +177,38 @@ var _ = Describe("Approval broker", Ordered, func() {
 			"a cancelled approval that never released leaves the run waiting forever")
 	})
 
+	It("leaves the durable row pending, for the caller that takes the run over, when its caller detaches", func(ctx SpecContext) {
+		run := newProviderRun(ctx, db)
+		detached := errors.New("the caller detached from the run")
+		broker := run.broker(time.Minute)
+		broker.LeavesPending = func(ctx context.Context) bool { return errors.Is(context.Cause(ctx), detached) }
+		callCtx, detach := context.WithCancelCause(ctx)
+		request := api.ApprovalRequest{
+			Kind: api.ApprovalKindTool,
+			Tool: "Bash", Input: map[string]any{"command": "git push"}, ToolUseID: "toolu_detach",
+		}
+		outcomes := run.callTool(callCtx, broker, request)
+		event := run.awaitPermission()
+		detach(detached)
+
+		var got outcome
+		Eventually(outcomes).Should(Receive(&got))
+		Expect(got.err).To(MatchError(context.Canceled))
+		pending, err := db.GetTurnRequest(ctx, uuid.MustParse(event.ApprovalID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pending.State).To(Equal(database.TurnRequestStatePending), "the question still stands")
+		Expect(run.state(ctx)).To(Equal(database.PromptRunStateWaiting), "the run still waits on the question, which can be answered meanwhile")
+
+		// The run replays the call to the caller that takes it over, which waits on the same question.
+		again := run.callTool(ctx, run.broker(time.Minute), request)
+		Expect(run.awaitPermission().ApprovalID).To(Equal(event.ApprovalID))
+		_, err = db.ResolveToolApprovalRequest(ctx, database.ResolveToolApprovalRequestInput{
+			SessionID: run.session, RequestID: pending.ID, Approved: true, ResolvedBy: "dashboard",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(again).Should(Receive(Equal(outcome{decision: api.ApprovalDecision{Allow: true}})))
+	})
+
 	It("resumes the run when the host cannot surface the request", func(ctx SpecContext) {
 		run := newProviderRun(ctx, db)
 		broker := run.broker(time.Minute)

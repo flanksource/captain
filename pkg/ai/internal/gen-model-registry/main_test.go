@@ -158,3 +158,16 @@ func TestDeriveSupportedEffortsKeepsOnlyExecutableProviderLevels(t *testing.T) {
 		t.Errorf("DeepSeek efforts = %v, want nil", got)
 	}
 }
+
+// models.dev names an undated alias "(latest)" when it is released, which goes stale once a
+// newer version ships, so a label never carries it.
+func TestGeneratedLabelDropsModelsDevLatestMarker(t *testing.T) {
+	model := modelsDevModel{Name: "Claude Opus 4.5 (latest)", Modalities: modelsDevModalities{Input: []string{"text"}, Output: []string{"text"}}}
+	row, ok := generatedModelFromModelsDev("anthropic", "claude-opus-4-5", model, true)
+	if !ok {
+		t.Fatal("claude-opus-4-5 was dropped")
+	}
+	if row.Label != "Claude Opus 4.5" {
+		t.Errorf("label = %q, want %q", row.Label, "Claude Opus 4.5")
+	}
+}

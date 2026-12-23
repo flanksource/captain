@@ -5,6 +5,7 @@ package promptrun
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/history"
@@ -21,11 +22,17 @@ type apiTranscript struct {
 }
 
 // startAPITranscript opens the transcript of session sessionID, which ran in cwd on model and was
-// offered tools.
-func startAPITranscript(sessionID, cwd, model string, tools []string) (*apiTranscript, error) {
+// offered tools. rewrite drops what the transcript holds first, for a conversation whose every
+// turn is written again.
+func startAPITranscript(sessionID, cwd, model string, tools []string, rewrite bool) (*apiTranscript, error) {
 	path, err := history.APITranscriptPath(sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if rewrite {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("write the transcript of session %s again: %w", sessionID, err)
+		}
 	}
 	log, err := claude.CreateSyntheticTranscript(path, sessionID, cwd)
 	if err != nil {

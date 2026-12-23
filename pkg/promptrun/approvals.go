@@ -2,6 +2,7 @@ package promptrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -103,6 +104,9 @@ func bindApprovals(ctx context.Context, in *Input, rec *Recorder) error {
 			in.OnEvent(0, event)
 			return nil
 		},
+		// A caller that detaches from the run leaves its questions standing for the caller that
+		// takes it over, which the run asks them again.
+		LeavesPending: func(ctx context.Context) bool { return errors.Is(context.Cause(ctx), ErrDetached) },
 	}
 	if err := broker.Validate(); err != nil {
 		return fmt.Errorf("promptrun: %w", err)

@@ -1,15 +1,15 @@
 package process
 
 import (
-	"bytes"
-	"os/exec"
+	"context"
+	"errors"
 	"path/filepath"
 	"regexp"
-	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai/history"
+	clickyprocess "github.com/flanksource/clicky/process"
+	"github.com/flanksource/commons/logger"
 )
 
 // codexRolloutIDPattern matches the trailing UUID in a codex rollout filename
@@ -17,48 +17,20 @@ import (
 // UUID group, so the first match is always the session id.
 var codexRolloutIDPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
 
-// OpenSessionFiles maps each pid to the session transcript files it holds
-// open, via a single `lsof` pass. Enrichment is best-effort: when some pids have
-// already exited lsof exits non-zero but still streams the rest, which is parsed.
+// OpenSessionFiles maps each pid to the claude and codex transcript files it
+// holds open. It is best-effort enrichment: a pid that exited, or that this user
+// may not inspect, has no entry, and neither has any on a platform that cannot
+// list open files.
 func OpenSessionFiles(pids []int) map[int][]string {
-	if runtime.GOOS == "windows" {
-		return map[int][]string{}
+	held, err := clickyprocess.Descriptors(context.Background(), pids...)
+	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		logger.Warnf("list open session files: %v", err)
 	}
-	var list []string
-	for _, pid := range pids {
-		if pid > 0 {
-			list = append(list, strconv.Itoa(pid))
-		}
-	}
-	if len(list) == 0 {
-		return map[int][]string{}
-	}
-	out, _ := exec.Command("lsof", "-n", "-P", "-w", "-F", "pn", "-p", strings.Join(list, ",")).Output()
-	return parseLsofOpenFiles(out)
-}
-
-// parseLsofOpenFiles parses `lsof -F pn` output into pid → open session-file
-// paths, keeping only claude/codex transcript files.
-func parseLsofOpenFiles(out []byte) map[int][]string {
 	files := make(map[int][]string)
-	current := 0
-	for _, raw := range bytes.Split(out, []byte{'\n'}) {
-		line := strings.TrimSpace(string(raw))
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			if pid, err := strconv.Atoi(line[1:]); err == nil {
-				current = pid
-			}
-		case 'n':
-			if current <= 0 {
-				continue
-			}
-			path := line[1:]
-			if source, _, _ := classifyOpenSessionFile(path); source != "" {
-				files[current] = append(files[current], path)
+	for pid, descriptors := range held {
+		for _, descriptor := range descriptors {
+			if source, _, _ := classifyOpenSessionFile(descriptor.Name); source != "" {
+				files[pid] = append(files[pid], descriptor.Name)
 			}
 		}
 	}

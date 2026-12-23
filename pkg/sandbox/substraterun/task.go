@@ -24,23 +24,27 @@ import (
 type HostFor func(job remoterun.Job, src string, call remoterun.HostCall) (remoterun.Host, error)
 
 // RunTask runs the task in dir, the run's directory, with out and in as its channel to the
-// caller. It checks the task's workspace out in dir/src, or prepares the checkout the environment
-// already holds when the task names one, runs the job there with what hostFor
-// adds, commits what the run left uncommitted, bundles what the run committed into
-// CommitsBundle, and sends the run's result last. A run that can't start sends why as its result.
+// caller: its messages go to the outbox in dir/OutboxDir, which out notes. It checks the task's
+// workspace out in dir/src, or prepares the checkout the environment already holds when the task
+// names one, runs the job there with what hostFor adds, commits what the run left uncommitted,
+// bundles what the run committed into CommitsBundle, and sends the run's result last. A run that
+// can't start sends why as its result; one that can't make its outbox sends why on out itself.
 // RunTask returns the run's error, after sending it.
 func RunTask(ctx context.Context, dir string, out io.Writer, in io.Reader, hostFor HostFor) error {
-	serve := remoterun.Stdio(out, in)
 	// Git runs in the checkout, so the run's directory must not be relative to where this runs.
 	dir, err := filepath.Abs(dir)
+	var serve remoterun.Serve
+	if err == nil {
+		serve, err = remoterun.Outbox(filepath.Join(dir, OutboxDir), out, in)
+	}
 	if err != nil {
-		return errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+		return errors.Join(err, remoterun.Stdio(out, in).Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
 	task, src, host, err := prepareTask(ctx, dir, hostFor, serve.HostCall)
 	if err != nil {
 		return errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
-	finished, err := executeSendingTranscripts(ctx, task, src, host, serve)
+	finished, transcripts, err := executeListingTranscripts(ctx, task, src, host, serve)
 	if err != nil {
 		return err
 	}
@@ -48,47 +52,53 @@ func RunTask(ctx context.Context, dir string, out io.Writer, in io.Reader, hostF
 	if err := bundleCommits(ctx, dir, src, task.Ref, finished.Result); err != nil {
 		runErr = errors.Join(runErr, err)
 	}
-	if err := serve.Send(remoterun.ResultMessage(finished.Result, runErr)); err != nil {
+	result := remoterun.ResultMessage(finished.Result, runErr)
+	result.Transcripts = transcripts
+	if err := serve.Send(result); err != nil {
 		return errors.Join(runErr, fmt.Errorf("send the run's result to its caller: %w", err))
 	}
 	return runErr
 }
 
-// executeSendingTranscripts executes task's job from the session transcripts it seeds, sending the
-// transcripts its agent writes as they change and once more after it ends. A transcript that can't
-// be sent is written to stderr, the environment's log: the run stands without it. A run that can't
-// be seeded can't resume its session, so it doesn't start.
-func executeSendingTranscripts(ctx context.Context, task Task, src string, host remoterun.Host, serve remoterun.Serve) (remoterun.Finished, error) {
+// executeListingTranscripts executes task's job from the session transcripts it seeds, listing
+// the transcripts its agent writes as they change and once more after it ends, and returns every
+// transcript listed, for the run's result. A listing that can't be sent is written to stderr, the
+// environment's log: the run stands without it, and the caller still reads what the result lists.
+// A run that can't be seeded can't resume its session, so it doesn't start.
+func executeListingTranscripts(ctx context.Context, task Task, src string, host remoterun.Host, serve remoterun.Serve) (remoterun.Finished, *remoterun.TranscriptFiles, error) {
 	job := task.Job
 	home, err := os.UserHomeDir()
 	if err != nil && len(task.Seeds) > 0 {
-		return remoterun.Finished{}, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+		return remoterun.Finished{}, nil, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "the run's transcripts can't be sent: %v\n", err)
-		return remoterun.Execute(ctx, job, src, host, serve)
+		fmt.Fprintf(os.Stderr, "the run's transcripts can't be listed: %v\n", err)
+		finished, err := remoterun.Execute(ctx, job, src, host, serve)
+		return finished, nil, err
 	}
+	var codexBase string
 	if os.Getenv("CODEX_HOME") == codexHome {
-		home = codexRoot
+		codexBase = codexRoot
 	}
-	seen, err := seedTranscripts(home, job.Resolved.Spec.SessionID, task.Seeds)
+	seen, err := seedTranscripts(home, codexBase, job.Resolved.Spec.SessionID, task.Seeds)
 	if err != nil {
-		return remoterun.Finished{}, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
+		return remoterun.Finished{}, nil, errors.Join(err, serve.Send(remoterun.ResultMessage(promptrun.Result{}, err)))
 	}
-	sender := &transcriptSender{home: home, send: serve.Send, seen: seen}
-	sending, stop := context.WithCancel(ctx)
-	sent := make(chan struct{})
+	watcher := &transcriptWatcher{home: home, codexBase: codexBase, send: serve.Send, seen: seen}
+	listing, stop := context.WithCancel(ctx)
+	listed := make(chan struct{})
 	go func() {
-		defer close(sent)
-		sender.every(sending, transcriptInterval, os.Stderr)
+		defer close(listed)
+		watcher.every(listing, transcriptInterval, os.Stderr)
 	}()
 	finished, err := remoterun.Execute(ctx, job, src, host, serve)
 	stop()
-	<-sent
-	if syncErr := sender.sync(); syncErr != nil {
+	<-listed
+	if syncErr := watcher.sync(); syncErr != nil {
 		fmt.Fprintln(os.Stderr, syncErr)
 	}
-	return finished, err
+	all := watcher.all()
+	return finished, &all, err
 }
 
 // prepareTask reads dir's task, checks its workspace out, and builds what the host adds to it.

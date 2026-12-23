@@ -203,6 +203,10 @@ func mapNotification(method string, params json.RawMessage, model string) (ai.Ev
 		}
 		if p.ResultText != "" {
 			input["result"] = p.ResultText
+			// Claude reports a failed API call, such as a rejected key, as the result text.
+			if !p.Success {
+				ev.Error = p.ResultText
+			}
 		}
 		ev.Input = input
 		ev.Raw = resultToolUse(ev, p.SessionID)

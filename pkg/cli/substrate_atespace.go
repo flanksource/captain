@@ -25,13 +25,15 @@ func substrateAtespaceField(ctx context.Context, backend captainconfig.SandboxBa
 	if backend.Kind == "" || backend.Options["control"] != control {
 		return name, nil
 	}
+	// Renewal exists to replace unusable credentials, so failing to use them only costs the atespace list.
 	options, err := substraterun.ClientOptions(api.SandboxConfig{Kind: api.SandboxSubstrate, Options: backend.Options})
 	if err != nil {
 		return "", err
 	}
 	client, err := substrate.Dial(options)
 	if err != nil {
-		return "", err
+		field["description"] = fmt.Sprintf("Cannot list atespaces with saved credentials (%v). Enter an existing atespace.", err)
+		return name, nil
 	}
 	defer func() { _ = client.Close() }()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

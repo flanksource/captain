@@ -1,7 +1,11 @@
 package process
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -48,28 +52,32 @@ func TestClassifyOpenSessionFile(t *testing.T) {
 	}
 }
 
-func TestParseLsofOpenFiles(t *testing.T) {
-	// Two codex rollouts on pid 84650 (main + sub-agent), one claude root on
-	// pid 77310; sqlite/dir/socket fds must be filtered out.
-	out := []byte("p84650\n" +
-		"n/Users/moshe/.codex/logs_2.sqlite\n" +
-		"n/Users/moshe/.codex/sessions/2026/07/09/rollout-2026-07-09T08-45-27-019f4568-d9a2-76c0-9ab1-2e465c2d5e35.jsonl\n" +
-		"n/Users/moshe/.codex/sessions/2026/07/09/rollout-2026-07-09T08-45-27-019f4568-da0d-7b82-b9f7-f24a2348a699.jsonl\n" +
-		"p77310\n" +
-		"n/Users/moshe/go/src/project\n" +
-		"n/Users/moshe/.claude/projects/-Users-moshe-work/b3c450b5-aab4-4834-9420-33a1839e15b8.jsonl\n")
-
-	files := parseLsofOpenFiles(out)
-
-	wantCodex := []string{
-		"/Users/moshe/.codex/sessions/2026/07/09/rollout-2026-07-09T08-45-27-019f4568-d9a2-76c0-9ab1-2e465c2d5e35.jsonl",
-		"/Users/moshe/.codex/sessions/2026/07/09/rollout-2026-07-09T08-45-27-019f4568-da0d-7b82-b9f7-f24a2348a699.jsonl",
+func TestOpenSessionFiles(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("open files cannot be listed here")
 	}
-	if !reflect.DeepEqual(files[84650], wantCodex) {
-		t.Fatalf("pid 84650 files = %v", files[84650])
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	wantClaude := []string{"/Users/moshe/.claude/projects/-Users-moshe-work/b3c450b5-aab4-4834-9420-33a1839e15b8.jsonl"}
-	if !reflect.DeepEqual(files[77310], wantClaude) {
-		t.Fatalf("pid 77310 files = %v", files[77310])
+	transcript := filepath.Join(dir, "projects", "-work", "b3c450b5-aab4-4834-9420-33a1839e15b8.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{transcript, filepath.Join(dir, "todo.jsonl"), filepath.Join(dir, "logs.sqlite")} {
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = file.Close() })
+	}
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := OpenSessionFiles([]int{os.Getpid(), gone.Process.Pid})
+	if want := map[int][]string{os.Getpid(): {transcript}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("OpenSessionFiles = %v, want %v", got, want)
 	}
 }

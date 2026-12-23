@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Native Claude Code CLI arguments used by Captain's SubQ runtime, which routes Claude Code requests to SubQ Savant.",
+  "description": "Native Claude Code CLI arguments used by Captain's SubQ CLI runtime, which routes Claude Code to SubQ through a loopback router.",
   "properties": {
     "addDir": {
       "description": "Directories outside the working directory that Claude Code may access.",
@@ -564,10 +564,12 @@
       }
     },
     "effort": {
-      "description": "Reasoning effort requested from SubQ Savant.",
+      "description": "Reasoning effort requested from supported Claude models.",
       "enum": [
         "low",
+        "medium",
         "high",
+        "xhigh",
         "max"
       ],
       "title": "Effort",
@@ -583,7 +585,9 @@
       "x-enum-labels": {
         "high": "High",
         "low": "Low",
-        "max": "Max"
+        "max": "Max",
+        "medium": "Medium",
+        "xhigh": "Xhigh"
       },
       "x-help": {
         "links": [
@@ -982,7 +986,7 @@
       }
     },
     "model": {
-      "description": "SubQ model identifier passed to Claude Code and served through Captain's loopback router.",
+      "description": "Model alias or full model identifier passed to Claude Code.",
       "title": "Model",
       "type": "string",
       "x-captain-option": {
@@ -1764,11 +1768,6 @@
       {
         "kind": "implementation",
         "reference": "pkg/ai/provider/subq.go",
-        "version": "24fbeee061b03db500b9fe954b186dccbf2b7607"
-      },
-      {
-        "kind": "implementation",
-        "reference": "pkg/ai/provider/clauderouter/router.go",
         "version": "24fbeee061b03db500b9fe954b186dccbf2b7607"
       }
     ]
