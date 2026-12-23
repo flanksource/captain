@@ -20,6 +20,9 @@
         "assumeRole": {
           "type": "string"
         },
+        "profile": {
+          "type": "string"
+        },
         "region": {
           "type": "string"
         },
@@ -332,6 +335,9 @@
           "$ref": "#/$defs/EnvVar"
         },
         "assumeRole": {
+          "type": "string"
+        },
+        "profile": {
           "type": "string"
         },
         "region": {
