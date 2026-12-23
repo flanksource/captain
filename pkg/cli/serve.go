@@ -49,6 +49,8 @@ type ServeOptions struct {
 	// supplied one — a certificate that omits the address agents dial fails at
 	// the client, and by then every agent is already enrolled against it.
 	TLSHosts []string
+	// promptUI is set on a server `prompt run --ui` starts for its page.
+	promptUI *promptUIServer
 }
 
 func NewServeCommand(version string) *cobra.Command {
@@ -229,6 +231,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// tasks name, read from the same database SessionHandler reads them from.
 	task.RegisterSessionSource(captainSessionType, captainSessionSource{open: captainDB})
 	task.RegisterHandlers(route.NewRouter(mux), "/api/captain")
+	mux.HandleFunc("GET /api/captain/prompt/ui", handlePromptUISeed(opts.promptUI, cwd))
 	// Live session history and controls for a prompt run.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", PromptRunHandler()))
 	transcriptOptions, transcriptStore, err := OpenSessionTranscript()
@@ -292,7 +295,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		Addr: addr,
 		Handler: rpchttp.TimingMiddleware(
 			auth(DatabaseContextMiddleware(monitoredSessionCacheMiddleware(sessionCache)(
-				PromptSourcesMiddleware(root, PromptSources{Dirs: opts.PromptDirs}))))),
+				PromptSourcesMiddleware(opts.promptUI.middleware(root), PromptSources{Dirs: opts.PromptDirs}))))),
 		TLSConfig: tlsConfig,
 		// Bounded at the headers rather than the whole request: a synchronous
 		// relay runs the supervisor's hook set inside the push, and a prompt
@@ -335,8 +338,11 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	stopSessionHost := StartSessionHost(ctx)
 	defer stopSessionHost()
 
-	if err := startCredentialPublisher(ctx, stdout); err != nil {
-		return err
+	// A prompt UI is one command's page beside whichever server publishes.
+	if opts.promptUI == nil {
+		if err := startCredentialPublisher(ctx, stdout); err != nil {
+			return err
+		}
 	}
 
 	errCh := make(chan error, 1)
@@ -357,8 +363,12 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		}
 	}()
 
+	openURL := fmt.Sprintf("%s://%s/", scheme, addr)
+	if opts.promptUI != nil {
+		openURL = fmt.Sprintf("%s://%s%s", scheme, addr, promptUIPath)
+		opts.promptUI.listening(openURL)
+	}
 	if opts.Open {
-		openURL := fmt.Sprintf("%s://%s/", scheme, addr)
 		go func() {
 			time.Sleep(500 * time.Millisecond)
 			if err := rpc.OpenBrowser(openURL); err != nil {

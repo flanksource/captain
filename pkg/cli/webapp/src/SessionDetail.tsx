@@ -244,7 +244,7 @@ function SessionGetItemDetail({
  *  `sessions` owns it — the Approvals tab keys off `session.requests[]`
  *  directly, so this is the only place a sessionId needs recovering before
  *  hitting the existing `POST .../approvals/{approvalId}` endpoint. */
-function useResolveApproval(
+export function useResolveApproval(
   sessions: SessionGetItem[] | undefined,
   onRefresh: () => Promise<unknown>,
 ) {

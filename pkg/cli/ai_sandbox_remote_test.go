@@ -37,7 +37,7 @@ func TestBuildProviderRelocatesRemoteSandboxes(t *testing.T) {
 
 	req := &ai.Request{}
 	cfg := ai.Config{SandboxSelection: &api.SandboxConfig{Kind: registry.SandboxGitAgent}}
-	provider, cleanup, err := buildProvider(context.Background(), req, cfg)
+	provider, _, cleanup, err := buildProvider(context.Background(), req, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

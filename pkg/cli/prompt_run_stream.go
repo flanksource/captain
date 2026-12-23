@@ -48,6 +48,14 @@ type runStream struct {
 	// session is the summary of the session the run drives; see
 	// prompt_run_stream_summary.go.
 	session runSessionSummary
+	// trackGit, workspace and git are the run's tree; see prompt_run_git.go.
+	trackGit  bool
+	workspace *RunWorkspaceFrame
+	git       *runGit
+	// asksApprovals and approvals are the tools waiting on the page; see
+	// prompt_run_approvals.go.
+	asksApprovals bool
+	approvals     []RunApproval
 }
 
 func newRunStream() *runStream {
@@ -245,10 +253,12 @@ func (s *runStream) subscribeEvents() (promptRunSnapshotBody, chan runStreamEven
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot := promptRunSnapshotBody{
-		Run:     s.run,
-		Entries: append([]session.Message(nil), s.entries...),
-		State:   cloneChatState(s.chatState),
-		Verify:  cloneVerify(s.verify),
+		Run:       s.run,
+		Entries:   append([]session.Message(nil), s.entries...),
+		State:     cloneChatState(s.chatState),
+		Verify:    cloneVerify(s.verify),
+		Workspace: s.workspace,
+		Approvals: s.approvals,
 	}
 	if s.done {
 		snapshot.Done, snapshot.Summary, snapshot.Error = true, s.summary, s.errMsg
@@ -293,6 +303,11 @@ func (s *runStream) terminalAt() (bool, time.Time) {
 type runBroker struct {
 	mu   sync.Mutex
 	runs map[string]*runStream
+	// trackGit has each run snapshot its tree at start. Runs are then kept until
+	// the process exits: their page still reads them.
+	trackGit bool
+	// approvals has each run ask its page before a tool that needs approval.
+	approvals bool
 }
 
 var promptRuns = &runBroker{runs: map[string]*runStream{}}
@@ -302,6 +317,7 @@ func (b *runBroker) create(runID string) *runStream {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := newRunStream()
+	s.trackGit, s.asksApprovals = b.trackGit, b.approvals
 	b.runs[runID] = s
 	return s
 }
@@ -406,6 +422,9 @@ func (b *runBroker) prune(maxAge time.Duration) {
 	cutoff := time.Now().Add(-maxAge)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.trackGit {
+		return
+	}
 	for id, s := range b.runs {
 		if done, end := s.terminalAt(); done && !end.IsZero() && end.Before(cutoff) {
 			delete(b.runs, id)
@@ -418,19 +437,23 @@ func (b *runBroker) prune(maxAge time.Duration) {
 // is both what subscribeEvents hands a new SSE subscriber and the JSON body of
 // the snapshot endpoint, so the two can never describe different runs.
 type promptRunSnapshotBody struct {
-	Run     PromptRunFrame    `json:"run"`
-	Entries []session.Message `json:"entries"`
-	State   *ChatStateFrame   `json:"state,omitempty"`
-	Verify  *VerifyFrame      `json:"verify,omitempty"`
-	Done    bool              `json:"done"`
-	Summary *PromptRunSummary `json:"summary,omitempty"`
-	Error   string            `json:"error,omitempty"`
+	Run       PromptRunFrame     `json:"run"`
+	Entries   []session.Message  `json:"entries"`
+	State     *ChatStateFrame    `json:"state,omitempty"`
+	Verify    *VerifyFrame       `json:"verify,omitempty"`
+	Workspace *RunWorkspaceFrame `json:"workspace,omitempty"`
+	Approvals []RunApproval      `json:"approvals,omitempty"`
+	Done      bool               `json:"done"`
+	Summary   *PromptRunSummary  `json:"summary,omitempty"`
+	Error     string             `json:"error,omitempty"`
 }
 
 // handlePromptRunStream streams a run's session.Message frames as SSE:
 //
 //	event: entry  data: <session.Message>   (one per frame; replayed on connect)
 //	event: verify data: <VerifyFrame>        (latest verification state; sent on connect)
+//	event: workspace data: <RunWorkspaceFrame> (where the run works, when git is tracked)
+//	event: approvals data: []<RunApproval>    (every tool waiting for an answer, on each change)
 //	event: done   data: <PromptRunSummary>   (terminal, success)
 //	event: error  data: <PromptRunSummary>   (terminal, failure)
 func handlePromptRunStream(b *runBroker) http.HandlerFunc {
@@ -458,6 +481,12 @@ func handlePromptRunStream(b *runBroker) http.HandlerFunc {
 		}
 		if snapshot.Verify != nil {
 			writeSSE(w, "verify", snapshot.Verify)
+		}
+		if snapshot.Workspace != nil {
+			writeSSE(w, "workspace", snapshot.Workspace)
+		}
+		if len(snapshot.Approvals) > 0 {
+			writeSSE(w, "approvals", snapshot.Approvals)
 		}
 		if snapshot.Done {
 			writeTerminal(w, snapshot.Summary, snapshot.Error)

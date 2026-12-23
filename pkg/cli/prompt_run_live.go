@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/workspace"
 	"github.com/google/uuid"
 )
 
@@ -71,6 +72,8 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 		}
 		observed(iteration, event)
 	}
+	stream.trackSandbox(rendered.Config)
+	rendered.Config.OnApproval = stream.approvalFunc(rendered)
 	result, err := promptrun.Run(ctx, promptrun.Input{
 		Resolved: promptResolution(rendered, req),
 		Config:   rendered.Config,
@@ -79,6 +82,9 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 		Timeout:  timeout,
 		NoStream: noStream,
 		Record:   rec,
+		OnWorkspace: func(ctx context.Context, cwd string, ws *workspace.Workspace) {
+			stream.trackWorkspace(ctx, preparedRun{Cwd: cwd, Workspace: ws, Checkout: checkoutOf(req)})
+		},
 	})
 	if rendered.replaceable(ctx, stream, answered.Load(), err) {
 		fallback, fallbackErr := startResumeFallback(t, stream, rendered, err)
