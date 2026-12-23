@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSessionCacheChanges } from "./hooks/useSessionCacheChanges";
 import {
@@ -21,6 +21,7 @@ import { CommandPaletteTrigger } from "@flanksource/clicky-ui/components";
 import { ChatRoute } from "./ChatRoute";
 import { HomeDashboard } from "./HomeDashboard";
 import { PromptWorkbench } from "./PromptWorkbench";
+import { RunPage } from "./run/RunPage";
 import { RuntimeProfilesPage } from "./RuntimeProfilesPage";
 import { BudgetRulesPage } from "./BudgetRulesPage";
 import { SessionBrowser } from "./SessionBrowser";
@@ -43,7 +44,25 @@ import {
 } from "./shellHelpers";
 import type { ProjectScope } from "./sessionData";
 
+// The run page's design states; the import is dropped from production builds.
+const RunFixturePage = import.meta.env.DEV
+  ? lazy(() => import("./run/RunFixturePage"))
+  : undefined;
+
 export function App() {
+  const { pathname, search } = window.location;
+  if (RunFixturePage && pathname === "/run" && new URLSearchParams(search).has("fixture")) {
+    return (
+      <Suspense fallback={null}>
+        <RunFixturePage search={search} />
+      </Suspense>
+    );
+  }
+  if (pathname === "/run" || pathname.startsWith("/run/")) return <RunPage />;
+  return <CaptainApp />;
+}
+
+function CaptainApp() {
   const queryClient = useMemo(
     () =>
       new QueryClient({

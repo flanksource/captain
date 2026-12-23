@@ -420,6 +420,10 @@ func New(info BuildInfo) *cobra.Command {
 		fmt.Fprintf(os.Stderr, "failed to attach prompt input files: %v\n", err)
 		os.Exit(1)
 	}
+	if err := cli.AttachPromptUI(rootCmd, info.Version); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to attach prompt ui: %v\n", err)
+		os.Exit(1)
+	}
 
 	mcpConfig := &mcp.Config{
 		Name:    "captain",

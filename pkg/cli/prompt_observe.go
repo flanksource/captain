@@ -157,7 +157,7 @@ func observePromptAction(ctx context.Context, id string, flags map[string]string
 		return api.RuntimeObservation{}, err
 	}
 
-	provider, cleanup, err := buildProvider(runCtx, &req, cfg)
+	provider, _, cleanup, err := buildProvider(runCtx, &req, cfg)
 	if err != nil {
 		if failure, ok := unavailableObservationFailure(err); ok {
 			result.Availability = failure.availability

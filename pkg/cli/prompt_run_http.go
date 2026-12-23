@@ -12,6 +12,12 @@ import "net/http"
 //     whose sessionId is followable through SessionHandler once known), then
 //     `entry` (session.Message), `state`, `verify` frames, ending in `done` or
 //     `error` (PromptRunSummary).
+//   - GET /{runId}/git answers what the run changed (RunGitView), and /git/diff
+//     with ?path= or ?commit= one patch of it (RunGitDiff); 404 unless the host
+//     tracks git, as `captain prompt run --ui` does.
+//   - POST /{runId}/approvals/{approvalId} answers a tool the run's `approvals`
+//     frame lists (RunApprovalAnswer), under `captain prompt run --ui`.
+//   - POST /{runId}/finish ends an idle chat run as successful.
 //   - POST /{runId}/stop stops the run; POST /{runId}/message, /interrupt and
 //     /permission-mode drive a chat run (see prompt_chat_http.go).
 //
@@ -28,6 +34,10 @@ func PromptRunHandler() http.Handler {
 	mux.Handle("POST /{runId}/message", handlePromptRunMessage(promptChats))
 	mux.Handle("POST /{runId}/interrupt", handlePromptRunControl(promptChats, interruptChat))
 	mux.Handle("POST /{runId}/stop", handlePromptRunStop())
+	mux.Handle("POST /{runId}/finish", handlePromptRunControl(promptChats, finishChat))
+	mux.Handle("POST /{runId}/approvals/{approvalId}", handlePromptRunApproval(promptRuns))
+	mux.Handle("GET /{runId}/git", handlePromptRunGit(promptRuns))
+	mux.Handle("GET /{runId}/git/diff", handlePromptRunGitDiff(promptRuns))
 	mux.Handle("POST /{runId}/permission-mode", handlePromptRunControl(promptChats, switchChatPermissionMode))
 	return mux
 }

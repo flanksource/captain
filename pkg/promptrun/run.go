@@ -31,6 +31,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptcontext"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/commons-db/workspace"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -147,6 +148,10 @@ type Input struct {
 	// takes the runner's own signature — a renderer needs the turn an event
 	// belongs to, and a single-turn caller ignores it.
 	OnEvent func(iter int, ev ai.Event)
+	// OnWorkspace is told, once setup has run and before the agent starts, the
+	// directory the run works in and the workspace setup prepared there, nil when
+	// setup has no checkout. It is not called for a run that executes elsewhere.
+	OnWorkspace func(ctx context.Context, cwd string, ws *workspace.Workspace)
 	// Timeout bounds the whole run when the spec's budget.timeout is empty. There
 	// is no default: a run nobody bounded is the host's configuration to fix, and
 	// inventing a ceiling here killed long runs with nothing to point at.
