@@ -32,9 +32,10 @@ const (
 
 // SpecLayer is one named source of runtime defaults. A layer only ever
 // supplies values: the last layer naming a field owns it, and no layer can
-// restrict what a later one selects. A posture that must survive the whole
-// stack is applied by its owner as the final layer, not attached to an earlier
-// one as a ceiling.
+// restrict what a later one selects, except by a sandbox policy's $within, which
+// lasts as long as later layers keep the sandbox's mode. A posture that must
+// survive the whole stack is applied by its owner as the final layer, not
+// attached to an earlier one as a ceiling.
 type SpecLayer struct {
 	ID     string          `json:"id,omitempty" yaml:"id,omitempty"`
 	Source SpecLayerSource `json:"source,omitempty" yaml:"source,omitempty"`

@@ -54,11 +54,15 @@ func MergePolicy() merge.Policy {
 // decoded `"commits": []`) clears it. A commit stanza's implicit phase is
 // resolved to run on both operands first, so the result always spells out `on`.
 //
+// The lists of a sandbox policy merge as its section's $patch and $within markers
+// say (see SandboxListMarkers).
+//
 // Neither operand is mutated and the result shares no mutable memory with
 // either, so a merged spec can be edited without reaching back into the config
 // it inherited from.
 func (s Spec) Merge(override Spec) Spec {
 	s, override = s.withCommitPhases(), override.withCommitPhases()
+	base := s
 	s = s.withoutReplacedPresence(override)
 	merged := merge.Apply(s, override, MergePolicy())
 	if s.Sandbox != nil && override.Sandbox != nil && s.Sandbox.Mode == override.Sandbox.Mode {
@@ -83,6 +87,7 @@ func (s Spec) Merge(override Spec) Spec {
 		}
 	}
 	merged.Explicit = merged.keyedPresence(s, override)
+	mergeSandboxLists(&merged, base, override)
 	return merged
 }
 

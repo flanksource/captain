@@ -25,6 +25,9 @@ func (composed *ComposedSpec) recordLayer(layer SpecLayer, merged Spec) {
 		if keyed, replaces := keyedListReplaces(tokens, value, explicit[path]); !replacesField(value) || keyed && !replaces {
 			continue
 		}
+		if _, patch, ok := patchedList(path, layer.Spec, composed.Spec); ok && (patch == ListPatchAppend || patch == ListPatchDefault) {
+			continue
+		}
 		for previous := range composed.Provenance {
 			if strings.HasPrefix(previous, path+"/") {
 				delete(composed.Provenance, previous)
@@ -36,11 +39,20 @@ func (composed *ComposedSpec) recordLayer(layer SpecLayer, merged Spec) {
 			}
 		}
 	}
+	for path := range composed.Provenance {
+		if tokens := splitPath(path); len(tokens) == 5 && tokens[3] == "$patch" && !serializedField(reflect.ValueOf(merged), tokens).IsValid() {
+			delete(composed.Provenance, path)
+			delete(composed.fieldLayers, path)
+		}
+	}
 	composed.Provenance = rekeyed(composed.Provenance, composed.Spec, merged)
 	composed.fieldLayers = rekeyed(composed.fieldLayers, composed.Spec, merged)
 	authored := layer.Spec.withCommitPhases()
 	for _, path := range fields {
-		at := path
+		at, kept := sandboxListPath(path, layer.Spec, composed.Spec, merged)
+		if !kept {
+			continue
+		}
 		if inKeyedElement(splitPath(path)) {
 			at = keyedPath(path, authored, merged)
 		}

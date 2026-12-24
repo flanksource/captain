@@ -1248,6 +1248,66 @@
                     "includeSystemTemp": {
                       "type": "boolean",
                       "description": "Include system temporary directories in writable roots"
+                    },
+                    "$patch": {
+                      "properties": {
+                        "writableRoots": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "readableRoots": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "deniedReadRoots": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "deniedWriteRoots": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "How each list meets the one inherited from lower layers: replace it (the default), append to it, or default to this list only when none is inherited"
+                    },
+                    "$within": {
+                      "properties": {
+                        "writableRoots": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values writableRoots may name"
+                        },
+                        "readableRoots": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values readableRoots may name"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "The only values each list may name, whichever layer states it; it grants nothing itself, and later layers can only narrow it"
                     }
                   },
                   "additionalProperties": false,
@@ -1270,7 +1330,7 @@
                         "type": "string"
                       },
                       "type": "array",
-                      "description": "Allowed outbound domains; in substrate mode, hosts the backend's egress or runEgress must list"
+                      "description": "Allowed outbound domains; in substrate mode, hosts the backend's egress or policy must list"
                     },
                     "deniedDomains": {
                       "items": {
@@ -1312,6 +1372,73 @@
                       "maximum": 65535,
                       "minimum": 1,
                       "description": "SOCKS proxy port"
+                    },
+                    "$patch": {
+                      "properties": {
+                        "allowedDomains": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "deniedDomains": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "allowedUnixSockets": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "allowedMachServices": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "How each list meets the one inherited from lower layers: replace it (the default), append to it, or default to this list only when none is inherited"
+                    },
+                    "$within": {
+                      "properties": {
+                        "allowedDomains": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values allowedDomains may name"
+                        },
+                        "allowedUnixSockets": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values allowedUnixSockets may name"
+                        },
+                        "allowedMachServices": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values allowedMachServices may name"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "The only values each list may name, whichever layer states it; it grants nothing itself, and later layers can only narrow it"
                     }
                   },
                   "additionalProperties": false,
@@ -1330,6 +1457,35 @@
                     "allowUnsandboxed": {
                       "type": "boolean",
                       "description": "Allow a provider to request unsandboxed command execution"
+                    },
+                    "$patch": {
+                      "properties": {
+                        "excludedFromSandbox": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "How each list meets the one inherited from lower layers: replace it (the default), append to it, or default to this list only when none is inherited"
+                    },
+                    "$within": {
+                      "properties": {
+                        "excludedFromSandbox": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "The only values excludedFromSandbox may name"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "The only values each list may name, whichever layer states it; it grants nothing itself, and later layers can only narrow it"
                     }
                   },
                   "additionalProperties": false,
@@ -1358,6 +1514,37 @@
                       },
                       "type": "array",
                       "description": "Environment variables masked in output"
+                    },
+                    "$patch": {
+                      "properties": {
+                        "deniedFiles": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "deniedEnv": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        },
+                        "maskedEnv": {
+                          "type": "string",
+                          "enum": [
+                            "replace",
+                            "append",
+                            "default"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "description": "How each list meets the one inherited from lower layers: replace it (the default), append to it, or default to this list only when none is inherited"
                     }
                   },
                   "additionalProperties": false,
