@@ -18,6 +18,7 @@ import (
 	commonsdb "github.com/flanksource/commons-db/db"
 	commonsmigrate "github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/sqlglot-go/database/migrate"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -36,11 +37,9 @@ const (
 	postgresStartupTimeout = 20 * time.Minute
 )
 
-// schemaFS contains the complete Captain-owned schema. SQL files are colocated
-// with the HCL so commons-db/migrate applies their declared pre/post phases in
-// the same migration scope.
+// Top-level SQL files are migration scripts. SQL under definitions is desired state.
 //
-//go:embed *.hcl *.sql
+//go:embed *.hcl *.sql definitions
 var schemaFS embed.FS
 
 type migrationLockHandle interface {
@@ -80,14 +79,20 @@ var defaultApplyDependencies = applyDependencies{
 		return commonsmigrate.Apply(ctx, request.Connection, filesystem,
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
-			commonsmigrate.WithExclude("todo_*"),
+			migrate.WithDefinitions("definitions"),
+			commonsmigrate.WithExclude("todo_*",
+				// 78 installs the check only after backfilling parent_relation.
+				"captain_sessions.captain_sessions_parent_relation_valid",
+				// 88 creates the search index only where pg_trgm is installed.
+				"captain_session_overview_rows.captain_session_overview_rows_search_idx",
+			),
 		)
 	},
 	verify: verifyToolApprovalIdentity,
 }
 
-// Apply reconciles the checked-in HCL schema, then applies the colocated SQL
-// migrations. A Captain-specific session advisory lock serializes the complete
+// Apply reconciles HCL and SQL definitions between the pre and post scripts.
+// A Captain-specific session advisory lock serializes the complete
 // migration bundle across processes. It is safe to call repeatedly and uses a
 // stable scope so Captain can share a database with other independently
 // migrated applications.
@@ -178,7 +183,7 @@ func verifyToolApprovalIdentity(ctx context.Context, request applyRequest) (resu
 }
 
 // approvalIdentityFragments are what the tool-approval identity constraint must
-// say, as 81_turn_request_provider_approval_identity.sql leaves it.
+// say, as declared in 32_execution_approvals.pg.hcl.
 //
 // The third fragment is the whole point of that migration and the one this
 // check exists to defend: identity is conditional on the credential, so a

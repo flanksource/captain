@@ -1,12 +1,4 @@
--- phase: post
-
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_overview CASCADE;
-
-CREATE OR REPLACE VIEW public.captain_session_overview
-WITH (security_barrier = true)
-AS
+CREATE OR REPLACE VIEW public.captain_session_overview_compute AS
 SELECT
   s.id,
   s.provider_session_id,
@@ -17,9 +9,9 @@ SELECT
   s.root_session_id,
   COALESCE(s.root_session_id, s.id) AS thread_id,
   s.path,
-  COALESCE(source.path, s.path) AS history_file,
-  source.source_kind,
-  source.parser_version,
+  sel.history_file,
+  sel.source_kind,
+  sel.parser_version,
   s.project,
   s.cwd,
   s.title,
@@ -41,45 +33,38 @@ SELECT
   s.last_activity_at,
   s.created_at,
   s.updated_at,
-  CASE
-    WHEN s.started_at IS NULL THEN NULL
-    ELSE EXTRACT(EPOCH FROM COALESCE(s.ended_at, clock_timestamp()) - s.started_at)
-  END AS duration_seconds,
-  process.id AS process_id,
-  process.pid,
-  process.status AS process_status,
-  process.command,
-  process.cwd AS process_cwd,
-  process.surface,
-  process.process_started_at,
-  process.last_heartbeat_at,
-  process.lease_owner,
-  process.lease_expires_at,
-  process.ended_at AS process_ended_at,
-  process.id IS NOT NULL AND process.ended_at IS NULL AS process_active,
+  sel.process_id,
+  sel.pid,
+  sel.process_status,
+  sel.command,
+  sel.process_cwd,
+  sel.surface,
+  sel.process_started_at,
+  sel.last_heartbeat_at,
+  sel.lease_owner,
+  sel.lease_expires_at,
+  sel.process_ended_at,
+  sel.process_active,
   COALESCE(message_stats.message_count, 0) AS message_count,
   COALESCE(message_stats.tool_call_count, 0) AS tool_call_count,
   COALESCE(event_stats.event_count, 0) AS event_count,
   COALESCE(call_stats.turn_count, 0) AS turn_count,
   COALESCE(call_stats.model_call_count, 0) AS model_call_count,
-  COALESCE(agent_stats.agent_count, 1) AS agent_count,
+  sel.agent_count,
   COALESCE(prompt_stats.prompt_run_count, 0) AS prompt_run_count,
   COALESCE(plan_stats.plan_count, 0) AS plan_count,
   COALESCE(request_stats.pending_request_count, 0) AS pending_request_count,
   COALESCE(request_stats.approved_request_count, 0) AS approved_request_count,
   COALESCE(request_stats.denied_request_count, 0) AS denied_request_count,
-  -- Always 0: nothing writes captain_artifacts. Kept because CREATE OR REPLACE
-  -- VIEW cannot drop a column, and commons-db only drops a view when a *table*
-  -- diff would break it, so removing these here fails every existing database.
   COALESCE(file_stats.file_read_count, 0) AS file_read_count,
   COALESCE(file_stats.file_written_count, 0) AS file_written_count,
-  latest_call.model,
-  latest_call.provider AS model_provider,
-  latest_call.mode AS model_mode,
-  latest_call.effort,
-  CASE WHEN latest_call.context_free_percent IS NOT NULL THEN latest_call.context_tokens END AS context_tokens,
-  CASE WHEN latest_call.context_free_percent IS NOT NULL THEN latest_call.context_window_tokens END AS context_window_tokens,
-  latest_call.context_free_percent,
+  sel.model,
+  sel.model_provider,
+  sel.model_mode,
+  sel.effort,
+  sel.context_tokens,
+  sel.context_window_tokens,
+  sel.context_free_percent,
   COALESCE(call_stats.input_tokens, 0) AS input_tokens,
   COALESCE(call_stats.output_tokens, 0) AS output_tokens,
   COALESCE(call_stats.reasoning_tokens, 0) AS reasoning_tokens,
@@ -91,62 +76,30 @@ SELECT
     + COALESCE(call_stats.cache_read_tokens, 0)
     + COALESCE(call_stats.cache_write_tokens, 0) AS total_tokens,
   COALESCE(call_stats.cost_usd, 0::numeric) AS cost_usd,
-  -- Appended after initial release: CREATE OR REPLACE VIEW only allows adding
-  -- columns at the end, so later additions must stay below this line.
-  process.source AS process_source,
-  process.cpu_percent,
-  process.memory_percent,
-  process.memory_rss_bytes,
-  process.sampled_at AS process_sampled_at,
-  latest_run.execution_mode,
-  -- The portion of cost_usd the providers themselves reported. cost_usd falls
-  -- back to list-priced buckets per call, so it alone cannot tell a billed
-  -- figure from a reconstruction; this can, and callers must not present an
-  -- estimate as billed cost. The bucket sums come with it so a caller holding
-  -- an api.Cost can fall back the same way cost_usd does.
+  sel.process_source,
+  sel.cpu_percent,
+  sel.memory_percent,
+  sel.memory_rss_bytes,
+  sel.process_sampled_at,
+  sel.execution_mode,
   COALESCE(call_stats.provider_cost_usd, 0::numeric) AS provider_cost_usd,
   COALESCE(call_stats.input_cost, 0::numeric) AS input_cost,
   COALESCE(call_stats.output_cost, 0::numeric) AS output_cost,
   COALESCE(call_stats.reasoning_cost, 0::numeric) AS reasoning_cost,
   COALESCE(call_stats.cache_read_cost, 0::numeric) AS cache_read_cost,
   COALESCE(call_stats.cache_write_cost, 0::numeric) AS cache_write_cost,
-  -- Claude's whole-session client estimate has no per-call attribution.
   s.claude_cli_cost_usd,
   s.claude_cli_cost_observed_at,
-  s.parent_relation
+  s.parent_relation,
+  -- Not part of the view: the session list's inactive-empty filter.
+  sel.source_path_present,
+  COALESCE(execution_stats.execution_run_count, 0) AS execution_run_count
 FROM public.captain_sessions s
-LEFT JOIN LATERAL (
-  SELECT p.*
-  FROM public.captain_session_processes p
-  WHERE p.session_id = s.id
-    AND p.ended_at IS NULL
-  ORDER BY COALESCE(p.last_heartbeat_at, p.process_started_at) DESC, p.id DESC
-  LIMIT 1
-) process ON true
-LEFT JOIN LATERAL (
-  SELECT src.path, src.source_kind, src.parser_version
-  FROM public.captain_session_sources src
-  WHERE src.session_id = s.id
-  ORDER BY src.updated_at DESC, src.id DESC
-  LIMIT 1
-) source ON true
+JOIN public.captain_session_overview_selections sel ON sel.id = s.id
 LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS message_count,
-    COALESCE(sum((
-      SELECT count(*)
-      FROM jsonb_array_elements(
-        CASE
-          WHEN jsonb_typeof(m.parts) = 'array' THEN m.parts
-          ELSE '[]'::jsonb
-        END
-      ) part
-      WHERE (
-        part ->> 'type' = 'dynamic-tool'
-        OR part ->> 'type' LIKE 'tool-%'
-      )
-        AND COALESCE(part ->> 'toolName', '') <> ''
-    )), 0)::bigint AS tool_call_count
+    COALESCE(sum(public.captain_message_tool_call_count(m.parts)), 0)::bigint AS tool_call_count
   FROM public.captain_messages m
   WHERE m.session_id = s.id
 ) message_stats ON true
@@ -167,15 +120,10 @@ LEFT JOIN LATERAL (
     COALESCE(sum(
       CASE
         WHEN c.provider_cost_usd > 0 THEN c.provider_cost_usd
-        ELSE c.input_cost
-          + c.output_cost
-          + c.reasoning_cost
-          + c.cache_read_cost
-          + c.cache_write_cost
+        ELSE c.input_cost + c.output_cost + c.reasoning_cost + c.cache_read_cost + c.cache_write_cost
       END
     ) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cost_usd,
-    COALESCE(sum(c.provider_cost_usd)
-      FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS provider_cost_usd,
+    COALESCE(sum(c.provider_cost_usd) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS provider_cost_usd,
     COALESCE(sum(c.input_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS input_cost,
     COALESCE(sum(c.output_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS output_cost,
     COALESCE(sum(c.reasoning_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS reasoning_cost,
@@ -186,43 +134,15 @@ LEFT JOIN LATERAL (
   WHERE t.session_id = s.id
 ) call_stats ON true
 LEFT JOIN LATERAL (
-  SELECT
-    c.model,
-    c.provider,
-    c.mode,
-    c.effort,
-    c.context_tokens,
-    c.context_window_tokens,
-    c.context_free_percent
-  FROM public.captain_turns t
-  JOIN public.captain_model_calls c ON c.turn_id = t.id
-  WHERE t.session_id = s.id
-  ORDER BY COALESCE(c.ended_at, c.started_at, c.created_at) DESC, c.call_index DESC
-  LIMIT 1
-) latest_call ON true
-LEFT JOIN LATERAL (
-  WITH RECURSIVE agents AS (
-    SELECT child.id
-    FROM public.captain_sessions child
-    WHERE child.root_session_id = s.id
-      AND (
-        (child.parent_session_id = s.id AND child.parent_relation = 'agent')
-        OR (child.parent_session_id IS NULL AND child.parent_relation IS NULL)
-      )
-    UNION ALL
-    SELECT child.id
-    FROM public.captain_sessions child
-    JOIN agents parent ON child.parent_session_id = parent.id
-    WHERE child.parent_relation = 'agent'
-  )
-  SELECT count(*)::bigint + 1 AS agent_count
-  FROM agents
-) agent_stats ON true
-LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS prompt_run_count
   FROM public.captain_prompt_runs r
   WHERE r.session_id = s.id
 ) prompt_stats ON true
+LEFT JOIN LATERAL (
+  SELECT count(*)::bigint AS execution_run_count
+  FROM public.captain_prompt_runs r
+  WHERE r.execution_session_id = s.id
+) execution_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS plan_count
   FROM public.captain_plans p
@@ -243,14 +163,7 @@ LEFT JOIN LATERAL (
   FROM public.captain_artifacts a
   WHERE a.session_id = s.id
     AND a.kind LIKE 'file.%'
-) file_stats ON true
-LEFT JOIN LATERAL (
-  SELECT NULLIF(r.runtime ->> 'mode', '') AS execution_mode
-  FROM public.captain_prompt_runs r
-  WHERE r.session_id = s.id
-  ORDER BY COALESCE(r.finished_at, r.started_at, r.created_at) DESC, r.id DESC
-  LIMIT 1
-) latest_run ON true;
+) file_stats ON true;
 
-COMMENT ON VIEW public.captain_session_overview IS
-  'One row per session for PostgREST list, metadata, health, live-process, usage and cost surfaces.';
+COMMENT ON VIEW public.captain_session_overview_compute IS
+  'Authoritative aggregate definition of captain_session_overview_rows; read only by rebuilds and tests.';

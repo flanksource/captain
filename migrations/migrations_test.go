@@ -28,23 +28,16 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"50_constraints.sql",
 		"51_state_triggers.sql",
 		"52_session_activity_triggers.sql",
-		"60_view_session_overview.sql",
-		"61_view_session_transcript.sql",
-		"62_view_session_turns.sql",
-		"63_view_session_agents.sql",
-		"65_view_session_plans.sql",
-		"66_view_session_approvals.sql",
-		"67_view_session_costs.sql",
-		"68_view_session_events.sql",
-		"69_view_prompt_run_overview.sql",
 		"70_prompt_run_runtime.sql",
 		"71_session_storage_params.sql",
 		"72_ingest_storage_params.sql",
 		"73_normalize_session_cwd.sql",
 		"74_turn_request_approval_identity.sql",
-		"75_model_call_provider_cost.sql",
 		"76_model_call_cost_backfill.sql",
 		"77_drop_session_files_view.sql",
+		"88_session_overview_rows.pg.hcl",
+		"89_prompt_run_overview_rows.pg.hcl",
+		"91_overview_queue.pg.hcl",
 	}
 	for _, name := range expectedFiles {
 		if _, err := fs.Stat(schemaFS, name); err != nil {
@@ -152,9 +145,11 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"ALTER CONSTRAINT captain_prompt_runs_input_plan_id_fkey",
 		"DEFERRABLE INITIALLY DEFERRED",
 	)
+	assertContainsAll(t, "definitions/captain_set_session_state.sql",
+		"CREATE OR REPLACE FUNCTION public.captain_set_session_state()",
+	)
 	assertContainsAll(t, "51_state_triggers.sql",
 		"-- phase: post",
-		"CREATE OR REPLACE FUNCTION public.captain_set_session_state()",
 		"CREATE TRIGGER captain_sessions_state_before",
 		"CREATE TRIGGER captain_sessions_updated_at_before",
 		"REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;",
@@ -164,9 +159,12 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"DROP TABLE IF EXISTS public.captain_outbox;",
 		"DROP FUNCTION IF EXISTS public.captain_emit_session_change();",
 		"DROP FUNCTION IF EXISTS public.captain_notify_outbox();",
-		"CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()",
 		"CREATE TRIGGER captain_messages_activity_after",
 		"REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;",
+	)
+	assertContainsAll(t, "definitions/captain_touch_session_activity.sql",
+		"CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()",
+		"PERFORM pg_notify('captain_session_change', session_id_value::text);",
 		// last_activity_at is agent-work only, and the write is monotonic. An
 		// allowlist keeps a table that lacks an activity column (whose activity_at
 		// falls through to updated_at = now) from permanently poisoning it.
@@ -206,10 +204,16 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	assertContainsAll(t, "74_turn_request_approval_identity.sql",
 		"-- phase: post",
 		"ambiguous legacy tool approval identity",
-		"DROP CONSTRAINT IF EXISTS captain_turn_requests_tool_approval_identity",
-		"VALIDATE CONSTRAINT captain_turn_requests_tool_approval_identity",
+		"AND request.credential_id IS NOT NULL",
 	)
-	for _, name := range expectedFiles {
+	assertContainsNone(t, "74_turn_request_approval_identity.sql", "ALTER TABLE")
+	assertContainsAll(t, "32_execution_approvals.pg.hcl", `check "captain_turn_requests_tool_approval_identity"`, "credential_id IS NULL")
+	assertContainsAll(t, "30_execution.pg.hcl", `check "captain_model_calls_costs_nonnegative"`, "provider_cost_usd >= 0")
+	definitions, err := fs.Glob(schemaFS, "definitions/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(expectedFiles, definitions...) {
 		assertContainsNone(t, name,
 			`table "captain_outbox"`,
 			"INSERT INTO public.captain_outbox",
@@ -218,34 +222,26 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 			"pg_notify('captain_outbox'",
 		)
 	}
-	for file, view := range map[string]string{
-		"60_view_session_overview.sql":    "captain_session_overview",
-		"61_view_session_transcript.sql":  "captain_session_transcript",
-		"62_view_session_turns.sql":       "captain_session_turns",
-		"63_view_session_agents.sql":      "captain_session_agents",
-		"65_view_session_plans.sql":       "captain_session_plans",
-		"66_view_session_approvals.sql":   "captain_session_approvals",
-		"67_view_session_costs.sql":       "captain_session_costs",
-		"68_view_session_events.sql":      "captain_session_events",
-		"69_view_prompt_run_overview.sql": "captain_prompt_run_overview",
+	for _, view := range []string{
+		"captain_session_overview", "captain_session_overview_selections", "captain_session_overview_compute",
+		"captain_session_transcript", "captain_session_turns", "captain_session_agents", "captain_session_plans",
+		"captain_session_approvals", "captain_session_costs", "captain_session_events", "captain_prompt_run_overview",
 	} {
-		assertContainsAll(t, file,
-			"-- phase: post",
+		assertContainsAll(t, "definitions/"+view+".sql",
 			"CREATE OR REPLACE VIEW public."+view,
 			"COMMENT ON VIEW public."+view,
 		)
 	}
+	assertContainsAll(t, "definitions/captain_set_prompt_run_state.sql", "NEW.runtime")
 	assertContainsAll(t, "70_prompt_run_runtime.sql",
 		"-- phase: post",
 		"UPDATE public.captain_prompt_runs",
-		"NEW.runtime",
 		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
 	)
 }
 
-// Hash-gated run-once scripts keep steady-state applies free of DDL; views are
-// restored via commons-db view-dependency invalidation, so no script may opt
-// back into re-running on every apply.
+// Hash-gated scripts keep steady-state applies free of DDL. The planner
+// reconciles functions and views independently of script hashes.
 func TestSchemaBundleHasNoAlwaysRunScripts(t *testing.T) {
 	t.Parallel()
 

@@ -1,5 +1,3 @@
--- phase: post
-
 CREATE OR REPLACE VIEW public.captain_session_events
 WITH (security_barrier = true)
 AS

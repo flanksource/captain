@@ -1,9 +1,3 @@
--- phase: post
-
--- The backend column split into provider+mode, and CREATE OR REPLACE VIEW
--- cannot change a view's column set. Drop first so the new shape lands.
-DROP VIEW IF EXISTS public.captain_session_costs CASCADE;
-
 CREATE OR REPLACE VIEW public.captain_session_costs
 WITH (security_barrier = true)
 AS

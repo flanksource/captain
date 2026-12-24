@@ -1,5 +1,3 @@
--- phase: post
-
 CREATE OR REPLACE VIEW public.captain_session_agents
 WITH (security_barrier = true)
 AS
