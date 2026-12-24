@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/pb33f/ordered-map/v2"
@@ -132,7 +133,7 @@ func sandboxFilesystemPolicySchema() *jsonschema.Schema {
 func sandboxNetworkPolicySchema() *jsonschema.Schema {
 	properties := jsonschema.NewProperties()
 	properties.Set("access", SandboxNetworkAccess("").JSONSchema())
-	properties.Set("allowedDomains", stringArraySchema("Allowed outbound domains"))
+	properties.Set("allowedDomains", stringArraySchema("Allowed outbound domains; in substrate mode, hosts the backend's egress or runEgress must list"))
 	properties.Set("deniedDomains", stringArraySchema("Denied outbound domains"))
 	properties.Set("allowedUnixSockets", stringArraySchema("Allowed Unix-domain socket paths"))
 	properties.Set("allowAllUnixSockets", booleanSchema("Allow every Unix-domain socket"))
@@ -221,6 +222,19 @@ func (p *NativeSandboxPolicy) Validate() error {
 		}
 	}
 	return nil
+}
+
+// onlyAllowsDomains reports whether a policy sets nothing but the domains its network allows.
+func (p NativeSandboxPolicy) onlyAllowsDomains() bool {
+	if p.Network != nil {
+		network := *p.Network
+		network.AllowedDomains = nil
+		if !reflect.ValueOf(network).IsZero() {
+			return false
+		}
+		p.Network = nil
+	}
+	return reflect.ValueOf(p).IsZero()
 }
 
 // restrictsOnly reports whether a policy states at least one restriction and

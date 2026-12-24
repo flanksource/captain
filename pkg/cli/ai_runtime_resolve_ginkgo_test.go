@@ -167,6 +167,19 @@ var _ = Describe("captured CLI runtime projection", func() {
 		Expect(resolved.Request.Sandbox.Backend).To(Equal("review-pool"))
 	})
 
+	It("keeps the hosts a layer asks a substrate backend for", func() {
+		policy := &api.NativeSandboxPolicy{Network: &api.SandboxNetworkPolicy{AllowedDomains: []string{"proxy.golang.org"}}}
+		saved := captainconfig.Config{Sandbox: captainconfig.SandboxDefaults{Backends: map[string]captainconfig.SandboxBackend{
+			"beta-substrate": {Kind: "substrate"},
+		}}}
+		resolved, err := (AIRuntimeOptions{}).Resolve(AIRuntimeResolveOptions{Layers: []api.SpecLayer{
+			api.PromptSpecLayer("preset", api.Spec{Sandbox: &api.SandboxRef{Mode: api.SandboxSubstrate, Backend: "beta-substrate", Policy: policy}}),
+			api.PromptSpecLayer("operation", api.Spec{Model: api.Model{Name: "claude-sonnet-5", Mode: api.ModeAgent}}),
+		}, Saved: saved, Cwd: GinkgoT().TempDir(), RequireModel: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.Request.Sandbox).To(Equal(&api.SandboxRef{Mode: api.SandboxSubstrate, Backend: "beta-substrate", Policy: policy}))
+	})
+
 	It("retains an explicit sandbox selector in the CLI layer before backend normalization", func() {
 		opts := AIRuntimeOptions{AIProviderOptions: AIProviderOptions{Sandbox: "review-pool"}}
 		saved := captainconfig.Config{Sandbox: captainconfig.SandboxDefaults{Backends: map[string]captainconfig.SandboxBackend{
