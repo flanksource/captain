@@ -7,6 +7,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/flanksource/captain/pkg/substrate"
 )
 
 const GavelTrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem"
@@ -58,18 +60,29 @@ func checkModelAccess(o options, record func(string, string, error)) {
 			record("Trust bundle", o.client.TrustBundle, validateTrustBundle(o.client.TrustBundle))
 		}
 	}
-	for _, h := range o.egress.Passthrough {
-		hosts = append(hosts, fmt.Sprintf("%s:%d", h.Host, h.Port))
-	}
-	for _, h := range o.egress.HTTP {
-		hosts = append(hosts, fmt.Sprintf("http://%s:%d", h.Host, h.Port))
-	}
+	hosts = append(hosts, hostPorts(o.egress)...)
 	slices.Sort(hosts)
 	if len(hosts) == 0 {
 		record("Egress", "", fmt.Errorf("all destinations denied; a credential enables its model host"))
 	} else {
 		record("Egress", strings.Join(slices.Compact(hosts), ", "), o.egress.Validate(o.client.Atespace))
 	}
+	if runs := hostPorts(o.runEgress); len(runs) > 0 {
+		record("Run egress", strings.Join(runs, ", "), o.runEgress.Validate(o.client.Atespace))
+	}
+}
+
+// hostPorts are the hosts egress reaches without a credential, sorted.
+func hostPorts(egress substrate.Egress) []string {
+	var hosts []string
+	for _, h := range egress.Passthrough {
+		hosts = append(hosts, fmt.Sprintf("%s:%d", h.Host, h.Port))
+	}
+	for _, h := range egress.HTTP {
+		hosts = append(hosts, fmt.Sprintf("http://%s:%d", h.Host, h.Port))
+	}
+	slices.Sort(hosts)
+	return hosts
 }
 
 // ValidateModelAccess checks the backend before configure writes any files or enrolls a machine.
