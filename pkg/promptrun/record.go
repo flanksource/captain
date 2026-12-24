@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/captain/pkg/runowner"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/captain/pkg/sessiontree"
 	"github.com/google/uuid"
@@ -116,7 +117,9 @@ func (p Placement) resolve(ctx context.Context, tx *database.DB) (*database.Sess
 // metadata (in.RuntimePresets, in.RuntimeProfile), then the host's Link — all
 // in one transaction, which a Link error rolls back. A replayed AdmissionKey
 // resolves the run already admitted; one that already finished is
-// ErrRunFinished. Run admits through it before dispatch.
+// ErrRunFinished. This process claims the admitted run as its driver (see
+// runowner), and a session held by a run whose driver is gone is reclaimed
+// first. Run admits through it before dispatch.
 func Admit(ctx context.Context, in Input) (*database.PromptRun, error) {
 	rec := in.Record
 	if rec == nil {
@@ -145,7 +148,7 @@ func Admit(ctx context.Context, in Input) (*database.PromptRun, error) {
 		if err != nil {
 			return fmt.Errorf("promptrun: place run: %w", err)
 		}
-		run, err := tx.CreatePromptRun(ctx, database.CreatePromptRunInput{
+		run, err := createRun(ctx, tx, database.CreatePromptRunInput{
 			ID: rec.PromptRunID, SessionID: session.ID, BatchID: rec.BatchID, ParentRunID: rec.ParentRunID,
 			InputPlanID: rec.InputPlanID, InputPlanRevisionID: rec.InputPlanRevisionID,
 			Origin: rec.Origin, SpecProfile: rec.SpecProfile, AdmissionKey: rec.AdmissionKey,
@@ -158,6 +161,11 @@ func Admit(ctx context.Context, in Input) (*database.PromptRun, error) {
 		if finishedRun(run.State) {
 			return fmt.Errorf("%w: admission resolved run %s, which is %s", ErrRunFinished, run.ID, run.State)
 		}
+		// A run taken over is claimed from the caller that started it, whose heartbeat may not have
+		// gone stale yet.
+		if run, err = runowner.Claim(ctx, tx, run.ID, runowner.ClaimOptions{TakeOver: len(in.TakeOver) > 0}); err != nil {
+			return fmt.Errorf("promptrun: claim run: %w", err)
+		}
 		if rec.Link != nil {
 			if err := rec.Link(ctx, tx, run); err != nil {
 				return fmt.Errorf("promptrun: link run %s: %w", run.ID, err)
@@ -167,6 +175,23 @@ func Admit(ctx context.Context, in Input) (*database.PromptRun, error) {
 		return nil
 	})
 	return out, err
+}
+
+// createRun files the run, first reclaiming the run holding its session when
+// nothing drives that one any more: a driver that exited before settling its
+// run would otherwise lock the session for good. A held session is retried
+// once whatever the reclaim found, so the conflict names whichever run holds
+// it now — a contender's fresh run, when two admissions reclaimed together.
+func createRun(ctx context.Context, tx *database.DB, input database.CreatePromptRunInput) (*database.PromptRun, error) {
+	run, err := tx.CreatePromptRun(ctx, input)
+	var held *database.ActiveRunConflictError
+	if !errors.As(err, &held) {
+		return run, err
+	}
+	if _, err := runowner.Reclaim(ctx, tx, held.Run.ID); err != nil {
+		return nil, fmt.Errorf("reclaim run %s holding session %s: %w", held.Run.ID, held.SessionID, err)
+	}
+	return tx.CreatePromptRun(ctx, input)
 }
 
 // SpecDocument is the spec as the plain JSON object rendered_spec stores. Every
@@ -219,6 +244,28 @@ func mergeHostMetadata(metadata, host map[string]any) error {
 		return err
 	}
 	maps.Copy(metadata, encoded)
+	return nil
+}
+
+// RecordHostMetadata merges a host's own facts about a run it learned after
+// admitting it (where a remote sandbox ran it, say) into the run's metadata,
+// as Recording.Metadata does at admission. Each key replaces the one stored
+// under it, and a key the host leaves out is kept; a key Captain records
+// itself is refused, writing nothing. A finished run still takes them.
+func RecordHostMetadata(ctx context.Context, db *database.DB, runID uuid.UUID, metadata map[string]any) error {
+	host := map[string]any{}
+	if err := mergeHostMetadata(host, metadata); err != nil {
+		return err
+	}
+	if len(host) == 0 {
+		return nil
+	}
+	_, err := updateRun(ctx, db, runID, func(*database.PromptRun) (database.UpdatePromptRunInput, bool) {
+		return database.UpdatePromptRunInput{Metadata: &host}, true
+	})
+	if err != nil {
+		return fmt.Errorf("promptrun: record host metadata on run %s: %w", runID, err)
+	}
 	return nil
 }
 

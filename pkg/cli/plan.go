@@ -25,7 +25,7 @@ var ErrNoPlan = errors.New("no plan")
 
 type PlanOptions struct {
 	SessionID string `flag:"session-id" args:"true" help:"Session ID (exact or prefix) to resolve the plan for; defaults to the most recent session with a plan in the current directory" short:"s"`
-	Source    string `flag:"source" help:"Restrict source: all, claude, codex" default:"all"`
+	Source    string `flag:"source" help:"Restrict source: all, claude, codex, amp" default:"all"`
 	All       bool   `flag:"all" help:"Search all projects, not just the current directory" short:"a"`
 	PathOnly  bool   `flag:"path" help:"Print only the plan file path"`
 }

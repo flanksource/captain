@@ -8,12 +8,10 @@ setup:
 permissions:
   mode: plan
   tools:
-    allow:
-      - Read
-      - Glob
-      - Grep
-    modes:
-      Bash: ask
+    Read: allow
+    Glob: allow
+    Grep: allow
+    Bash: ask
 memory:
   skipProject: true
 ---

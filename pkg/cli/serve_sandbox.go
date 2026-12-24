@@ -34,6 +34,7 @@ func registerSandboxHandlers(mux *http.ServeMux) {
 	mux.Handle("GET /api/captain/sandbox/git-agent/tasks/{taskId}", handleGitAgentTaskGet())
 	registerSandboxDeployHandlers(mux)
 	registerSandboxCredentialHandlers(mux)
+	registerSubstrateHandlers(mux)
 }
 
 // handleGitAgentTaskList serves remote-run history from the database, which the
@@ -112,7 +113,7 @@ func handleSandboxCatalog() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeServeJSON(w, http.StatusOK, buildSandboxCatalog(saved.Sandbox))
+		writeServeJSON(w, http.StatusOK, BuildSandboxCatalog(saved.Sandbox))
 	})
 }
 

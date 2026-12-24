@@ -42,13 +42,14 @@ func selectRuntimePresets(ctx context.Context, options runtimePresetSelection) (
 	return result.Presets, result.Warnings, nil
 }
 
-// promptLayers assembles authored preset, prompt and request layers. Captain's
-// final resolution expands the effective model selector while retaining the raw trace.
-func promptLayers(presets *runtimeprofiles.PresetResolution, source string, frontmatter ai.Request, user *api.Spec) ([]api.SpecLayer, error) {
-	var layers []api.SpecLayer
-	if presets != nil {
-		layers = append(layers, presets.Layers...)
+// promptLayers assembles the base (preset and host), prompt and request layers.
+// Captain's final resolution expands the effective model selector while
+// retaining the raw trace.
+func promptLayers(base []api.SpecLayer, source string, frontmatter ai.Request, user *api.Spec) ([]api.SpecLayer, error) {
+	if len(frontmatter.Variables) > 0 {
+		return nil, fmt.Errorf("prompt %s: frontmatter cannot set variables; declare defaults under input.default", source)
 	}
+	layers := append([]api.SpecLayer(nil), base...)
 	layers = append(layers, api.PromptSpecLayer(source, frontmatter))
 	if err := api.ValidateSpecLayers(layers...); err != nil {
 		return nil, fmt.Errorf("prompt configuration: %w", err)
@@ -63,18 +64,28 @@ func promptLayers(presets *runtimeprofiles.PresetResolution, source string, fron
 	return append(layers, api.RequestSpecLayer(renderRequestLayer, request)), nil
 }
 
-// renderLayers retains declarations until every request override is available.
-// A literal body is not parsed: it carries no frontmatter, so it can pin no
-// presets, and reading its opening "---" as YAML would let piped data
-// silently redirect the run.
-func renderLayers(ctx context.Context, source, content string, frontmatter ai.Request, renderReq PromptRenderRequest, saved captainconfig.Config) ([]api.SpecLayer, []string, error) {
+// promptBase is what a prompt's frontmatter layers over: the selected runtime
+// presets, then the host's context layers. It is selected once, before the
+// template renders, because its Variables are template data. Required are the
+// presets a caller insists on, layered after the prompt and its request.
+type promptBase struct {
+	Layers   []api.SpecLayer
+	Required []api.SpecLayer
+	Warnings []string
+}
+
+// selectPromptBase selects the presets a render resolves through and appends
+// the host's layers. A literal body is not parsed: it carries no frontmatter, so
+// it can pin no presets, and reading its opening "---" as YAML would let piped
+// data silently redirect the run.
+func selectPromptBase(ctx context.Context, content string, renderReq PromptRenderRequest, saved captainconfig.Config) (promptBase, error) {
 	var pinnedPresets []string
 	var pinnedPresetsSet bool
 	var deprecatedPin string
 	if !renderReq.Literal {
 		doc, err := promptlib.Parse(content)
 		if err != nil {
-			return nil, nil, err
+			return promptBase{}, err
 		}
 		pinnedPresets = doc.Presets
 		pinnedPresetsSet = doc.PresetsSet
@@ -87,10 +98,28 @@ func renderLayers(ctx context.Context, source, content string, frontmatter ai.Re
 		Catalog: runtimeprofiles.DefaultCatalogOptions{Config: &saved},
 	})
 	if err != nil {
-		return nil, nil, err
+		return promptBase{}, err
 	}
-	layers, err := promptLayers(presets, source, frontmatter, renderReq.Spec)
-	return layers, warnings, err
+	var layers []api.SpecLayer
+	if presets != nil {
+		layers = append(layers, presets.Layers...)
+	}
+	host := promptSourcesFromContext(ctx).Layers
+	if err := api.ValidateSpecLayers(host...); err != nil {
+		return promptBase{}, fmt.Errorf("host layers: %w", err)
+	}
+	return promptBase{Layers: append(layers, host...), Warnings: warnings}, nil
+}
+
+// requestLayers are the layers whose Variables template data composes from, in
+// the order the render's spec stack holds them: base, the request's own spec,
+// then the required presets.
+func (b promptBase) requestLayers(request *api.Spec) []api.SpecLayer {
+	layers := append([]api.SpecLayer(nil), b.Layers...)
+	if request != nil {
+		layers = append(layers, api.RequestSpecLayer(renderRequestLayer, *request))
+	}
+	return append(layers, b.Required...)
 }
 
 // configFromResolved projects the runtime knobs providers read off ai.Config.

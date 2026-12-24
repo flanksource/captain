@@ -25,9 +25,12 @@ type ModelInfo struct {
 	// picker from the menu instead of hardcoding an id that rots on the next
 	// release. At most one row carries it, and none does when that model is
 	// disabled — the client then falls back to the first configured row.
-	Default         bool     `json:"default,omitempty"`
-	ContextWindow   int      `json:"contextWindow"`
-	InputMediaTypes []string `json:"inputMediaTypes"`
+	Default           bool         `json:"default,omitempty"`
+	ContextWindow     int          `json:"contextWindow"`
+	CapabilitiesKnown bool         `json:"capabilitiesKnown,omitempty"`
+	SupportedEfforts  []api.Effort `json:"supportedEfforts,omitempty"`
+	DefaultEffort     api.Effort   `json:"defaultEffort,omitempty"`
+	InputMediaTypes   []string     `json:"inputMediaTypes"`
 }
 
 // Runtime is published as an api.RuntimeIdentity so the row keeps naming its
@@ -114,17 +117,20 @@ func catalogInfoFrom(models []Model, options catalogInfoOptions) []ModelInfo {
 			runtime.ID = m.ID
 		}
 		out = append(out, ModelInfo{
-			ID:              m.ID,
-			Provider:        providerName(m.Provider),
-			Label:           m.Label,
-			Runtime:         runtime,
-			Reasoning:       m.Reasoning,
-			Temperature:     m.Temperature,
-			Configured:      availability.IsAvailable(),
-			Availability:    availability,
-			Default:         m.ID == registry.DefaultModelID && availability.State != api.AvailabilityDisabled,
-			ContextWindow:   m.ContextWindow,
-			InputMediaTypes: append([]string(nil), m.InputMediaTypes...),
+			ID:                m.ID,
+			Provider:          providerName(m.Provider),
+			Label:             m.Label,
+			Runtime:           runtime,
+			Reasoning:         m.Reasoning,
+			Temperature:       m.Temperature,
+			Configured:        availability.IsAvailable(),
+			Availability:      availability,
+			Default:           m.ID == registry.DefaultModelID && availability.State != api.AvailabilityDisabled,
+			ContextWindow:     m.ContextWindow,
+			CapabilitiesKnown: len(m.SupportedEfforts) > 0,
+			SupportedEfforts:  m.SupportedEfforts,
+			DefaultEffort:     m.DefaultEffort,
+			InputMediaTypes:   append([]string(nil), m.InputMediaTypes...),
 		})
 	}
 	return out
@@ -141,7 +147,7 @@ func modelAvailability(model Model, options catalogInfoOptions) api.Availability
 			Reason:      "Disabled by " + reason + " in Captain configuration.",
 			Remediation: "Enable " + reason + " on the Whoami page, then refresh."}
 	}
-	if slices.Contains(options.ConfiguredProviders, providerName(model.Provider)) {
+	if model.Provider != SubQ && slices.Contains(options.ConfiguredProviders, providerName(model.Provider)) {
 		return api.Available()
 	}
 	if adapter, ok := adapterForModel(options.Adapters, model); ok {
@@ -152,11 +158,20 @@ func modelAvailability(model Model, options catalogInfoOptions) api.Availability
 		Mode:     string(model.Mode),
 		Type:     model.Mode.Kind(),
 	}
-	if !model.IsAgent() {
+	if !model.IsAgent() && status.RequiresAuthentication() {
 		return AvailabilityForAdapter(status)
 	}
 	binary := requiredBinary(model.Provider, model.Mode)
 	if binary != "" && binaryOnPath(binary) {
+		if model.Provider == SubQ {
+			status.Binary = binary
+			key, err := ResolveAPIKey(model.Provider, model.Mode)
+			if err != nil {
+				status.RuntimeError = err.Error()
+			}
+			status.Authenticated = key.Token != ""
+			return AvailabilityForAdapter(status)
+		}
 		return api.Available()
 	}
 	status.BinaryMissing = binary

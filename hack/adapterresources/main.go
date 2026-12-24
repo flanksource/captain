@@ -2,6 +2,7 @@
 //
 //	resources  native provider resource schemas + the published catalog (CI, schemas branch)
 //	execution  enriches the committed execution schemas (needs locally captured CLI help/protocols)
+//	derived    copies Anthropic's CLI schema to providers whose cli mode runs Claude Code
 package main
 
 import (
@@ -17,7 +18,7 @@ import (
 	"github.com/flanksource/captain/pkg/adapters/presentation"
 )
 
-const usage = "usage: adapterresources resources [-sources DIR] [-out DIR] | execution [-sources DIR] [-resources DIR]"
+const usage = "usage: adapterresources resources [-sources DIR] [-out DIR] | execution [-sources DIR] [-resources DIR] | derived"
 
 type nativeSource struct{ provider, file, version, reference, docs, patches string }
 
@@ -46,6 +47,9 @@ func main() {
 		enrichAPISchemas()
 		annotateExecutionSchemas()
 		inventoryCLIOptions()
+		deriveClaudeCodeSchemas()
+	case "derived":
+		deriveClaudeCodeSchemas()
 	default:
 		panic(usage)
 	}

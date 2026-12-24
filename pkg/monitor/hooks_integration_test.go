@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,7 +41,7 @@ func TestHookEventsDriveIngest(t *testing.T) {
 		observedAt := time.Now().UTC()
 		payload := []byte(`{"session_id":"` + fixtureSessionID + `","transcript_path":"` + path +
 			`","cwd":"` + fixtureCWD + `","cost":{"total_cost_usd":0.12345678}}`)
-		event, err := ParseClaudeStatusLinePayload(payload)
+		event, err := hook.ParseClaudeStatusLine(payload)
 		require.NoError(t, err)
 		event.ReceivedAt = observedAt
 		m.handleHookEvent(t.Context(), watcher, ingestor, event)
@@ -49,7 +50,7 @@ func TestHookEventsDriveIngest(t *testing.T) {
 
 		lower := []byte(`{"session_id":"` + fixtureSessionID + `","transcript_path":"` + path +
 			`","cwd":"` + fixtureCWD + `","cost":{"total_cost_usd":0.1}}`)
-		event, err = ParseClaudeStatusLinePayload(lower)
+		event, err = hook.ParseClaudeStatusLine(lower)
 		require.NoError(t, err)
 		event.ReceivedAt = observedAt.Add(time.Second)
 		m.handleHookEvent(t.Context(), watcher, ingestor, event)

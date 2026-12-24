@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -34,6 +35,7 @@ type eventStream struct {
 
 // EventStreamOptions carries request state needed to finish the resumed UI message.
 type EventStreamOptions struct {
+	onTerminal   func(api.Event)
 	ToolApproval *api.ToolApprovalResume
 	MessageID    string
 	// Costs, when set, supplies the finish part's priced breakdown and the
@@ -62,6 +64,9 @@ func WriteEventStream(writer *SSEWriter, events <-chan api.Event, options EventS
 		return stream.fail(err)
 	}
 	for event := range events {
+		if options.onTerminal != nil && (event.Kind == api.EventResult || event.Kind == api.EventError || event.Kind == api.EventInterrupted) {
+			options.onTerminal(event)
+		}
 		if err := stream.event(event); err != nil {
 			return stream.fail(err)
 		}
@@ -250,7 +255,8 @@ func (s *eventStream) toolResult(event api.Event) error {
 	if err := s.closeBlock(); err != nil {
 		return err
 	}
-	if _, err := s.correlatedTool("result", event); err != nil {
+	state, err := s.correlatedTool("result", event)
+	if err != nil {
 		return err
 	}
 	part := Part{ToolCallID: event.ToolCallID}
@@ -264,6 +270,9 @@ func (s *eventStream) toolResult(event api.Event) error {
 	} else {
 		part.Type = "tool-output-error"
 		part.ErrorText = event.Text
+		if strings.TrimSpace(part.ErrorText) == "" {
+			part.ErrorText = state.name + " failed without output"
+		}
 	}
 	if err := s.writer.WritePart(part); err != nil {
 		return err

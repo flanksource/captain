@@ -140,7 +140,7 @@ func DefaultModelFor(p *registry.Provider, mode registry.RuntimeMode) string {
 	}
 	switch p.Name {
 	case registry.Anthropic.Name:
-		return "claude-sonnet-5-5"
+		return "claude-sonnet-5-6"
 	case registry.OpenAI.Name:
 		// The only provider whose local transports seed a different model than its
 		// API: codex names its own coding-tuned id.
@@ -155,6 +155,8 @@ func DefaultModelFor(p *registry.Provider, mode registry.RuntimeMode) string {
 		// the previous generation's id and is no longer in the catalog, so it
 		// seeded a picker with a model the provider cannot run.
 		return "deepseek-v4-pro"
+	case registry.SubQ.Name:
+		return "subq-savant-latest"
 	case registry.Jev.Name:
 		return "jev-latest"
 	case registry.Bash.Name:

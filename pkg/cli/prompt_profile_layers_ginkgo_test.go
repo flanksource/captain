@@ -22,7 +22,7 @@ var _ = Describe("Composed prompt preset layers", func() {
 		Expect(warnings).To(BeEmpty())
 		Expect(presets.Resolved).To(Equal(api.ResolvedSpec{}))
 		Expect(presets.Layers).To(HaveLen(1))
-		layers, err := promptLayers(presets, "review.prompt", api.Spec{}, &api.Spec{
+		layers, err := promptLayers(presets.Layers, "review.prompt", api.Spec{}, &api.Spec{
 			Model: api.Model{Name: "agent:claude-sonnet-5"},
 		})
 		Expect(err).NotTo(HaveOccurred())

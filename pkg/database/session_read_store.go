@@ -94,6 +94,22 @@ type SessionOverview struct {
 	ClaudeCLICostObservedAt *time.Time `gorm:"column:claude_cli_cost_observed_at" json:"claudeCliCostObservedAt,omitempty"`
 }
 
+// UTC returns the overview with every timestamp in UTC, so a row read from
+// PostgreSQL (process-local zone) equals the same row decoded from a cache.
+func (o SessionOverview) UTC() SessionOverview {
+	for _, at := range []**time.Time{
+		&o.StartedAt, &o.EndedAt, &o.LastActivityAt, &o.ProcessStartedAt, &o.ProcessSampledAt,
+		&o.LastHeartbeatAt, &o.LeaseExpiresAt, &o.ClaudeCLICostObservedAt,
+	} {
+		if *at != nil {
+			utc := (**at).UTC()
+			*at = &utc
+		}
+	}
+	o.CreatedAt, o.UpdatedAt = o.CreatedAt.UTC(), o.UpdatedAt.UTC()
+	return o
+}
+
 func (SessionOverview) TableName() string { return "captain_session_overview" }
 
 // SessionIdentityMatch is a lightweight captain_sessions row used for fast
@@ -139,6 +155,11 @@ func (e *SessionConflictError) Error() string {
 
 func (e *SessionConflictError) Unwrap() error { return ErrSessionConflict }
 
+// liveSessionPredicate matches overview rows whose agent is running: a local
+// session with an active process, or an Amp thread Amp reports as working or
+// awaiting approval, since Amp threads have no local process.
+const liveSessionPredicate = `(process_active OR (source = 'amp' AND activity_state IN ('working', 'approval')))`
+
 // SessionOverviewFilter narrows ListSessionOverviews. Zero values do not filter.
 type SessionOverviewFilter struct {
 	Source    string
@@ -165,7 +186,7 @@ func (db *DB) ListSessionOverviews(ctx context.Context, filter SessionOverviewFi
 		query = query.Where("parent_session_id IS NULL")
 	}
 	if filter.LiveOnly {
-		query = query.Where("process_active")
+		query = query.Where(liveSessionPredicate)
 	}
 	if filter.Limit > 0 {
 		query = query.Limit(filter.Limit)
@@ -188,7 +209,7 @@ func (db *DB) CountLiveRootSessions(ctx context.Context) (int64, error) {
 	if err := db.gorm.WithContext(ctx).Model(&SessionOverview{}).
 		Where("COALESCE(metadata->>'model', model, '') <> ?", api.CodexAutoReviewModel).
 		Where("parent_session_id IS NULL").
-		Where("process_active").
+		Where(liveSessionPredicate).
 		Count(&count).Error; err != nil {
 		return 0, fmt.Errorf("count live Captain sessions: %w", err)
 	}

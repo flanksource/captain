@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
+	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/clicky"
@@ -26,7 +28,7 @@ var registerPromptEntityOnce sync.Once
 
 type PromptListOptions struct {
 	Query  string `flag:"query" help:"Search prompt name, description, model, or path"`
-	Source string `flag:"source" help:"Filter by source: all|embedded|local|<source-id>"`
+	Source string `flag:"source" help:"Filter by source: all|embedded|local|executed|<source-id>"`
 }
 
 type PromptVariable struct {
@@ -37,6 +39,10 @@ type PromptVariable struct {
 }
 
 type PromptSummary struct {
+	Origin      string   `json:"origin,omitempty"`
+	RunID       string   `json:"runId,omitempty"`
+	SessionID   string   `json:"sessionId,omitempty"`
+	QueuedAt    string   `json:"queuedAt,omitempty"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
@@ -149,6 +155,13 @@ type PromptRenderResult struct {
 	variants         []AIRuntimeResolved
 	FanOut           *promptlib.FanOut `json:"fanout,omitempty"`
 	fanOutSource     *promptFanOutSource
+	// catalogs are the host tool catalogs the render's request provides, scoped
+	// to its values, for the run to bind the spec's mcp selection from.
+	catalogs map[string]api.ToolProvider
+	// resumeFallback renders the run that replaces this one when the session it
+	// resumes cannot be; replacesResume marks that run.
+	resumeFallback func() (PromptRenderResult, error)
+	replacesResume bool
 	// Resolution is the layer trace the render resolved through; its Spec is
 	// the final request after saved defaults, so the trace explains Input.
 	Resolution      api.ResolvedSpec `json:"resolution"`
@@ -257,20 +270,32 @@ type PromptFS struct {
 
 // PromptSources are the request-scoped prompt sources layered over captain's
 // embedded examples and configured prompt dirs: writable local Dirs (resolved
-// against the process cwd) and read-only host FS sources.
+// against the process cwd) and read-only host FS sources. Layers are the host's
+// own spec defaults (api.HostSpecLayer) composed into every prompt render
+// beneath the prompt and the request — the way a host supplies variables such as
+// its own executable path. Catalogs are the tool catalogs the host runs
+// in-process (a chat session's command tree), keyed by the name a prompt's mcp
+// frontmatter selects them under; a run lists them with the values of the
+// request that started it.
 type PromptSources struct {
-	Dirs []string
-	FS   []PromptFS
+	Dirs     []string
+	FS       []PromptFS
+	Layers   []api.SpecLayer
+	Catalogs map[string]aichat.ToolProvider
 }
 
-func (s PromptSources) empty() bool { return len(s.Dirs) == 0 && len(s.FS) == 0 }
+func (s PromptSources) empty() bool {
+	return len(s.Dirs) == 0 && len(s.FS) == 0 && len(s.Layers) == 0 && len(s.Catalogs) == 0
+}
 
 // ContextWithPromptSources scopes prompt discovery and resolution under ctx to
 // sources, so `prompt list|get|render|run` see them.
 func ContextWithPromptSources(ctx context.Context, sources PromptSources) context.Context {
 	return context.WithValue(ctx, promptSourcesContextKey{}, PromptSources{
-		Dirs: append([]string(nil), sources.Dirs...),
-		FS:   append([]PromptFS(nil), sources.FS...),
+		Dirs:     append([]string(nil), sources.Dirs...),
+		FS:       append([]PromptFS(nil), sources.FS...),
+		Layers:   append([]api.SpecLayer(nil), sources.Layers...),
+		Catalogs: maps.Clone(sources.Catalogs),
 	})
 }
 
@@ -285,6 +310,9 @@ func PromptSourcesMiddleware(next http.Handler, sources PromptSources) http.Hand
 }
 
 func listPrompts(ctx context.Context, opts PromptListOptions) ([]PromptSummary, error) {
+	if opts.Source == "executed" {
+		return executedPrompts(ctx, opts.Query)
+	}
 	records, err := listPromptRecords(ctx)
 	if err != nil {
 		return nil, err
@@ -293,7 +321,8 @@ func listPrompts(ctx context.Context, opts PromptListOptions) ([]PromptSummary, 
 	sourceFilter := strings.ToLower(strings.TrimSpace(opts.Source))
 	var out []PromptSummary
 	for _, record := range records {
-		summary, err := promptSummary(record)
+		doc, err := loadPromptDocument(ctx, record)
+		summary := doc.Summary
 		if err != nil {
 			return nil, err
 		}
@@ -316,7 +345,7 @@ func getPrompt(ctx context.Context, id string) (PromptDetail, error) {
 	if err != nil {
 		return PromptDetail{}, err
 	}
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func createPrompt(ctx context.Context, body map[string]any) (PromptDetail, error) {
@@ -370,7 +399,7 @@ func writeNewLocalPrompt(ctx context.Context, req PromptWriteRequest) (PromptDet
 	if err := writePromptFileAtomic(file, req.Content); err != nil {
 		return PromptDetail{}, err
 	}
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func updatePrompt(ctx context.Context, id string, body map[string]any) (PromptDetail, error) {
@@ -407,7 +436,7 @@ func updatePrompt(ctx context.Context, id string, body map[string]any) (PromptDe
 		return PromptDetail{}, err
 	}
 	record.UpdatedAt = ""
-	return promptDetail(record)
+	return promptDetail(ctx, record)
 }
 
 func deletePrompt(ctx context.Context, id string) error {

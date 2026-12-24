@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -95,12 +96,35 @@ func WithCache(configs ...cache.Config) Option {
 		} else {
 			cfg = cache.Config{TTL: 7 * 24 * time.Hour}
 		}
-		c, err := cache.New(cfg)
+		c, err := sharedCache(cfg)
 		if err != nil {
 			return nil, err
 		}
 		return &cachingProvider{provider: p, cache: c}, nil
 	}
+}
+
+// sharedCaches holds one open cache per config for the life of the process.
+// A provider is built per call and is not closed through its cache, so opening
+// a cache per provider leaked a SQLite writer, its readers and a sweeper on
+// every build.
+var sharedCaches = struct {
+	sync.Mutex
+	byConfig map[cache.Config]*cache.Cache
+}{byConfig: map[cache.Config]*cache.Cache{}}
+
+func sharedCache(cfg cache.Config) (*cache.Cache, error) {
+	sharedCaches.Lock()
+	defer sharedCaches.Unlock()
+	if c, ok := sharedCaches.byConfig[cfg]; ok {
+		return c, nil
+	}
+	c, err := cache.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	sharedCaches.byConfig[cfg] = c
+	return c, nil
 }
 
 func WithCacheInstance(c *cache.Cache) Option {

@@ -13,15 +13,44 @@ import (
 )
 
 func (s *Service) registerThreadRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/chat/sessions", s.handleCreateThread)
-	mux.HandleFunc("GET /api/chat/sessions", s.handleListThreads)
-	mux.HandleFunc("GET /api/chat/sessions/{id}", s.handleGetThread)
-	mux.HandleFunc("PATCH /api/chat/sessions/{id}", s.handleRenameThread)
-	mux.HandleFunc("POST /api/chat/sessions/{id}/fork", s.handleForkThread)
-	mux.HandleFunc("GET /api/chat/sessions/{id}/costs", s.handleThreadCosts)
-	mux.HandleFunc("DELETE /api/chat/sessions/{id}", s.handleDeleteThread)
-	mux.HandleFunc("POST /api/chat/sessions/{id}/approvals/{approvalID}", s.handleResolveToolApproval)
-	mux.HandleFunc("POST /api/chat/sessions/{id}/interrupt", s.handleInterrupt)
+	s.registerSessions(mux, "/api/chat/sessions", nil)
+}
+
+// RegisterSessions shares Captain's read routes with the complete chat view.
+func (s *Service) RegisterSessions(mux *http.ServeMux, sessions http.Handler) {
+	s.registerSessions(mux, "/api/v1/sessions", sessions)
+}
+
+func (s *Service) registerSessions(mux *http.ServeMux, base string, sessions http.Handler) {
+	read := func(handler http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if sessions != nil && r.URL.Query().Get("view") != "chat" {
+				sessions.ServeHTTP(w, r)
+				return
+			}
+			handler(w, r)
+		}
+	}
+	mux.HandleFunc("POST "+base, s.handleCreateThread)
+	mux.HandleFunc("GET "+base+"/{id}/chat", read(s.handleChatState))
+	mux.HandleFunc("POST "+base+"/{id}/message", read(s.handleSessionMessage))
+	mux.HandleFunc("GET "+base, read(s.handleListThreads))
+	mux.HandleFunc("GET "+base+"/{id}", read(s.handleGetThread))
+	mux.HandleFunc("PATCH "+base+"/{id}", s.handleRenameThread)
+	mux.HandleFunc("POST "+base+"/{id}/fork", s.handleForkThread)
+	mux.HandleFunc("GET "+base+"/{id}/costs", s.handleThreadCosts)
+	mux.HandleFunc("DELETE "+base+"/{id}", s.handleDeleteThread)
+	mux.HandleFunc("POST "+base+"/{id}/approvals/{approvalID}", s.handleResolveToolApproval)
+	mux.HandleFunc("POST "+base+"/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) {
+		s.activeMu.Lock()
+		active := s.active[r.PathValue("id")] != nil
+		s.activeMu.Unlock()
+		if sessions != nil && !active {
+			sessions.ServeHTTP(w, r)
+			return
+		}
+		s.handleInterrupt(w, r)
+	})
 }
 
 // threads resolves the thread store for one request. The store can differ per
@@ -99,6 +128,7 @@ func (s *Service) handleListThreads(w http.ResponseWriter, request *http.Request
 }
 
 func (s *Service) handleGetThread(w http.ResponseWriter, request *http.Request) {
+	w.Header().Set("X-Captain-Chat-Delivery", "queue")
 	store := s.threadStore(w, request)
 	if store == nil {
 		return

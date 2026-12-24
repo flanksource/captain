@@ -10,7 +10,7 @@ describe("canonical session token sizing", () => {
     vi.stubGlobal("fetch", fetch);
     const controller = new AbortController();
     expect(await sizeSessionTokens({ sessionId: "session-example", revision: 3, rowIds: ["user-0"], method: "provider" }, controller.signal)).toEqual(result);
-    expect(fetch).toHaveBeenCalledWith("/api/captain/sessions/session-example/tokens", expect.objectContaining({ method: "POST", body: JSON.stringify({ method: "provider", rowIds: ["user-0"], revision: 3 }), signal: controller.signal }));
+    expect(fetch).toHaveBeenCalledWith("/api/v1/sessions/session-example/tokens", expect.objectContaining({ method: "POST", body: JSON.stringify({ method: "provider", rowIds: ["user-0"], revision: 3 }), signal: controller.signal }));
   });
 
   it("surfaces backend errors", async () => {

@@ -3,6 +3,8 @@
 package substrate
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -51,7 +53,8 @@ type Options struct {
 	// env's default-template.
 	Template string
 	// TrustBundle is the path, inside an environment, of the egress gateway's CA, which a process
-	// must trust to reach a host whose requests carry an injected credential.
+	// must trust to reach a host whose requests carry an injected credential. Node adds it to the
+	// CAs it trusts; Go, git, curl and Python trust TrustedCABundle, which holds it.
 	TrustBundle string
 }
 
@@ -138,43 +141,167 @@ func (c *Client) Close() error {
 type Environment struct {
 	ID     string
 	Egress Egress
+	// Template is the actor template it is created from, in the client's atespace; empty is the
+	// client's Options.Template.
+	Template string
+	// BeforeResume, when set, is called with the actor's UID once the actor is created, suspended
+	// and given its egress policy, and before it first resumes, which is when Substrate creates its
+	// template's external volumes: a caller registers what those volumes serve under the UID. An
+	// error deletes the actor.
+	BeforeResume func(ctx context.Context, actorUID string) error
 }
+
+// defaultTemplate is the template an environment is created from when neither it nor the
+// client's options name one, as ate-env-api defaults it.
+const defaultTemplate = "default-template"
+
+// previewHeader opts a control plane call in to Substrate's preview features, which a template
+// with external volumes, and an actor created from one, need.
+const previewHeader = "ate-preview-allowed"
+
+func withPreview(ctx context.Context) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, previewHeader, "true")
+}
+
+// TrustedCABundle is where, in an environment the gateway puts credentials into requests from,
+// the CAs its processes trust are: the image's own and the gateway's, which decrypts those hosts.
+const TrustedCABundle = "/tmp/captain-egress-ca-bundle.pem"
+
+// systemCABundles are where images keep their CAs, in the order Go looks for them on Linux.
+var systemCABundles = []string{
+	"/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Gentoo
+	"/etc/pki/tls/certs/ca-bundle.crt",                  // Fedora, RHEL 6
+	"/etc/ssl/ca-bundle.pem",                            // OpenSUSE
+	"/etc/pki/tls/cacert.pem",                           // OpenELEC
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // CentOS, RHEL 7
+	"/etc/ssl/cert.pem",                                 // Alpine
+}
+
+// caBundleEnv are the variables Go, git, curl and Python's requests read the CAs they trust from.
+var caBundleEnv = []string{"SSL_CERT_FILE", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"}
 
 // Env is a created environment.
 type Env struct {
 	client      *Client
 	id          string
 	credentials []Credential
+	// caBundle is the CA bundle its processes trust, when it isn't the image's own.
+	caBundle string
 }
 
-// Create creates environment and sets its actor's egress policy. An environment whose policy
-// can't be set is deleted, since without it the environment reaches nothing it needs.
+// Create creates environment's actor, suspended, sets its egress policy, calls its BeforeResume,
+// and resumes it. An environment any of that fails for is deleted: without its policy it reaches
+// nothing it needs, and without what BeforeResume registers its volumes can't be served.
 func (c *Client) Create(ctx context.Context, environment Environment) (*Env, error) {
 	policy, err := egressPolicy(c.options.Atespace, environment.Egress)
 	if err != nil {
 		return nil, err
 	}
-	create := &ateenvv1alpha.CreateEnvironmentRequest{Id: environment.ID, Atespace: c.options.Atespace}
-	if c.options.Template != "" {
-		create.Template = &ateenvv1alpha.Template{Name: c.options.Template, Atespace: c.options.Atespace}
-	}
 	env := &Env{client: c, id: environment.ID, credentials: environment.Egress.Credentials}
-	if _, err := c.envs.CreateEnvironment(ctx, create); err != nil {
-		return nil, fmt.Errorf("create substrate environment %s: %w", env.name(), err)
+	template := cmp.Or(environment.Template, c.options.Template, defaultTemplate)
+	actor, err := c.control.CreateActor(withPreview(ctx), &ateapipb.CreateActorRequest{Actor: &ateapipb.Actor{
+		Metadata:      &ateapipb.ResourceMetadata{Atespace: c.options.Atespace, Name: environment.ID},
+		ActorTemplate: &ateapipb.ObjectRef{Atespace: c.options.Atespace, Name: template},
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("create substrate environment %s from actor template %s: %w", env.name(), template, err)
 	}
-	if _, err := c.control.CreateActorEgressPolicy(ctx, &ateapipb.CreateActorEgressPolicyRequest{
-		Actor: &ateapipb.ObjectRef{Atespace: c.options.Atespace, Name: environment.ID}, EgressPolicy: policy,
-	}); err != nil {
-		return nil, errors.Join(
-			fmt.Errorf("set the egress policy of substrate environment %s: %w", env.name(), err),
-			env.Delete(context.WithoutCancel(ctx)),
-		)
+	if err := env.start(ctx, policy, actor.GetMetadata().GetUid(), environment.BeforeResume); err != nil {
+		return nil, errors.Join(err, env.Delete(context.WithoutCancel(ctx)))
 	}
 	return env, nil
 }
 
+// start takes a created environment's suspended actor, actorUID, to running: its egress policy,
+// then beforeResume, then the resume, then the egress gateway's CA when its processes need it.
+func (e *Env) start(ctx context.Context, policy *ateapipb.EgressPolicy, actorUID string, beforeResume func(context.Context, string) error) error {
+	c := e.client
+	if _, err := c.control.CreateActorEgressPolicy(ctx, &ateapipb.CreateActorEgressPolicyRequest{
+		Actor: c.actorRef(e.id), EgressPolicy: policy,
+	}); err != nil {
+		return fmt.Errorf("set the egress policy of substrate environment %s: %w", e.name(), err)
+	}
+	if beforeResume != nil {
+		if actorUID == "" {
+			return fmt.Errorf("substrate created environment %s without an actor UID for its BeforeResume", e.name())
+		}
+		if err := beforeResume(ctx, actorUID); err != nil {
+			return fmt.Errorf("prepare substrate environment %s (actor %s) before it resumes: %w", e.name(), actorUID, err)
+		}
+	}
+	if err := c.Resume(ctx, e.id); err != nil {
+		return err
+	}
+	if c.options.TrustBundle != "" && len(e.credentials) > 0 {
+		if err := e.trustGateway(ctx); err != nil {
+			return fmt.Errorf("trust the egress gateway in substrate environment %s: %w", e.name(), err)
+		}
+	}
+	return nil
+}
+
+// Open is environment, which already exists, as Create would have returned it: a caller that keeps
+// an environment between runs opens it for each. Its egress policy is the one it was created with;
+// environment.Egress names the credentials its processes get placeholders for. An environment
+// that doesn't exist is a NOT_FOUND error.
+func (c *Client) Open(ctx context.Context, environment Environment) (*Env, error) {
+	env := &Env{client: c, id: environment.ID, credentials: environment.Egress.Credentials}
+	if _, err := c.envs.GetEnvironment(ctx, &ateenvv1alpha.GetEnvironmentRequest{Id: environment.ID, Atespace: c.options.Atespace}); err != nil {
+		return nil, fmt.Errorf("open substrate environment %s: %w", env.name(), err)
+	}
+	if c.options.TrustBundle != "" && len(env.credentials) > 0 {
+		if err := env.trustGateway(ctx); err != nil {
+			return nil, fmt.Errorf("trust the egress gateway in substrate environment %s: %w", env.name(), err)
+		}
+	}
+	return env, nil
+}
+
+// trustGateway writes TrustedCABundle, the image's CAs, when it has them, and the gateway's, so
+// clients that read one CA bundle reach the hosts the gateway decrypts and every other host.
+func (e *Env) trustGateway(ctx context.Context) error {
+	var bundle bytes.Buffer
+	for _, path := range systemCABundles {
+		cas, err := e.readAll(ctx, path)
+		if status.Code(errors.Unwrap(err)) == codes.NotFound {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		bundle.Write(cas)
+		if len(cas) > 0 && cas[len(cas)-1] != '\n' {
+			bundle.WriteByte('\n')
+		}
+		break
+	}
+	gateway, err := e.readAll(ctx, e.client.options.TrustBundle)
+	if err != nil {
+		return err
+	}
+	bundle.Write(gateway)
+	if err := e.WriteFile(ctx, TrustedCABundle, 0o644, &bundle); err != nil {
+		return err
+	}
+	e.caBundle = TrustedCABundle
+	return nil
+}
+
+// readAll is the whole of path in the environment.
+func (e *Env) readAll(ctx context.Context, path string) ([]byte, error) {
+	file, err := e.ReadFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
+}
+
 // ID is the environment's ID in its atespace.
 func (e *Env) ID() string { return e.id }
+
+// Atespace is the atespace the environment is in.
+func (e *Env) Atespace() string { return e.client.options.Atespace }
 
 // Actor is the environment's SPIFFE ID, which the egress gateway names it by.
 func (e *Env) Actor() string { return SPIFFEID(e.client.options.Atespace, e.id) }
@@ -351,6 +478,11 @@ func (e *Env) Start(ctx context.Context, process Process) (*Proc, error) {
 	if e.client.options.TrustBundle != "" && len(e.credentials) > 0 {
 		env["NODE_EXTRA_CA_CERTS"] = e.client.options.TrustBundle
 	}
+	if e.caBundle != "" {
+		for _, name := range caBundleEnv {
+			env[name] = e.caBundle
+		}
+	}
 	request := &ateenvv1alpha.StartProcessRequest{Command: process.Command, Cwd: process.Cwd, Env: env, Stdin: process.Stdin}
 	if process.Timeout > 0 {
 		request.Timeout = durationpb.New(process.Timeout)
@@ -361,6 +493,10 @@ func (e *Env) Start(ctx context.Context, process Process) (*Proc, error) {
 	}
 	return &Proc{env: e, id: started.GetProcessId()}, nil
 }
+
+// Process is the process id started in the environment, as Start returned it: a caller that
+// didn't start it, as one taking over a run, follows, answers, waits on or kills it through this.
+func (e *Env) Process(id string) *Proc { return &Proc{env: e, id: id} }
 
 // ID is the process's ID in its environment.
 func (p *Proc) ID() string { return p.id }
@@ -378,7 +514,7 @@ func (p *Proc) Stderr(ctx context.Context) io.ReadCloser { return p.follow(ctx, 
 const skipped = math.MaxInt64
 
 // follow follows the process's stdout, stderr or both until it exits. Substrate's router ends a
-// long stream, so it reconnects from the offsets it has read.
+// long stream, so it reconnects from the offsets it has read, unless the error would recur.
 func (p *Proc) follow(ctx context.Context, withStdout, withStderr bool) io.ReadCloser {
 	ctx, cancel := context.WithCancel(ctx)
 	reader, writer := io.Pipe()
@@ -401,6 +537,10 @@ func (p *Proc) follow(ctx context.Context, withStdout, withStderr bool) io.ReadC
 			}
 			for {
 				message, err := stream.Recv()
+				if lasting(err) {
+					writer.CloseWithError(fmt.Errorf("follow the output of %s in substrate environment %s: %w", p.id, p.env.name(), err))
+					return
+				}
 				if err != nil {
 					break
 				}
@@ -427,6 +567,20 @@ func (p *Proc) follow(ctx context.Context, withStdout, withStderr bool) io.ReadC
 		}
 	}()
 	return &output{PipeReader: reader, cancel: cancel}
+}
+
+// lasting reports whether err would come back on every reconnect, so following again would only
+// fail the same way: ate-env-api answers FailedPrecondition for a crashed environment, NotFound for
+// a deleted one, and ResourceExhausted when the output past the offset is too large for one
+// message (the guest sends it all at once, and ate-env-api takes at most 4 MiB). Anything else,
+// such as the router ending a long stream or Unavailable from a frozen environment, is worth
+// reconnecting after.
+func lasting(err error) bool {
+	switch status.Code(err) {
+	case codes.FailedPrecondition, codes.NotFound, codes.ResourceExhausted:
+		return true
+	}
+	return false
 }
 
 type output struct {

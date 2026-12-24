@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -302,12 +303,21 @@ func cmuxExtraArgs(agent string, req ai.Request) (any, error) {
 }
 
 // agentEnv is the environment the agent command runs with: the run's own, plus
-// for read-only codex the isolated CODEX_HOME. The interactive codex TUI has
-// no --ignore-rules, and an execpolicy allow rule runs its command outside the
+// for claude its budget.requestTimeout as API_TIMEOUT_MS, and for read-only
+// codex the isolated CODEX_HOME. The interactive codex TUI has no
+// --ignore-rules, and an execpolicy allow rule runs its command outside the
 // read-only sandbox.
 func agentEnv(agent string, req ai.Request) (map[string]string, error) {
 	env := req.EnvMap()
 	if agent != "codex" {
+		timeout, err := api.ClaudeRequestTimeoutEnv(req.Budget)
+		if err != nil || len(timeout) == 0 {
+			return env, err
+		}
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, timeout)
 		return env, nil
 	}
 	home, err := codexhome.ForRun(req.Permissions.EffectiveAccess().ReadOnly(), req.Cwd())

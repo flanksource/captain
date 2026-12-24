@@ -88,6 +88,27 @@ var _ = Describe("prompt chat lifecycle", func() {
 		Expect(chat.provider).To(BeNil())
 		Expect(chat.state.Turn).To(BeZero())
 	})
+	It("owns the continuing provider session and queues follow-ups while starting", func() {
+		const providerID = "continued-provider-session"
+		rendered := claudeAgentRender("")
+		rendered.Input.SessionID = providerID
+		chats := newChatBroker()
+		chat := newChatSession("continuing-run", rendered, 0, newRunStream(), nil)
+
+		chats.register(chat)
+
+		owner, ok := chats.getSession(providerID)
+		Expect(ok).To(BeTrue())
+		Expect(owner).To(BeIdenticalTo(chat))
+		response, err := owner.send(context.Background(), ChatMessageRequest{Text: "second", MessageID: "follow-up"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Status).To(Equal("queued"))
+		Expect(chat.queue).To(Equal([]ChatQueuedMessage{{MessageID: "follow-up", Text: "second"}}))
+		chats.finish(chat)
+		_, ok = chats.getSession(providerID)
+		Expect(ok).To(BeFalse())
+	})
+
 	It("queues an idle follow-up and publishes its exact message id", func() {
 		stream := newRunStream()
 		chat := newChatSession("run-1", PromptRenderResult{Provider: api.OpenAI.Name, Mode: string(api.ModeAgent)}, 0, stream, nil)
@@ -161,10 +182,22 @@ var _ = Describe("prompt chat lifecycle", func() {
 		Expect(spec.Paths).To(HaveKey("/api/captain/prompt/runs/{runId}/interrupt"))
 		Expect(spec.Paths).To(HaveKey("/api/captain/prompt/runs/{runId}/stop"))
 		Expect(spec.Paths).To(HaveKey("/api/captain/prompt/runs/{runId}/permission-mode"))
-		Expect(spec.Paths).To(HaveKeyWithValue("/api/captain/sessions/{id}/message", HaveKey("post")))
-		Expect(spec.Paths).To(HaveKeyWithValue("/api/captain/sessions/{id}/chat", HaveKey("get")))
-		Expect(spec.Paths).To(HaveKeyWithValue("/api/captain/sessions/{id}/interrupt", HaveKey("post")))
-		Expect(spec.Paths).To(HaveKeyWithValue("/api/captain/sessions/{id}/permission-mode", HaveKey("post")))
+		Expect(spec.Paths).To(HaveKeyWithValue("/api/v1/sessions/{id}/message", HaveKey("post")))
+		Expect(spec.Paths).To(HaveKeyWithValue("/api/v1/sessions/{id}/chat", HaveKey("get")))
+		Expect(spec.Paths).To(HaveKeyWithValue("/api/v1/sessions/{id}/interrupt", HaveKey("post")))
+		Expect(spec.Paths).To(HaveKeyWithValue("/api/v1/sessions/{id}/permission-mode", HaveKey("post")))
+	})
+
+	It("documents the worktree recovery a session message may name and the 409 that offers it", func() {
+		spec := &rpc.OpenAPISpec{}
+		addCaptainPromptRunPaths(spec)
+
+		message := spec.Paths["/api/v1/sessions/{id}/message"]["post"]
+		request := message.RequestBody.Content["application/json"].Schema
+		Expect(request.Properties["worktree"].Enum).To(Equal([]any{"new", "head"}))
+		offer := message.Responses["409"].Content["application/json"].Schema.Properties["worktree"]
+		Expect(offer.Required).To(Equal([]string{"path", "branch", "recoveries"}))
+		Expect(offer.Properties["recoveries"].Items.Enum).To(Equal([]any{"new", "head"}))
 	})
 
 	It("collapses duplicate records for the same provider session when resuming", func() {

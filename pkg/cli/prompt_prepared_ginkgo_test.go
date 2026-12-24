@@ -21,14 +21,6 @@ var _ = Describe("prepared prompt inputs", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(schema["properties"]).To(Equal(map[string]any{"input": map[string]any{"type": "string"}, "files": map[string]any{"type": "string"}}))
 	})
-	It("validates input types after applying defaults without changing supplied values", func() {
-		detail := PromptDetail{InputSchema: map[string]any{"type": "object", "required": []any{"count"}, "properties": map[string]any{"count": map[string]any{"type": "integer", "default": 3}}}}
-		values, err := validatePromptVariables(detail, nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(values["count"]).To(BeNumerically("==", 3))
-		_, err = validatePromptVariables(detail, map[string]any{"count": "wrong"})
-		Expect(err).To(HaveOccurred())
-	})
 	It("rejects a stale version before rendering", func() {
 		files := fstest.MapFS{"review.prompt": &fstest.MapFile{Data: []byte("---\nmodel: mock/test\ninput:\n  schema:\n    subject: string\n---\nReview {{subject}}")}}
 		ctx := ContextWithPromptSources(context.Background(), PromptSources{FS: []PromptFS{{Label: "prepared-test", FS: files}}})

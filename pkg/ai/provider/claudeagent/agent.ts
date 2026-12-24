@@ -48,6 +48,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "readline";
 import { preToolUseGuards } from "./bash_guard.js";
+import { queryEnv } from "./query_env.js";
 import { elicitHost } from "./elicitation.js";
 import { handleMessage } from "./messages.js";
 import {
@@ -99,6 +100,9 @@ interface InitializeParams {
   // monitorUrl is the captain serve base URL session-monitoring lifecycle
   // hooks POST to. Empty/absent disables monitoring hook injection.
   monitorUrl?: string;
+  // monitorEvents are the Claude hook events captain's hook catalog subscribes
+  // to; required with monitorUrl.
+  monitorEvents?: string[];
   mcpServers?: Record<
     string,
     { type: "http"; url: string; headers?: Record<string, string> }
@@ -107,9 +111,11 @@ interface InitializeParams {
   // loads every ambient server: .mcp.json, user settings, plugins.
   strictMcpConfig?: boolean;
   callerToolUseIDKey?: string;
-  // guardGitCommits blocks the agent's own git add/commit; captain sets it only
-  // when it (or its host) owns the run's commits.
+  // Managed commits block git commit and require explicit permission for git add.
   guardGitCommits?: boolean;
+  // env holds variables Claude Code starts with on top of the bridge's own,
+  // such as API_TIMEOUT_MS from the run's budget.requestTimeout.
+  env?: Record<string, string>;
 }
 
 // HostDecision is the can_use_tool reply shape from the Go host. interrupt
@@ -155,6 +161,7 @@ function buildOptions(params: InitializeParams): Options {
     effort: params.effort,
     maxTurns: params.maxTurns || undefined,
     maxBudgetUsd: params.maxBudgetUsd || undefined,
+    env: queryEnv(params.env, process.env),
     permissionMode,
     permissionPrompts: brokered ? "host" : "none",
     // Stream text and thinking as they are produced. Without it the SDK reports
@@ -182,7 +189,7 @@ function buildOptions(params: InitializeParams): Options {
     strictMcpConfig: params.strictMcpConfig || undefined,
     stderr: (data: string) => process.stderr.write(data),
     hooks: {
-      PreToolUse: preToolUseGuards(params.guardGitCommits === true),
+      PreToolUse: preToolUseGuards(params.guardGitCommits === true, params.allowedTools),
     },
   };
 
@@ -234,13 +241,10 @@ function buildOptions(params: InitializeParams): Options {
   // failure (serve down, slow) must never block or slow the agent turn.
   if (params.monitorUrl) {
     const monitorUrl = params.monitorUrl.replace(/\/+$/, "");
-    const monitorEvents = [
-      "SessionStart",
-      "UserPromptSubmit",
-      "Stop",
-      "SubagentStop",
-      "SessionEnd",
-    ] as const;
+    const monitorEvents = params.monitorEvents ?? [];
+    if (monitorEvents.length === 0) {
+      throw new Error("initialize: monitorUrl is set but monitorEvents is empty");
+    }
     const hooks = options.hooks as unknown as Record<string, unknown[]>;
     for (const event of monitorEvents) {
       hooks[event] = [

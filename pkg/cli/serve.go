@@ -5,24 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/flanksource/captain/pkg/aichat"
-	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/budgets"
 	"github.com/flanksource/captain/pkg/captaintoken"
-	"github.com/flanksource/captain/pkg/cli/webapp"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/gitagent"
 	"github.com/flanksource/captain/pkg/monitor"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/route"
 	"github.com/flanksource/clicky/rpc"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
@@ -52,6 +49,8 @@ type ServeOptions struct {
 	// supplied one — a certificate that omits the address agents dial fails at
 	// the client, and by then every agent is already enrolled against it.
 	TLSHosts []string
+	// promptUI is set on a server `prompt run --ui` starts for its page.
+	promptUI *promptUIServer
 }
 
 func NewServeCommand(version string) *cobra.Command {
@@ -105,6 +104,8 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	if stderr == nil {
 		stderr = io.Discard
 	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -149,6 +150,15 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		Version:     version,
 	}
 	serveConfig := &rpc.ServeConfig{
+		Include: func(op *rpc.RPCOperation) bool {
+			switch op.Name {
+			case "sessions list", "sessions get", "sessions live", "sessions answer", "sessions deliver", "sessions tokens", "sessions requests", "ai prompt", "ai models":
+				return false
+			case "whoami":
+				op.Method = http.MethodGet
+			}
+			return true
+		},
 		Host:        opts.Host,
 		Port:        servePort,
 		Title:       openAPIConfig.Title,
@@ -167,8 +177,9 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		return err
 	}
 	addCaptainPromptRunPaths(openAPISpec)
-	addCaptainProviderTokenPaths(openAPISpec)
-	addCaptainProviderDefaultsPaths(openAPISpec)
+	for path, operations := range ProviderConfigurationPaths() {
+		openAPISpec.Paths[path] = operations
+	}
 	addCaptainDisabledPaths(openAPISpec)
 	addCaptainAdapterSchemaPaths(openAPISpec)
 	addCaptainSessionTokenPaths(openAPISpec)
@@ -197,15 +208,18 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	mux.HandleFunc("POST /api/captain/chat/threads/from-agent", handleThreadFromAgent(threadStore))
 	mux.HandleFunc("GET /api/captain/contexts", handleContexts())
 	mux.HandleFunc("GET /api/captain/projects", handleProjects())
-	mux.HandleFunc("GET /api/captain/sessions/live", handleSessionsLive())
-	mux.HandleFunc("GET /api/captain/sessions/throughput", handleSessionsThroughput())
+	mux.HandleFunc("GET /api/v1/sessions", sessionListHandler(RunSessionList))
+	mux.HandleFunc("GET /api/v1/sessions/changes", handleSessionChanges)
+	mux.HandleFunc("GET /api/v1/sessions/throughput", handleSessionsThroughput())
+	if err := registerSessionCacheRoutes(router, "/api/captain/cache"); err != nil {
+		return err
+	}
 	mux.HandleFunc("POST /api/captain/hooks/{provider}", handleMonitorHookEvent())
 	mux.Handle("GET /api/captain/ai/permissions/catalog", PermissionCatalogHandler(cwd))
-	mux.HandleFunc("GET /api/captain/ai/prompt/schema", handlePromptSchema())
+	mux.HandleFunc("GET /api/v1/prompt/schema", handlePromptSchema())
 	registerAdapterSchemaHandlers(mux)
 	registerSandboxHandlers(mux)
-	registerProviderTokenHandlers(mux)
-	registerProviderDefaultsHandlers(mux)
+	RegisterProviderConfiguration(mux)
 	registerDisabledHandlers(mux)
 	mux.HandleFunc("GET /api/captain/secrets/resources", handleSecretResources())
 	mux.HandleFunc("GET /api/captain/secrets/preview", handleSecretPreview())
@@ -217,13 +231,22 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// tasks name, read from the same database SessionHandler reads them from.
 	task.RegisterSessionSource(captainSessionType, captainSessionSource{open: captainDB})
 	task.RegisterHandlers(route.NewRouter(mux), "/api/captain")
+	mux.HandleFunc("GET /api/captain/prompt/ui", handlePromptUISeed(opts.promptUI, cwd))
 	// Live session history and controls for a prompt run.
-	mux.HandleFunc("GET /api/captain/prompt/names", handleNamedPrompts)
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", PromptRunHandler()))
-	mux.Handle(captainSessionsMount+"/", http.StripPrefix(captainSessionsMount, SessionHandler()))
-	chatHandler := chat.Handler()
-	mux.Handle("/api/chat", chatHandler)
-	mux.Handle("/api/chat/", chatHandler)
+	transcriptOptions, transcriptStore, err := OpenSessionTranscript()
+	if err != nil {
+		return err
+	}
+	if transcriptStore != nil {
+		defer func() {
+			if err := transcriptStore.Close(); err != nil {
+				log.Warnf("close session transcript store: %v", err)
+			}
+		}()
+	}
+	mux.Handle(captainSessionsMount+"/", http.StripPrefix(captainSessionsMount, sessionTranscriptMiddleware(SessionHandler(), transcriptOptions)))
+	chat.RegisterChat(mux)
 
 	// The supervisor's git-agent mailbox, hosted here rather than in its own
 	// process: this is the process that holds the database the tokens live in.
@@ -231,25 +254,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		return err
 	}
 
-	var vite *captainViteDevServer
-	if opts.Dev {
-		vite, err = startCaptainViteDevServer(ctx, viteDevServerOptions{
-			APIHost: opts.Host,
-			APIPort: servePort,
-			UIPort:  opts.UIPort,
-			Stdout:  stdout,
-			Stderr:  stderr,
-		})
-		if err != nil {
-			return err
-		}
-		defer vite.stop()
-	}
-	uiOptions := captainUIHandlerOptions{Dev: opts.Dev}
-	if vite != nil {
-		uiOptions.ViteURL = vite.url
-	}
-	uiHandler, err := newCaptainUIHandler(uiOptions)
+	uiHandler, err := startCaptainUI(ctx, opts, servePort, stderr)
 	if err != nil {
 		return err
 	}
@@ -257,7 +262,9 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// fall through to the SPA's client-side routing fallback.
 	root := http.NewServeMux()
 	root.Handle("/api/", mux)
+	chat.RegisterSessions(root, mux)
 	root.Handle("/health", mux)
+	root.Handle(gitagent.GitHTTPPrefix, mux)
 	root.Handle("/", uiHandler)
 
 	tlsConfig := serveTLSConfig(certificate)
@@ -268,7 +275,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	// Export the serve URL so every captain-launched agent (and the hook
 	// receiver subprocesses its sessions spawn) delivers hook events to this
 	// instance even off the default port.
-	if err := os.Setenv(api.ServeURLEnv, scheme+"://"+addr); err != nil {
+	if err := os.Setenv(hook.ServeURLEnv, scheme+"://"+addr); err != nil {
 		return err
 	}
 	// Auth sits outside the database-context middleware so an unauthenticated
@@ -277,10 +284,18 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		Verifier: captaintoken.NewVerifier(db.LookupAPIToken),
 		Touch:    db.TouchAPIToken,
 	})
+	// Built before the handler so every request carries it, including the
+	// RPC-executed commands, which run in the request's context.
+	sessionCache, err := NewSessionCache(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer RunSessionCache(ctx, sessionCache)()
 	httpSrv := &http.Server{
 		Addr: addr,
 		Handler: rpchttp.TimingMiddleware(
-			auth(DatabaseContextMiddleware(PromptSourcesMiddleware(root, PromptSources{Dirs: opts.PromptDirs})))),
+			auth(DatabaseContextMiddleware(monitoredSessionCacheMiddleware(sessionCache)(
+				PromptSourcesMiddleware(opts.promptUI.middleware(root), PromptSources{Dirs: opts.PromptDirs}))))),
 		TLSConfig: tlsConfig,
 		// Bounded at the headers rather than the whole request: a synchronous
 		// relay runs the supervisor's hook set inside the push, and a prompt
@@ -290,9 +305,6 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		// /api/chat streams SSE; a fixed write timeout truncates long turns.
 		IdleTimeout: 60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	mon, err := monitor.New(monitor.Config{DB: db, HostID: captainHostID()})
 	if err != nil {
@@ -326,8 +338,11 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	stopSessionHost := StartSessionHost(ctx)
 	defer stopSessionHost()
 
-	if err := startCredentialPublisher(ctx, stdout); err != nil {
-		return err
+	// A prompt UI is one command's page beside whichever server publishes.
+	if opts.promptUI == nil {
+		if err := startCredentialPublisher(ctx, stdout); err != nil {
+			return err
+		}
 	}
 
 	errCh := make(chan error, 1)
@@ -348,8 +363,12 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 		}
 	}()
 
+	openURL := fmt.Sprintf("%s://%s/", scheme, addr)
+	if opts.promptUI != nil {
+		openURL = fmt.Sprintf("%s://%s%s", scheme, addr, promptUIPath)
+		opts.promptUI.listening(openURL)
+	}
 	if opts.Open {
-		openURL := fmt.Sprintf("%s://%s/", scheme, addr)
 		go func() {
 			time.Sleep(500 * time.Millisecond)
 			if err := rpc.OpenBrowser(openURL); err != nil {
@@ -360,51 +379,13 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 
 	select {
 	case <-ctx.Done():
+		StopPromptRuns(promptRunSettleTimeout)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		return err
 	}
-}
-
-func newCaptainWebappHandler() (http.Handler, error) {
-	sub, err := fs.Sub(webapp.FS, "dist")
-	if err != nil {
-		return nil, err
-	}
-	fileServer := http.FileServer(http.FS(sub))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requested := strings.TrimPrefix(r.URL.Path, "/")
-		if requested == "" {
-			serveCaptainIndex(w, sub)
-			return
-		}
-		if _, err := fs.Stat(sub, requested); err != nil {
-			if !looksLikeAssetRequest(requested) {
-				serveCaptainIndex(w, sub)
-				return
-			}
-			http.NotFound(w, r)
-			return
-		}
-		fileServer.ServeHTTP(w, r)
-	}), nil
-}
-
-func serveCaptainIndex(w http.ResponseWriter, sub fs.FS) {
-	data, err := fs.ReadFile(sub, "index.html")
-	if err != nil {
-		http.Error(w, "webapp index.html missing; run pnpm --dir pkg/cli/webapp build", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
-func looksLikeAssetRequest(path string) bool {
-	base := filepath.Base(path)
-	return strings.Contains(base, ".")
 }
 
 func writeServeJSON(w http.ResponseWriter, status int, v any) {

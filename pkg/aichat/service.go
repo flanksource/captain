@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
@@ -63,6 +66,7 @@ type ServiceOptions struct {
 
 // Service is Captain's AI SDK-compatible HTTP chat service.
 type Service struct {
+	queues   sync.Map
 	options  ServiceOptions
 	resolver Resolver
 	activeMu sync.Mutex
@@ -95,13 +99,18 @@ func (s *Service) resolveOptions(prefs api.ToolPreferences, policy api.Permissio
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/chat", s.handleChat)
+	s.RegisterChat(mux)
 	mux.HandleFunc("GET /api/chat/models", s.handleModels)
 	mux.HandleFunc("GET /api/chat/runtimes", s.handleRuntimes)
-	s.registerToolRoutes(mux)
-	s.registerRuntimeProfileRoutes(mux)
 	s.registerThreadRoutes(mux)
 	return mux
+}
+
+// RegisterChat mounts generation and configuration for hosts that provide their own catalogs.
+func (s *Service) RegisterChat(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/chat", s.handleChat)
+	s.registerToolRoutes(mux)
+	s.registerRuntimeProfileRoutes(mux)
 }
 
 func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
@@ -110,10 +119,45 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 		http.Error(w, fmt.Sprintf("invalid chat request: %v", err), http.StatusBadRequest)
 		return
 	}
+	ctx := request.Context()
+	if chat.ThreadID != "" {
+		ctx = context.WithoutCancel(ctx)
+	}
+	out := &chatOutcome{}
+	if err := s.executeChat(ctx, chat, w, out); err != nil {
+		http.Error(w, err.Error(), requestErrorStatus(err))
+		return
+	}
+	if out.success && chat.ThreadID != "" {
+		s.drainPrompts(ctx, chat.ThreadID)
+	}
+}
+
+type chatOutcome struct {
+	alreadyRecorded bool
+	expiresAt       *time.Time
+	onDispatch      func(UIMessage) error
+	streamStarted   bool
+	onAccepted      func(UIMessage) error
+	success         bool
+}
+
+func (o *chatOutcome) observe(event api.Event) {
+	o.success = event.Kind == api.EventResult && event.Success && event.ToolApproval == nil
+}
+
+func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.ResponseWriter, out *chatOutcome) error {
+	var deadline *time.Timer
+	if out.expiresAt != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		deadline = time.AfterFunc(time.Until(*out.expiresAt), cancel)
+		defer deadline.Stop()
+	}
 	turnID, err := chatTurnID(chat)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RequestError(http.StatusBadRequest, err.Error())
 	}
 	selection := make([]RuntimeProfileOption, 0, 2)
 	if chat.Presets != nil {
@@ -121,19 +165,19 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 	}
 	if strings.TrimSpace(chat.RuntimeProfile) != "" {
 		serviceLog.Warnf("%s", api.RuntimeProfileDeprecationWarning)
-		w.Header().Set("Warning", `299 Captain "`+api.RuntimeProfileDeprecationWarning+`"`)
+		if w != nil {
+			w.Header().Set("Warning", `299 Captain "`+api.RuntimeProfileDeprecationWarning+`"`)
+		}
 		selection = append(selection, WithRuntimeProfileRef(chat.RuntimeProfile))
 	}
-	profile, err := s.runtimeProfile(request.Context(), selection...)
+	profile, err := s.runtimeProfile(ctx, selection...)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("load chat runtime profile: %v", err), runtimeProfileStatus(err))
-		return
+		return RequestError(runtimeProfileStatus(err), fmt.Sprintf("load chat runtime profile: %v", err))
 	}
 	reserved := false
 	if chat.ThreadID != "" {
 		if err := s.reserveThread(chat.ThreadID); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
+			return RequestError(http.StatusConflict, err.Error())
 		}
 		reserved = true
 		defer func() {
@@ -142,45 +186,48 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 			}
 		}()
 	}
-	thread, err := s.resolveThreadSession(request.Context(), &chat)
+	thread, err := s.resolveThreadSession(ctx, &chat)
 	if err != nil {
-		http.Error(w, err.Error(), requestErrorStatus(err))
-		return
+		return RequestError(requestErrorStatus(err), err.Error())
 	}
 	if err := validateThreadTurn(chat, thread); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RequestError(http.StatusBadRequest, err.Error())
+	}
+	if out.alreadyRecorded {
+		incoming := chat.Messages[0]
+		i := slices.IndexFunc(thread.Messages, func(msg UIMessage) bool {
+			return msg.ID == incoming.ID && msg.Role == "user" && reflect.DeepEqual(msg.Parts, incoming.Parts)
+		})
+		if i < 0 {
+			return fmt.Errorf("queued message %q no longer matches the recorded input", incoming.ID)
+		}
+		thread.Messages = slices.Delete(slices.Clone(thread.Messages), i, i+1)
 	}
 	if err := bindAuthoritativeHistory(&chat, thread); err != nil {
-		http.Error(w, err.Error(), requestErrorStatus(err))
-		return
+		return RequestError(requestErrorStatus(err), err.Error())
 	}
 	var attachments map[partLocation]api.AttachmentRef
 	if chat.ToolApproval == nil {
-		attachments, err = s.resolveAttachments(request.Context(), chat.Messages)
+		attachments, err = s.resolveAttachments(ctx, chat.Messages)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+			return RequestError(http.StatusBadRequest, err.Error())
 		}
 	}
 	resolved, err := requestSpec(chat, profile, attachments)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RequestError(http.StatusBadRequest, err.Error())
 	}
 	for _, warning := range resolved.Warnings {
 		serviceLog.Warnf("%s", warning)
 	}
 	spec := resolved.Spec
-	set, err := s.loadTools(request.Context())
+	set, err := s.loadTools(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return RequestError(http.StatusInternalServerError, err.Error())
 	}
 	definitions, err := aitools.ResolveDefinitions(set.Definitions, s.resolveOptions(spec.ToolPreferences, spec.ToolPolicy))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RequestError(http.StatusBadRequest, err.Error())
 	}
 	// Bound to this thread and appended after resolution: the conversation's own
 	// name is not a preference the user manages. Chats that carry no caller tools
@@ -195,25 +242,28 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 	config.SessionID = spec.SessionID
 	config.CaptainSessionID = chat.ThreadID
 	config.Tools = definitions
-	config, err = s.prepareProviderConfig(request.Context(), config)
+	config, err = s.prepareProviderConfig(ctx, config)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
+		return RequestError(http.StatusServiceUnavailable, err.Error())
 	}
 	spec.Model = config.Model
 	resolved.Spec = spec
 	if err := enforceThreadRuntime(thread, config.Model); err != nil {
-		http.Error(w, err.Error(), requestErrorStatus(err))
-		return
+		return RequestError(requestErrorStatus(err), err.Error())
 	}
 	var execution Execution
 	var callerToolEvents <-chan api.Event
 	if s.options.Authority != nil && chat.ThreadID != "" {
+		if out.onAccepted != nil {
+			// A failed startup closes the execution. Each retry needs its own
+			// execution identity while the submitted message ID stays stable.
+			turnID = uuid.NewString()
+		}
 		title := ""
 		if thread != nil {
 			title = thread.Title
 		}
-		execution, err = s.options.Authority.Begin(request.Context(), ExecutionRequest{
+		execution, err = s.options.Authority.Begin(ctx, ExecutionRequest{
 			ThreadID: chat.ThreadID, RequestID: turnID, Title: title,
 			ExpectedThreadUpdatedAt: thread.UpdatedAt,
 			Spec:                    spec, Profile: resolved, Definitions: definitions,
@@ -225,8 +275,7 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 				errors.Is(err, ErrThreadRuntimeConflict) {
 				status = http.StatusConflict
 			}
-			http.Error(w, fmt.Sprintf("admit chat execution: %v", err), status)
-			return
+			return RequestError(status, fmt.Sprintf("admit chat execution: %v", err))
 		}
 		defer closeExecution(execution)
 		turnID = execution.TurnID()
@@ -241,13 +290,11 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 	}
 	if len(definitions) > 0 && config.Model.Mode == api.ModeAgent &&
 		(execution == nil || config.CallerTools == nil) {
-		http.Error(w, "agent caller tools require an authoritative Captain execution", http.StatusServiceUnavailable)
-		return
+		return RequestError(http.StatusServiceUnavailable, "agent caller tools require an authoritative Captain execution")
 	}
-	provider, err := s.resolver.Provider(request.Context(), config)
+	provider, err := s.resolver.Provider(ctx, config)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
+		return RequestError(http.StatusServiceUnavailable, err.Error())
 	}
 	defer func() {
 		if closeErr := closeProvider(provider); closeErr != nil {
@@ -257,31 +304,39 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 	if len(definitions) > 0 {
 		capability, ok := api.ProviderAs[api.ToolCapableProvider](provider)
 		if !ok || !capability.SupportsCallerTools() {
-			http.Error(w, fmt.Sprintf("runtime %s does not support caller tools", provider.GetRuntime()), http.StatusBadRequest)
-			return
+			return RequestError(http.StatusBadRequest, fmt.Sprintf("runtime %s does not support caller tools", provider.GetRuntime()))
 		}
 	}
-	streamContext, cancel := context.WithCancel(request.Context())
+	streamContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var active *activeTurn
 	if chat.ThreadID != "" {
 		active = newActiveTurn(streamContext, provider, execution, cancel)
+		active.id = turnID
+		active.request = chat
+		active.request.Messages = nil
+		active.request.SendNow = false
 		if err := s.registerActiveTurn(chat.ThreadID, active); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
+			return RequestError(http.StatusConflict, err.Error())
 		}
 		reserved = false
 		defer s.unregisterActiveTurn(chat.ThreadID, active)
 	}
-	if err := s.persistIncoming(request.Context(), chat, config.Model); err != nil {
-		http.Error(w, err.Error(), requestErrorStatus(err))
-		return
+	if deadline != nil {
+		if err := out.onDispatch(chat.Messages[len(chat.Messages)-1]); err != nil {
+			return err
+		}
+		if !deadline.Stop() || !time.Now().Before(*out.expiresAt) {
+			return context.DeadlineExceeded
+		}
+	} else if err := s.persistIncoming(ctx, chat, config.Model); err != nil {
+		return RequestError(requestErrorStatus(err), err.Error())
 	}
 	events, err := provider.ExecuteStream(streamContext, spec)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
+		return RequestError(http.StatusBadGateway, err.Error())
 	}
+	out.streamStarted = true
 	runtime := func() api.Model { return providerRuntime(provider, config.Model) }
 	terminalMetadata := terminalMetadataContext{
 		CaptainSessionID:  config.CaptainSessionID,
@@ -293,27 +348,45 @@ func (s *Service) handleChat(w http.ResponseWriter, request *http.Request) {
 	events = s.bindThreadRuntime(streamContext, chat.ThreadID, execution, runtime, events)
 	events = mergeExecutionEvents(streamContext, events, callerToolEvents, definitions)
 	if active != nil {
+		active.awaitingReceipt.Store(out.onAccepted != nil)
+		active.ready.Store(true)
 		events = active.stream(events)
 	}
 	events = observeExecutionEvents(streamContext, execution, events)
-	writer, err := NewSSEWriter(w)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	costs := &TurnCosts{}
 	persisted := s.persistedEvents(streamContext, persistedEventOptions{
+		onAccepted: out.onAccepted, active: active,
 		Request: chat, TurnID: turnID, Model: config.Model, Runtime: runtime, Costs: costs, Execution: execution,
 		terminalMetadata: terminalMetadata,
 	}, events)
+	if w == nil {
+		for event := range persisted {
+			out.observe(event)
+			if event.Kind == api.EventError {
+				return fmt.Errorf("queued prompt: %s", event.Error)
+			}
+		}
+		return nil
+	}
+	writer, err := NewSSEWriter(w)
+	if err != nil {
+		return RequestError(http.StatusInternalServerError, err.Error())
+	}
 	if err := WriteEventStream(writer, persisted, EventStreamOptions{
+		onTerminal:       out.observe,
 		ToolApproval:     chat.ToolApproval,
 		MessageID:        assistantMessageID(chat, turnID),
 		Costs:            costs,
 		terminalMetadata: terminalMetadata,
 	}); err != nil {
 		serviceLog.Errorf("stream chat response: %v", err)
+		if chat.ThreadID != "" {
+			for event := range persisted {
+				out.observe(event)
+			}
+		}
 	}
+	return nil
 }
 
 func assistantMessageID(request ChatRequest, turnID string) string {
@@ -384,6 +457,18 @@ func (s *Service) resolveThreadSession(ctx context.Context, request *ChatRequest
 	if err != nil {
 		return nil, err
 	}
+	if _, ok := store.(*DatabaseThreadStore); ok {
+		if err := uuid.Validate(request.ThreadID); err != nil {
+			return nil, fmt.Errorf("invalid chat session ID: %w", err)
+		}
+	}
+	q := s.prompts(store, request.ThreadID)
+	q.mu.Lock()
+	err = q.repair(ctx)
+	q.mu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("repair accepted prompts: %w", err)
+	}
 	thread, err := store.Get(ctx, request.ThreadID)
 	if err != nil {
 		return nil, err
@@ -415,6 +500,11 @@ func bindAuthoritativeHistory(request *ChatRequest, thread *Thread) error {
 		request.Messages = append(append([]UIMessage(nil), thread.Messages...), incoming)
 	case "regenerate-message":
 		request.Messages = append([]UIMessage(nil), thread.Messages[:len(thread.Messages)-1]...)
+		for _, part := range thread.Messages[len(thread.Messages)-1].Parts {
+			if part.Type == "data-abandoned-tools" {
+				request.abandonmentMarkers = append(request.abandonmentMarkers, part)
+			}
+		}
 	}
 	return nil
 }

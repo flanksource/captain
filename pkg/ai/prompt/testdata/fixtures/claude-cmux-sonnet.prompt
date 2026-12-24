@@ -9,11 +9,10 @@ permissions:
   presets:
     - edit
   tools:
-    allow:
-      - Read
-      - Edit
-      - Glob
-      - Grep
+    Read: allow
+    Edit: allow
+    Glob: allow
+    Grep: allow
 memory:
   skipUser: true
 ---

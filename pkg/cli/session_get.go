@@ -2,21 +2,27 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/flanksource/captain/internal/snapshots"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/flanksource/captain/pkg/session/load"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	sessiontranscript "github.com/flanksource/captain/pkg/session/transcript"
 	"github.com/flanksource/clicky"
 	clickyapi "github.com/flanksource/clicky/api"
+	"github.com/flanksource/clicky/cache/swr"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/commons/logger"
+	"github.com/google/uuid"
 )
 
 type SessionGetResult struct {
@@ -85,6 +91,26 @@ func RunSessionGet(ctx context.Context, opts SessionGetOptions) (SessionGetResul
 		// The transcript is printed as it streams, so nothing is left to render.
 		return SessionGetResult{}, followSessionGet(ctx, db, opts, os.Stdout)
 	}
+	if opts.Limit == 0 && opts.Tail == 0 && opts.Before == "" {
+		return runSessionExport(ctx, db, opts)
+	}
+	return runSessionGet(ctx, db, opts)
+}
+
+func runSessionExport(ctx context.Context, db *database.DB, opts SessionGetOptions) (result SessionGetResult, err error) {
+	if !sessionquery.UsesConfiguredTranscript(ctx) && activeDatabaseContextName(ctx) == defaultDatabaseContextName {
+		options, store, openErr := OpenSessionTranscript()
+		if openErr != nil {
+			return SessionGetResult{}, openErr
+		}
+		if store != nil {
+			defer func() { err = errors.Join(err, store.Close()) }()
+		}
+		if options != nil && options.Source != nil {
+			ctx = sessionquery.WithTranscriptOptions(ctx, options)
+		}
+	}
+	opts.readPage = sessionquery.UsesConfiguredTranscript(ctx)
 	return runSessionGet(ctx, db, opts)
 }
 
@@ -105,6 +131,18 @@ func runSessionGet(ctx context.Context, db sessionGetStore, opts SessionGetOptio
 	stopLookup()
 	if err != nil {
 		return SessionGetResult{}, err
+	}
+	if cache := SessionCacheFromContext(ctx); cache != nil && !opts.resumeOnly {
+		primary, resolveErr := primaryFoldedSession(id, sessions)
+		if resolveErr == nil {
+			root := primary.Session.ID
+			if primary.Session.RootSessionID != nil {
+				root = *primary.Session.RootSessionID
+			}
+			if err := cache.Touch(ctx, root); err != nil {
+				return SessionGetResult{}, err
+			}
+		}
 	}
 	if opts.Primary {
 		primary, err := primaryFoldedSession(id, sessions)
@@ -130,9 +168,11 @@ func runSessionGet(ctx context.Context, db sessionGetStore, opts SessionGetOptio
 		}
 		items = append(items, item)
 	}
-	stopBrowsers := rpchttp.Track(ctx, "browsers")
-	attachBrowserSessions(ctx, items)
-	stopBrowsers()
+	if !opts.readPage {
+		stopBrowsers := rpchttp.Track(ctx, "browsers")
+		attachBrowserSessions(ctx, items)
+		stopBrowsers()
+	}
 
 	rootID := ""
 	if len(items) > 1 && items[0].ParentSessionID == "" {
@@ -147,7 +187,11 @@ func primaryFoldedSession(id string, sessions []sessionquery.FoldedOverview) (se
 	switch {
 	case len(sessions) == 0:
 		return sessionquery.FoldedOverview{}, fmt.Errorf("%w: session %s not found", database.ErrSessionNotFound, id)
-	case len(sessions) == 1, sessions[0].Session.ParentSessionID == nil:
+	case len(sessions) == 1:
+		return sessions[0], nil
+	}
+	root := sessions[0].Session
+	if parsed, err := uuid.Parse(id); err == nil && root.ID == parsed && root.ParentSessionID == nil && root.RootSessionID == nil {
 		return sessions[0], nil
 	}
 	return sessionquery.FoldedOverview{}, fmt.Errorf("%w: session id %s is ambiguous: it names %d unrelated sessions",
@@ -182,36 +226,84 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 		item.Chat = &activeCapabilities
 		chatRunning = !active.terminalState()
 	}
-	detail, provenance, err := loadSessionDetail(ctx, db, overview, folded.Transcript)
+	view, err := sessionView(ctx, db, folded, opts.readPage)
 	if err != nil {
 		return SessionGetItem{}, err
 	}
-	item.DetailSource = provenance.Facets()
-	enrichSessionDetail(detail, item.Summary)
-	foldDetailUsage(&item.Summary, detail)
-	// A question is not waiting on a person while the agent still has the turn: a
-	// chat running on the session, or the agent's own process still alive (an
-	// interactive TUI asking in place).
-	if chatRunning || (item.Summary.Live != nil && item.Summary.Live.Active) {
-		detail.AwaitingInput = nil
+	detail := view.Detail
+	if err := applyLaunchPermissionMode(detail); err != nil {
+		return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
 	}
-	item.DetailAvailable = provenance.Of(load.FacetMessages) != load.SourceNone || provenance.Of(load.FacetPrompt) != load.SourceNone
+	if opts.resumeOnly {
+		item.Detail = detail
+		return item, nil
+	}
+	item.DetailSource = view.Facets
+	enrichSessionDetail(detail, item.Summary)
+	hookStore, err := sessionDeliverer.StateStore()
+	if err != nil {
+		return SessionGetItem{}, err
+	}
+	if detail.ProviderSessionID == "" {
+		detail.ProviderSessionID = item.ProviderSessionID
+	}
+	detail.Title = item.Summary.Title
+	if cache := SessionCacheFromContext(ctx); cache != nil {
+		row, err := cache.Row(ctx, overview.ID)
+		if err == nil {
+			detail.Title = *row.Title
+		} else if !errors.Is(err, sessioncache.ErrNotFound) {
+			return SessionGetItem{}, err
+		}
+	} else if session.DecodeMetadata(overview.Metadata).TitleSource != string(database.SessionTitleUser) {
+		if err := detail.RefreshCodexTitle(); err != nil {
+			return SessionGetItem{}, fmt.Errorf("session %s: %w", overview.ID, err)
+		}
+	}
+	item.Summary.Title = detail.Title
+	if err := mergeHookState(detail, hookStore); err != nil {
+		return SessionGetItem{}, err
+	}
+	foldDetailUsage(&item.Summary, detail)
+	item.DetailAvailable = facetSupplied(view.Facets, load.FacetMessages) || facetSupplied(view.Facets, load.FacetPrompt)
 	item.Summary.DetailAvailable = item.DetailAvailable
 	item.Summary.Messages = max(item.Summary.Messages, len(detail.Messages))
 	item.Summary.Provider = firstNonEmpty(item.Summary.Provider, detail.Provider)
 	item.Summary.ModelMode = firstNonEmpty(item.Summary.ModelMode, string(detail.ModelMode))
 	item.Summary.Model = firstNonEmpty(item.Summary.Model, detail.Model)
 	item.Summary.ReasoningEffort = firstNonEmpty(item.Summary.ReasoningEffort, detail.ReasoningEffort)
-	notice, err := applyTranscriptWindow(detail, opts, item.Summary.Messages)
+	var notice transcriptNotice
+	if opts.readPage {
+		page := opts
+		full := opts.Limit == 0 && opts.Tail == 0 && opts.Before == ""
+		if full {
+			page.Offset = 0
+		}
+		err = fillSessionReadPage(ctx, db, folded, view, page)
+		if sessionquery.UsesConfiguredTranscript(ctx) && len(detail.Messages) > 0 {
+			item.DetailSource[string(load.FacetMessages)] = "recordstore"
+			item.DetailAvailable = true
+			item.Summary.DetailAvailable = true
+			item.Summary.Messages = transcriptMessageCount(detail)
+		}
+		if err == nil && full {
+			notice, err = applyTranscriptWindow(detail, opts, len(detail.Messages))
+		}
+	} else {
+		notice, err = applyTranscriptWindow(detail, opts, item.Summary.Messages)
+	}
 	if err != nil {
 		return SessionGetItem{}, fmt.Errorf("filter Captain session %s transcript: %w", overview.ID, err)
+	}
+	if chatRunning || (item.Summary.Live != nil && item.Summary.Live.Active) {
+		detail.AwaitingInput = nil
 	}
 	item.notice = notice
 	item.Detail = detail
 	return item, nil
 }
 
-// loadSessionDetail composes one session aggregate from every source that holds
+// composeSessionDetail composes one session aggregate from every source that holds
 // facts about it.
 //
 // It used to be three mutually exclusive producers chosen by incidental database
@@ -223,20 +315,15 @@ func buildSessionGetItem(ctx context.Context, db sessionGetStore, folded session
 // Every contributor now runs; load.Precedence decides contested facets. A source
 // that fails is reported but does not fail the read: a transcript that will not
 // parse must not hide the approval that is blocking the run.
-func loadSessionDetail(
-	ctx context.Context,
-	db sessionGetStore,
-	overview database.SessionOverview,
-	execution *database.SessionOverview,
-) (*session.Session, load.Provenance, error) {
-	stored, err := storedSource(ctx, db, overview)
+func composeSessionDetail(ctx context.Context, db sessionGetStore, overview database.SessionOverview, execution *database.SessionOverview, metadataOnly bool) (*session.Session, load.Provenance, error) {
+	stored, err := storedSource(ctx, db, overview, metadataOnly)
 	if err != nil {
 		return nil, load.Provenance{}, err
 	}
 	// A launcher row stores nothing of the conversation; the monitor ingested it
 	// onto the transcript row, which is the only copy when the log is unreadable.
 	if stored == nil && execution != nil {
-		if stored, err = storedSource(ctx, db, *execution); err != nil {
+		if stored, err = storedSource(ctx, db, *execution, metadataOnly); err != nil {
 			return nil, load.Provenance{}, err
 		}
 	}
@@ -246,6 +333,11 @@ func loadSessionDetail(
 	if err != nil {
 		stopCompose()
 		return nil, load.Provenance{}, err
+	}
+	if metadataOnly && transcript != nil {
+		transcript.Messages = nil
+		transcript.Events = nil
+		transcript.Turns = session.TurnSummaries(transcript.Turns)
 	}
 	result, _, err := sessionquery.ComposeSession(ctx, db, overview, sessionquery.ComposeOptions{
 		Stored: stored, Transcript: transcript,
@@ -277,9 +369,23 @@ func parsedTranscript(
 	if !ok {
 		return nil, nil
 	}
-	stopParse := rpchttp.Track(ctx, "parse")
-	parsed, err := sessiontranscript.Parse(candidate)
-	stopParse()
+	info, err := os.Stat(candidate.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect transcript %s: %w", overview.ID, err)
+	}
+	policy := snapshots.Transcript
+	if database.SessionLifecycleStatus(overview.LifecycleStatus).Terminal() {
+		policy = snapshots.Terminal
+	}
+	key := fmt.Sprintf("%p/%s/%d/%s/%q/%d/%d", db, overview.ID, overview.StateVersion, overview.LifecycleStatus, candidate, info.Size(), info.ModTime().UnixNano())
+	parsed, err := swr.LoadLocal(ctx, snapshots.Pool, policy, key, func(ctx context.Context) (*session.Session, error) {
+		stopParse := rpchttp.Track(ctx, "parse")
+		defer stopParse()
+		return sessiontranscript.Parse(candidate)
+	})
 	if err != nil {
 		logger.Debugf("captain session %s: no usable transcript: %v", overview.ID, err)
 		return nil, nil
@@ -354,7 +460,7 @@ func activeSessionChat(item SessionGetItem) (*chatSession, bool) {
 }
 
 // storedSource loads the aggregate the database holds, when it holds one.
-func storedSource(ctx context.Context, db sessionGetStore, overview database.SessionOverview) (*session.Session, error) {
+func storedSource(ctx context.Context, db sessionGetStore, overview database.SessionOverview, metadataOnly bool) (*session.Session, error) {
 	if overview.MessageCount == 0 {
 		return nil, nil
 	}
@@ -366,7 +472,11 @@ func storedSource(ctx context.Context, db sessionGetStore, overview database.Ses
 	if err != nil {
 		return nil, err
 	}
-	stored, err := store.StoredAggregate(ctx, overview)
+	loadStored := store.StoredAggregate
+	if metadataOnly {
+		loadStored = store.StoredMetadata
+	}
+	stored, err := loadStored(ctx, overview)
 	if err != nil {
 		return nil, fmt.Errorf("load canonical Captain session %s: %w", overview.ID, err)
 	}
@@ -399,6 +509,24 @@ func foldDetailUsage(summary *SessionRecord, detail *session.Session) {
 		summary.CostUSD = detail.Cost.Total()
 	}
 	summary.Health = deriveSessionHealth(*summary)
+}
+
+// applyLaunchPermissionMode falls back to the posture a captain-launched run
+// started in when its transcript recorded no switch (Claude writes a
+// permission-mode entry only on a change), so a continued session starts where
+// the previous one ran.
+func applyLaunchPermissionMode(detail *session.Session) error {
+	if detail.PermissionMode != "" || len(detail.Prompt) == 0 {
+		return nil
+	}
+	var spec struct {
+		Permissions api.Permissions `json:"permissions"`
+	}
+	if err := json.Unmarshal(detail.Prompt, &spec); err != nil {
+		return fmt.Errorf("decode launch spec permissions: %w", err)
+	}
+	detail.PermissionMode = spec.Permissions.Mode
+	return nil
 }
 
 func enrichSessionDetail(detail *session.Session, summary SessionRecord) {
@@ -537,6 +665,7 @@ func (i SessionGetItem) Pretty() clickyapi.Text {
 		text = text.Append("  ", "").Append(strings.ToUpper(i.Summary.Source), "text-muted")
 	}
 	for _, metadata := range []struct{ label, value string }{
+		{label: "Title", value: i.Summary.Title},
 		{label: "Provider session", value: i.ProviderSessionID},
 		{label: "Project", value: i.Summary.Project},
 		{label: "CWD", value: i.Summary.CWD},
@@ -600,6 +729,7 @@ func pageSessionTranscript(s *session.Session, opts SessionGetOptions) error {
 		s.Messages = pageTranscriptRows(s.Messages, opts)
 		s.Events = pageTranscriptRows(s.Events, opts)
 	}
+	summarizePagedTurns(s, opts)
 	// Recorded only when rows were actually dropped, so summaries of a complete
 	// transcript stay free of window annotations.
 	if len(s.Messages) != full.Messages || len(s.Events) != full.Events {
@@ -608,6 +738,12 @@ func pageSessionTranscript(s *session.Session, opts SessionGetOptions) error {
 		}
 	}
 	return nil
+}
+
+func summarizePagedTurns(detail *session.Session, opts SessionGetOptions) {
+	if opts.Tail > 0 || opts.Limit > 0 || opts.Offset > 0 || opts.Before != "" {
+		detail.Turns = session.TurnSummaries(detail.Turns)
+	}
 }
 
 func pageTranscriptRows[T any](rows []T, opts SessionGetOptions) []T {

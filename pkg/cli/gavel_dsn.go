@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/flanksource/commons/xdg"
+
 	commonsdb "github.com/flanksource/commons-db/db"
 )
 
@@ -26,11 +28,7 @@ const (
 
 // sessionDBDir is the embedded-postgres data directory (shared across processes).
 func sessionDBDir() (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(cache, "captain", "session-db"), nil
+	return xdg.DataDir("captain", "postgres")
 }
 
 type gavelDBConfig struct {
@@ -143,11 +141,7 @@ func gavelDBConfigPath() (string, error) {
 }
 
 func gavelEmbeddedDataDir() (string, error) {
-	dir, err := gavelStateDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "embedded-pg"), nil
+	return xdg.DataDir("gavel", "postgres")
 }
 
 func gavelStateDir() (string, error) {

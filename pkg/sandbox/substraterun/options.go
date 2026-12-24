@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -21,18 +22,22 @@ import (
 
 // backendOptions is what a substrate backend's options say, keyed as ~/.captain.yaml keys them.
 type backendOptions struct {
-	EnvAPI      string              `json:"envAPI"`
-	Control     string              `json:"control"`
-	TokenFile   string              `json:"tokenFile"`
-	CAFile      string              `json:"caFile"`
-	ClientCert  string              `json:"clientCert"`
-	ClientKey   string              `json:"clientKey"`
-	Atespace    string              `json:"atespace"`
-	Template    string              `json:"template"`
-	TrustBundle string              `json:"trustBundle"`
-	Egress      []string            `json:"egress"`
-	Credentials []credentialOptions `json:"credentials"`
-	Command     *[]string           `json:"command"`
+	CodexAuthSecret  string              `json:"codexAuthSecret"`
+	CodexAuthContext string              `json:"codexAuthContext"`
+	EnvAPI           string              `json:"envAPI"`
+	Control          string              `json:"control"`
+	TokenFile        string              `json:"tokenFile"`
+	CAFile           string              `json:"caFile"`
+	ClientCert       string              `json:"clientCert"`
+	ClientKey        string              `json:"clientKey"`
+	Atespace         string              `json:"atespace"`
+	Template         string              `json:"template"`
+	TrustBundle      string              `json:"trustBundle"`
+	Egress           []string            `json:"egress"`
+	Credentials      []credentialOptions `json:"credentials"`
+	Command          *[]string           `json:"command"`
+	// RunEgress are hosts a run reaches only when its sandbox policy's allowedDomains asks for them.
+	RunEgress []string `json:"runEgress"`
 	// MaxLifetime is the longest a run may last. An environment of the backend's older than that
 	// was left behind by a caller that died, and is swept.
 	MaxLifetime string `json:"maxLifetime"`
@@ -41,16 +46,27 @@ type backendOptions struct {
 	// checkout.
 	Environment string `json:"environment"`
 	Ref         string `json:"ref"`
+	// KeepEnvironment runs in Environment, which the caller created and keeps between runs, as
+	// it is, caches and all: the run opens it rather than creating it, starts in an empty run
+	// directory, and leaves it running when it ends.
+	KeepEnvironment bool `json:"keepEnvironment"`
 	// Branch is a run's own: the branch its commits come back on, in the run's repository.
 	Branch string `json:"branch"`
 	// Env is a run's own variables for the environment's program, such as a host's run token. It
 	// is set on the process alone, never written into the environment's files.
 	Env map[string]string `json:"env"`
+	// PreparedWorkspace is where, in the environment, a checkout of Ref already is, on a volume
+	// its template mounts, so no workspace bundle goes in: the run works in that checkout.
+	PreparedWorkspace string `json:"preparedWorkspace"`
+	// Prepare is a command the environment's program runs in the prepared workspace before the
+	// run, such as one that installs what the checkout's tests need.
+	Prepare []string `json:"prepare"`
 }
 
 // credentialOptions names a model key the egress gateway injects, and the URI the cluster's
 // credential provider resolves it from: by whose it is and what kind (provider, auth), or in full
-// (host, header, prefix, env), for a host whose keys aren't one of substrate's kinds.
+// (host, header, prefix, and the env its client reads, if any), for a host whose keys aren't one
+// of substrate's kinds.
 type credentialOptions struct {
 	Provider string `json:"provider"`
 	Auth     string `json:"auth"`
@@ -62,13 +78,14 @@ type credentialOptions struct {
 }
 
 // errCredentialHalfNamed is a credential named neither by kind nor in full.
-var errCredentialHalfNamed = errors.New("names the host, header and env the gateway injects into, or a provider and auth, not some of them")
+var errCredentialHalfNamed = errors.New("names the host and header the gateway injects into, with the env its client reads, or a provider and auth, not some of them")
 
 // credential is the credential named, without its URI.
 func (c credentialOptions) credential() (substrate.Credential, error) {
 	byKind := c.Provider != "" || c.Auth != ""
 	inFull := c.Host != "" || c.Header != "" || c.Prefix != "" || c.Env != ""
-	if byKind == inFull || (inFull && (c.Host == "" || c.Header == "" || c.Env == "")) {
+	// A client that sends the header itself, as git does from its config, reads no variable.
+	if byKind == inFull || (inFull && (c.Host == "" || c.Header == "")) {
 		return substrate.Credential{}, errCredentialHalfNamed
 	}
 	if inFull {
@@ -79,11 +96,16 @@ func (c credentialOptions) credential() (substrate.Credential, error) {
 
 // options is a decoded substrate backend.
 type options struct {
-	client  substrate.Options
-	egress  substrate.Egress
-	command []string
+	codex  *codexSecret
+	client substrate.Options
+	egress substrate.Egress
+	// runEgress is what a run's own policy may add to egress.
+	runEgress substrate.Egress
+	command   []string
 	// environment is the run's environment ID; empty names it after the run.
 	environment string
+	// keep runs in environment as the caller keeps it, opening it and leaving it running.
+	keep bool
 	// ref is the commit the run starts from; empty starts it from the caller's checkout.
 	ref string
 	// maxLifetime is the longest a run may last, after which its environment may be swept.
@@ -92,6 +114,57 @@ type options struct {
 	env map[string]string
 	// branch is the branch the run's commits come back on; empty names it after the run.
 	branch string
+	// prepared is where the environment's checkout of ref already is; empty bundles the
+	// workspace into the environment.
+	prepared string
+	// prepare runs in the prepared checkout before the run.
+	prepare []string
+}
+
+// egressFor is what the environment of a run in ref reaches: the backend's egress, and the hosts
+// ref's policy asks for that the backend's runEgress lets runs ask for. Anyone who writes a preset
+// or a prompt can ask, so any other host refuses the run.
+func (o options) egressFor(ref *api.SandboxRef) (substrate.Egress, error) {
+	if ref == nil || ref.Policy == nil || ref.Policy.Network == nil {
+		return o.egress, nil
+	}
+	const field = "sandbox.policy.network.allowedDomains"
+	egress := o.egress
+	egress.Passthrough, egress.HTTP = slices.Clone(egress.Passthrough), slices.Clone(egress.HTTP)
+	for _, domain := range ref.Policy.Network.AllowedDomains {
+		var asked substrate.Egress
+		if err := addEgress(&asked, domain); err != nil {
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q: %w", field, domain, err)
+		}
+		switch {
+		case reaches(egress, asked):
+		case o.keep:
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q can't be added to kept environment %s, whose egress was set when it was created", field, domain, o.environment)
+		case !reaches(o.runEgress, asked):
+			return substrate.Egress{}, fmt.Errorf("the run's %s asks for %q, which neither the backend's egress nor its runEgress lists", field, domain)
+		default:
+			egress.Passthrough = append(egress.Passthrough, asked.Passthrough...)
+			egress.HTTP = append(egress.HTTP, asked.HTTP...)
+		}
+	}
+	return egress, nil
+}
+
+// reaches reports whether egress lets an environment reach all that asked does. A host a
+// credential is put into is reached over TLS on 443.
+func reaches(egress, asked substrate.Egress) bool {
+	for _, host := range asked.Passthrough {
+		if !slices.Contains(egress.Passthrough, host) && !(host.Port == 443 &&
+			slices.ContainsFunc(egress.Credentials, func(c substrate.Credential) bool { return c.Host == host.Host })) {
+			return false
+		}
+	}
+	for _, host := range asked.HTTP {
+		if !slices.Contains(egress.HTTP, host) {
+			return false
+		}
+	}
+	return true
 }
 
 // defaultMaxLifetime is a backend's maxLifetime when it sets none.
@@ -111,6 +184,15 @@ func decodeOptions(cfg api.SandboxConfig) (options, error) {
 		return options{}, fmt.Errorf("sandbox backend %q: %w", cfg.Name, err)
 	}
 	return decoded, nil
+}
+
+// ClientOptions are how the backend cfg selects reaches its substrate.
+func ClientOptions(cfg api.SandboxConfig) (substrate.Options, error) {
+	decoded, err := decodeOptions(cfg)
+	if err != nil {
+		return substrate.Options{}, err
+	}
+	return decoded.client, nil
 }
 
 func decode(raw map[string]any) (options, error) {
@@ -140,6 +222,14 @@ func decode(raw map[string]any) (options, error) {
 		return options{}, errors.New("command, when set, names the program the environment runs")
 	case in.Environment != "" && !environmentID.MatchString(in.Environment):
 		return options{}, fmt.Errorf("environment %q must be lowercase letters, digits and '-', starting with a letter", in.Environment)
+	case in.KeepEnvironment && in.Environment == "":
+		return options{}, errors.New("keepEnvironment names no environment: set environment to the one the caller keeps")
+	case in.PreparedWorkspace != "" && in.Ref == "":
+		return options{}, errors.New("preparedWorkspace needs ref: the prepared checkout is of a commit, so the caller's uncommitted work can't reach it")
+	case in.PreparedWorkspace != "" && !path.IsAbs(in.PreparedWorkspace):
+		return options{}, fmt.Errorf("preparedWorkspace %q must be an absolute path in the environment", in.PreparedWorkspace)
+	case len(in.Prepare) > 0 && in.PreparedWorkspace == "":
+		return options{}, errors.New("prepare runs in the prepared workspace, which preparedWorkspace names")
 	}
 	maxLifetime := defaultMaxLifetime
 	if in.MaxLifetime != "" {
@@ -159,10 +249,13 @@ func decode(raw map[string]any) (options, error) {
 		},
 		command:     runTask,
 		environment: in.Environment,
+		keep:        in.KeepEnvironment,
 		ref:         in.Ref,
 		maxLifetime: maxLifetime,
 		env:         in.Env,
 		branch:      in.Branch,
+		prepared:    in.PreparedWorkspace,
+		prepare:     in.Prepare,
 	}
 	if out.client.Atespace == "" {
 		out.client.Atespace = "ate-env"
@@ -173,6 +266,11 @@ func decode(raw map[string]any) (options, error) {
 	for _, entry := range in.Egress {
 		if err := addEgress(&out.egress, entry); err != nil {
 			return options{}, fmt.Errorf("egress %q: %w", entry, err)
+		}
+	}
+	for _, entry := range in.RunEgress {
+		if err := addEgress(&out.runEgress, entry); err != nil {
+			return options{}, fmt.Errorf("runEgress %q: %w", entry, err)
 		}
 	}
 	for i, named := range in.Credentials {
@@ -188,6 +286,9 @@ func decode(raw map[string]any) (options, error) {
 		}
 		credential.URI = named.URI
 		out.egress.Credentials = append(out.egress.Credentials, credential)
+	}
+	if err := out.configureCodex(in); err != nil {
+		return options{}, err
 	}
 	return out, nil
 }

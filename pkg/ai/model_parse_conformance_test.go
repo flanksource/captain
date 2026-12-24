@@ -56,8 +56,8 @@ func model(name string, provider *api.ModelProvider, mode api.RuntimeMode, effor
 // are pure regression pins: the unified parser must not change any of them.
 var agreedCases = []parseCase{
 	// Family aliases resolve to the exact current registry model.
-	{in: "sonnet", want: model("claude-sonnet-5-5", api.Anthropic, api.ModeAgent, "")},
-	{in: "opus", want: model("claude-opus-5-5", api.Anthropic, api.ModeAgent, "")},
+	{in: "sonnet", want: model("claude-sonnet-5-6", api.Anthropic, api.ModeAgent, "")},
+	{in: "opus", want: model("claude-opus-5-6", api.Anthropic, api.ModeAgent, "")},
 	{in: "fable", want: model("claude-fable-5-2", api.Anthropic, api.ModeAgent, "")},
 
 	// A superseded exact id is rewritten to its successor.
@@ -69,8 +69,8 @@ var agreedCases = []parseCase{
 	{in: "models/gemini-3.5-flash", want: model("gemini-3.5-flash", api.Google, api.ModeAPI, "")},
 
 	// Mode prefix and effort suffix.
-	{in: "cli:sonnet:high", want: model("claude-sonnet-5-5", api.Anthropic, api.ModeCLI, api.EffortHigh)},
-	{in: "agent:sonnet", want: model("claude-sonnet-5-5", api.Anthropic, api.ModeAgent, "")},
+	{in: "cli:sonnet:high", want: model("claude-sonnet-5-6", api.Anthropic, api.ModeCLI, api.EffortHigh)},
+	{in: "agent:sonnet", want: model("claude-sonnet-5-6", api.Anthropic, api.ModeAgent, "")},
 
 	// Codex codenames are catalog aliases, so they resolve wherever a model name
 	// is accepted. `--model agent:sol` used to error while the identical value in
@@ -85,10 +85,10 @@ var agreedCases = []parseCase{
 	{in: "sol", want: model("gpt-6.2-sol", api.OpenAI, api.ModeAgent, "")},
 	{in: "terra", want: model("gpt-6.1-terra", api.OpenAI, api.ModeAgent, "")},
 	{in: "luna", want: model("gpt-6-luna", api.OpenAI, api.ModeAgent, "")},
-	{in: "astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeAgent, "")},
-	{in: "api:astra:high", want: model("gpt-6.2-astra", api.OpenAI, api.ModeAPI, api.EffortHigh)},
-	{in: "cli:astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeCLI, "")},
-	{in: "cmux:astra", want: model("gpt-6.2-astra", api.OpenAI, api.ModeCmux, "")},
+	{in: "astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeAgent, "")},
+	{in: "api:astra:high", want: model("gpt-6.3-astra", api.OpenAI, api.ModeAPI, api.EffortHigh)},
+	{in: "cli:astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeCLI, "")},
+	{in: "cmux:astra", want: model("gpt-6.3-astra", api.OpenAI, api.ModeCmux, "")},
 
 	// A bare family sentinel resolves to that family's latest model on the mode
 	// the provider defaults to. It used to be asymmetric — "codex" forced the CLI
@@ -96,7 +96,7 @@ var agreedCases = []parseCase{
 	// mode. It no longer does, so both now read the same way.
 	{in: "codex", want: model("gpt-6.2-sol", api.OpenAI, api.ModeAgent, "")},
 	{in: "codex/gpt", want: model("gpt-6.2-sol", api.OpenAI, api.ModeAgent, "")},
-	{in: "claude", want: model("claude-opus-5-5", api.Anthropic, api.ModeAgent, "")},
+	{in: "claude", want: model("claude-opus-5-6", api.Anthropic, api.ModeAgent, "")},
 
 	// A sentinel with an explicit mode resolves too. This does NOT go through the
 	// agent-sentinel shortcut (that one only fires off the API mode), so it lands
@@ -171,9 +171,9 @@ var _ = Describe("model parse conformance", func() {
 		It("keeps the primary first and resolves each element independently", func() {
 			got, err := specPath("sonnet,cli:opus:high")
 			Expect(err).NotTo(HaveOccurred())
-			expectModel(got, model("claude-sonnet-5-5", api.Anthropic, api.ModeAgent, ""))
+			expectModel(got, model("claude-sonnet-5-6", api.Anthropic, api.ModeAgent, ""))
 			Expect(got.Fallbacks).To(HaveLen(1))
-			expectModel(got.Fallbacks[0], model("claude-opus-5-5", api.Anthropic, api.ModeCLI, api.EffortHigh))
+			expectModel(got.Fallbacks[0], model("claude-opus-5-6", api.Anthropic, api.ModeCLI, api.EffortHigh))
 		})
 	})
 

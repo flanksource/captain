@@ -83,7 +83,7 @@ table "captain_turns" {
   index "captain_turns_open_session_key" {
     unique  = true
     columns = [column.session_id]
-    where   = "status = 'open'"
+    where   = "status = 'open'::captain_turn_status"
   }
   index "captain_turns_started_at_idx" {
     columns = [column.started_at]
@@ -302,6 +302,11 @@ table "captain_model_calls" {
     unique  = true
     columns = [column.turn_id, column.provider_call_id]
     where   = "provider_call_id IS NOT NULL"
+  }
+  # gavel's usage rollups poll for the calls inserted or updated since their
+  # last read; without it each poll scans the whole table.
+  index "captain_model_calls_updated_at_idx" {
+    columns = [column.updated_at]
   }
   # Kept despite never being scanned by a query: it is the referencing side of
   # both captain_model_calls_prompt_run_id_fkey and the composite

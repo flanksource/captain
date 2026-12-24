@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/clicky/cache/memory"
 )
 
 // SessionChangeChannel is the PostgreSQL channel migration 83 notifies with a
@@ -23,11 +24,14 @@ var followHubs = struct {
 // each notification out to the subscribers of that session id. The connection
 // is taken lazily by the first subscriber and released by the last.
 type followHub struct {
-	pool     *sql.DB
-	mu       sync.Mutex
-	subs     map[*sessionSubscription]struct{}
-	byID     map[string]map[*sessionSubscription]struct{}
-	listener *hubListener
+	pool      *sql.DB
+	mu        sync.Mutex
+	subs      map[*sessionSubscription]struct{}
+	byID      map[string]map[*sessionSubscription]struct{}
+	listener  *hubListener
+	threadsMu sync.Mutex
+	threads   map[threadKey]*activeThread
+	recent    *memory.Cache[*follower]
 }
 
 type hubListener struct {
@@ -40,6 +44,8 @@ type hubListener struct {
 type sessionSubscription struct {
 	hub    *followHub
 	ids    map[string]struct{}
+	dirty  map[string]struct{}
+	resync bool
 	signal chan struct{}
 	failed chan error
 }
@@ -83,6 +89,7 @@ func (h *followHub) subscribe(ctx context.Context, ids []string) (*sessionSubscr
 	}
 	sub := &sessionSubscription{
 		hub: h, ids: map[string]struct{}{},
+		dirty: map[string]struct{}{}, resync: true,
 		signal: make(chan struct{}, 1), failed: make(chan error, 1),
 	}
 	h.subs[sub] = struct{}{}
@@ -142,6 +149,7 @@ func (h *followHub) dispatch(sessionID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for sub := range h.byID[sessionID] {
+		sub.dirty[sessionID] = struct{}{}
 		sub.wake()
 	}
 }
@@ -150,8 +158,22 @@ func (h *followHub) wakeAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for sub := range h.subs {
+		sub.resync = true
 		sub.wake()
 	}
+}
+
+func (s *sessionSubscription) changedSessions() ([]string, bool) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	ids := make([]string, 0, len(s.dirty))
+	for id := range s.dirty {
+		ids = append(ids, id)
+	}
+	full := s.resync
+	s.resync = false
+	clear(s.dirty)
+	return ids, full
 }
 
 // failAll reports a listener that could not be re-established to every

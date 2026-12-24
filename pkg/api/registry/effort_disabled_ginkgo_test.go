@@ -33,10 +33,31 @@ var _ = Describe("effort resolution under an opt-out set", func() {
 		Expect(supported).To(ContainElement(EffortHigh))
 	})
 
-	It("degrades a disabled tier on a known model to its highest enabled one", func() {
+	It("uses the middle enabled tier when a known model has no default", func() {
 		disable("max", "xhigh")
 
-		Expect(ResolveEffort(Anthropic, ModeAPI, catalogModel, EffortMax)).To(Equal(EffortHigh))
+		Expect(ResolveEffort(Anthropic, ModeAPI, catalogModel, EffortMax)).To(Equal(EffortMedium))
+	})
+
+	It("uses the lower middle when the declared default is disabled", func() {
+		disable("high")
+		Expect(ResolveEffort(SubQ, ModeCLI, "subq-savant-latest", EffortMedium)).To(Equal(EffortLow))
+	})
+
+	DescribeTable("resolves compact selectors", func(selector string, expected Effort) {
+		model, err := ResolveModel(Model{Name: selector})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(model.Effort).To(Equal(expected))
+	},
+		Entry("Savant medium", "cli:subq:medium", EffortHigh),
+		Entry("Savant xhigh", "cli:subq:xhigh", EffortMax),
+		Entry("Savant unknown tier uses its default", "cli:subq:ultra", EffortHigh),
+		Entry("Sol prefers its default over the median", "agent:sol:ultra", EffortMedium),
+	)
+
+	It("uses an enabled default for a disabled request", func() {
+		disable("low")
+		Expect(ResolveEffort(SubQ, ModeCLI, "subq-savant-latest", EffortLow)).To(Equal(EffortHigh))
 	})
 
 	It("keeps an enabled tier on a known model untouched", func() {

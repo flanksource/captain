@@ -58,7 +58,7 @@ export type PromptSchemaDoc = {
 };
 
 export async function fetchPromptSchema(): Promise<PromptSchemaDoc> {
-  const response = await fetch("/api/captain/ai/prompt/schema", {
+  const response = await fetch("/api/v1/prompt/schema", {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {

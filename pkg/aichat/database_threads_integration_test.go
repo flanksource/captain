@@ -22,6 +22,39 @@ import (
 )
 
 var _ = Describe("Database chat sessions", func() {
+	It("creates and forks a thread inside a caller's open transaction", func(ctx SpecContext) {
+		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_create_in_tx"})
+		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+
+		inTransaction := func(fn func(*aichat.DatabaseThreadStore) error) error {
+			return db.Transaction(ctx, func(tx *database.DB) error {
+				store, err := aichat.NewDatabaseThreadStore(tx)
+				if err != nil {
+					return err
+				}
+				return fn(store)
+			})
+		}
+		const title = "Created in a transaction"
+		var created, forked *aichat.Thread
+		Expect(inTransaction(func(store *aichat.DatabaseThreadStore) (err error) {
+			created, err = store.Create(ctx, title)
+			return err
+		})).To(Succeed())
+		store, err := aichat.NewDatabaseThreadStore(db)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.AppendMessage(ctx, created.ID, aichat.UIMessage{
+			ID: "user-1", Role: "user", Parts: []aichat.UIPart{{Type: "text", Text: "hello"}},
+		})).To(Succeed())
+		Expect(inTransaction(func(store *aichat.DatabaseThreadStore) (err error) {
+			forked, err = store.Fork(ctx, created.ID)
+			return err
+		})).To(Succeed())
+		Expect([]string{created.Title, forked.Title}).To(Equal([]string{title, "Fork of " + title}))
+	})
+
 	It("keeps provider session identity immutable", func(ctx SpecContext) {
 		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_provider_identity"})
 		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())

@@ -92,6 +92,8 @@ type SessionListFilter struct {
 	ExcludeSubagents     bool
 	ExcludeInactiveEmpty bool
 	LiveOnly             bool
+	LoadedCodexIDs       []string
+	CodexHost            string
 	ActivityFrom         *time.Time
 	ActivityBefore       *time.Time
 	Limit                int
@@ -137,10 +139,13 @@ func (db *DB) ListSessionSummaries(ctx context.Context, filter SessionListFilter
 	}
 	if len(page.Rows) > limit {
 		page.Rows = page.Rows[:limit]
-		page.NextCursor, err = encodeSessionListCursor(page.Rows[limit-1])
+		page.NextCursor, err = EncodeSessionListCursor(page.Rows[limit-1].ActivityAt, page.Rows[limit-1].ID)
 		if err != nil {
 			return SessionListPage{}, err
 		}
+	}
+	for i := range page.Rows {
+		page.Rows[i].resolveTitle()
 	}
 	return page, nil
 }
@@ -158,6 +163,8 @@ func sessionListArgs(filter SessionListFilter, cursor *sessionListCursor, limit 
 		sql.Named("exclude_subagents", filter.ExcludeSubagents),
 		sql.Named("exclude_inactive_empty", filter.ExcludeInactiveEmpty),
 		sql.Named("live_only", filter.LiveOnly),
+		sql.Named("codex_host", filter.CodexHost),
+		sql.Named("loaded_codex_ids", strings.Join(filter.LoadedCodexIDs, ",")),
 		sql.Named("activity_from", filter.ActivityFrom),
 		sql.Named("activity_before", filter.ActivityBefore),
 		sql.Named("cursor_activity", cursorActivity(cursor)),
@@ -176,8 +183,10 @@ func sessionListLimit(limit int) (int, error) {
 	return limit, nil
 }
 
-func encodeSessionListCursor(row SessionListSummary) (string, error) {
-	raw, err := json.Marshal(sessionListCursor{Version: 1, ActivityAt: row.ActivityAt, ID: row.ID})
+// EncodeSessionListCursor is the opaque keyset cursor that continues a session
+// list after the row at (activityAt, id).
+func EncodeSessionListCursor(activityAt time.Time, id uuid.UUID) (string, error) {
+	raw, err := json.Marshal(sessionListCursor{Version: 1, ActivityAt: activityAt, ID: id})
 	if err != nil {
 		return "", fmt.Errorf("encode Captain session cursor: %w", err)
 	}
@@ -251,7 +260,9 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (@project_root = '' OR o.cwd = @project_root OR o.cwd LIKE @project_prefix ESCAPE '\')
   AND (NOT @roots_only OR o.parent_session_id IS NULL)
   AND (NOT @exclude_subagents OR o.parent_relation IS DISTINCT FROM 'agent')
-  AND (NOT @live_only OR o.process_active)
+  AND (NOT @live_only OR ` + liveSessionPredicate + ` OR
+    (o.source = 'codex' AND o.host_id = @codex_host AND
+      o.provider_session_id = ANY(string_to_array(@loaded_codex_ids, ','))))
   AND (NOT @exclude_inactive_empty OR
     o.process_active OR o.activity_state IN ('ask', 'approval') OR
     NULLIF(btrim(o.path), '') IS NOT NULL OR NULLIF(btrim(o.initial_prompt), '') IS NOT NULL OR
@@ -262,3 +273,13 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
 
 const sessionListAfterCursor = `(CAST(@cursor_activity AS timestamptz) IS NULL OR
     (o.activity_at, o.id) < (CAST(@cursor_activity AS timestamptz), CAST(@cursor_id AS uuid)))`
+
+// DecodeSessionListCursor returns the position an EncodeSessionListCursor
+// cursor continues after; ok is false for an empty cursor.
+func DecodeSessionListCursor(value string) (activityAt time.Time, id uuid.UUID, ok bool, err error) {
+	cursor, err := decodeSessionListCursor(value)
+	if err != nil || cursor == nil {
+		return time.Time{}, uuid.Nil, false, err
+	}
+	return cursor.ActivityAt, cursor.ID, true, nil
+}

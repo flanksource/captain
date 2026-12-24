@@ -6,6 +6,7 @@ import type {
 import type {
   PromptBatchHandle,
   PromptBatchRunHandle,
+  PromptRunStreamState,
 } from "./hooks/usePromptRunStream";
 import type { SessionGetItem, SessionGetResult } from "./sessionData";
 
@@ -16,14 +17,32 @@ export function sessionResultCollection(
   if (!rootID) return undefined;
   const sessions = result.sessions.map(sessionCollectionItem);
   if (!sessions.some((item) => item.id === rootID)) return undefined;
+  const guardians = new Set(
+    result.sessions.filter(isCodexGuardianSession).map((item) => item.captainId),
+  );
   return {
     kind: "session-collection",
     id: rootID,
     currentSessionId: rootID,
-    defaultSelectedSessionIds: directChildIDs(sessions, rootID),
+    // An empty default falls back to the root session's own turns.
+    defaultSelectedSessionIds: directChildIDs(sessions, rootID).filter(
+      (id) => !guardians.has(id),
+    ),
     sessions,
   };
 }
+
+// Codex approval reviews run as guardian subagents: they record the
+// codex-auto-review model, or only the "Guardian review" title before a turn lands.
+function isCodexGuardianSession({ summary }: SessionGetItem) {
+  return (
+    summary.source === "codex" &&
+    (summary.model === CODEX_AUTO_REVIEW_MODEL ||
+      summary.title === "Guardian review")
+  );
+}
+
+const CODEX_AUTO_REVIEW_MODEL = "codex-auto-review";
 
 export function batchSessionCollection(
   handle: PromptBatchHandle,
@@ -96,6 +115,27 @@ export function batchChatTargets(handle: PromptBatchHandle) {
         run.capabilities?.resume,
       ),
   );
+}
+
+/** Keys each run's lifecycle position on its SSE stream: the batch's saved
+ *  sessions are refetched when it changes. Streamed entries are left out, as
+ *  they already render live from the streams. */
+export function batchStreamRevision(
+  handle: PromptBatchHandle,
+  streams: Readonly<Record<string, PromptRunStreamState>>,
+) {
+  return handle.runs
+    .map((run) => {
+      const stream = streams[run.runId];
+      return [
+        run.runId,
+        stream?.status,
+        stream?.run?.sessionId,
+        stream?.chatState?.status,
+        stream?.chatState?.turn,
+      ].join(":");
+    })
+    .join("|");
 }
 
 export function batchChatTargetState(

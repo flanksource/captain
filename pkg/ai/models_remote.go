@@ -58,6 +58,7 @@ var defaultModelListEndpoints = map[string]string{
 	OpenAI.Name:    "https://api.openai.com/v1/models",
 	Google.Name:    "https://generativelanguage.googleapis.com/v1beta/models",
 	DeepSeek.Name:  "https://api.deepseek.com/models",
+	SubQ.Name:      "https://api.subq.ai/v1/models",
 	Jev.Name:       "https://api.typesafe.ai/v1/models",
 }
 
@@ -159,7 +160,7 @@ func modelListEndpoint(p *ModelProvider, apiURL string) (string, error) {
 	path := strings.TrimRight(u.Path, "/")
 	if !strings.HasSuffix(path, "/models") {
 		switch p {
-		case Anthropic, Jev:
+		case Anthropic, Jev, SubQ:
 			if strings.HasSuffix(path, "/v1") {
 				path += "/models"
 			} else {
@@ -192,7 +193,7 @@ func modelAPIURLEnvVars(p *ModelProvider) []string {
 
 func fetchModelsAtEndpoint(ctx context.Context, p *ModelProvider, apiKey, endpoint string) ([]ModelDef, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		envVars := AuthEnvVars(p, ModeAPI)
+		envVars := AuthEnvVars(p, p.VaultMode())
 		if len(envVars) == 0 {
 			return nil, fmt.Errorf("provider %s has no live model listing", p.Name)
 		}
@@ -208,7 +209,7 @@ func fetchModelsAtEndpoint(ctx context.Context, p *ModelProvider, apiKey, endpoi
 		req.Header.Set("anthropic-version", "2023-06-01")
 	case Google:
 		req.Header.Set("x-goog-api-key", apiKey)
-	case OpenAI, DeepSeek, Jev:
+	case OpenAI, DeepSeek, Jev, SubQ:
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	default:
 		return nil, fmt.Errorf("provider %s has no live model listing", p.Name)
@@ -258,7 +259,7 @@ func doModelsRequest(req *http.Request, p *ModelProvider) ([]ModelDef, error) {
 		if id == "" {
 			id = strings.TrimPrefix(m.Name, "models/")
 		}
-		if id == "" {
+		if id == "" || (p == SubQ && !strings.HasPrefix(id, "subq-savant-")) {
 			continue
 		}
 		name := m.DisplayName
@@ -267,13 +268,10 @@ func doModelsRequest(req *http.Request, p *ModelProvider) ([]ModelDef, error) {
 		}
 		releaseDate := m.releaseDate()
 		if releaseDate == "" {
-			releaseDate = CatalogReleaseDate(p, ModeAPI, id)
+			releaseDate = CatalogReleaseDate(p, p.VaultMode(), id)
 		}
-		// A live listing is the api mode's catalogue by construction — the local
-		// modes have no remote endpoint — so the row names its whole runtime
-		// rather than leaving the mode for a caller to fill in.
-		def := ModelDef{ID: id, Name: name, Provider: p.Name, Mode: ModeAPI, ReleaseDate: releaseDate}
-		if registry, ok := RegistryModelDef(p, ModeAPI, id); ok {
+		def := ModelDef{ID: id, Name: name, Provider: p.Name, Mode: p.VaultMode(), ReleaseDate: releaseDate}
+		if registry, ok := RegistryModelDef(p, p.VaultMode(), id); ok {
 			def.CapabilitiesKnown = registry.CapabilitiesKnown
 			def.Reasoning = registry.Reasoning
 			def.Temperature = registry.Temperature
@@ -282,6 +280,9 @@ func doModelsRequest(req *http.Request, p *ModelProvider) ([]ModelDef, error) {
 			def.Priority = registry.Priority
 		}
 		out = append(out, def)
+	}
+	if p == SubQ && len(out) == 0 {
+		return nil, fmt.Errorf("SubQ token has no access to Savant models")
 	}
 	return out, nil
 }
@@ -296,13 +297,10 @@ func (m modelEntry) releaseDate() string {
 	return normalizeReleaseDate(m.CreatedAt)
 }
 
-// ListModels fetches the live model catalogue for a provider's API mode. Live
-// data is the only source of truth: there is no static fallback, so a missing
-// API key or a network failure surfaces as an error to the caller. The local
-// transports have no live listing here — they authenticate internally and
-// enumerate their models from the static catalog (AgentCatalogModels).
+// ListModels fetches the provider's live catalogue with its resolved credential.
+// SubQ uses this endpoint to validate access while its CLI menu stays curated.
 func ListModels(ctx context.Context, p *ModelProvider) ([]ModelDef, error) {
-	resolved, err := ResolveAPIKey(p, ModeAPI)
+	resolved, err := ResolveAPIKey(p, p.VaultMode())
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/flanksource/captain/cmd/captain/internal/rootcmd"
+	"github.com/flanksource/captain/pkg/rootcmd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"

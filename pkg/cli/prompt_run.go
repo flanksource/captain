@@ -51,6 +51,9 @@ func runPromptAction(ctx context.Context, id string, flags map[string]string) (P
 			return PromptRunResult{}, err
 		}
 		opts.InputFiles = inputFilesFromContext(ctx)
+		if ui := promptUIFromContext(ctx); ui != nil {
+			return ui.run(ctx, id, opts)
+		}
 		return RunPrompt(ctx, PromptInvocation{Reference: id, Options: opts})
 	}
 	req, err := readRenderRequest(ctx, flags)
@@ -61,7 +64,11 @@ func runPromptAction(ctx context.Context, id string, flags map[string]string) (P
 	if err != nil {
 		return PromptRunResult{}, err
 	}
-	return launchRendered(ctx, promptLaunch{ID: id, Rendered: rendered, Chat: req.Chat})
+	handle, err := launchRendered(ctx, promptLaunch{ID: id, Rendered: rendered, Chat: req.Chat})
+	if err == nil {
+		observePromptLaunch(ctx, handle)
+	}
+	return handle, err
 }
 
 // promptLaunch is one async launch: the rendered prompt under its reference
@@ -123,12 +130,20 @@ func launchRendered(ctx context.Context, launch promptLaunch) (PromptRunResult, 
 	if rendered.ValidationError != "" {
 		return PromptRunResult{}, errors.New(rendered.ValidationError)
 	}
+	// A sandbox that runs whole runs is handed them only by promptrun.Run, which a chat's provider
+	// bypasses, and its environment can't resume a session for a follow-up: launch it as a run.
+	if chat && promptrun.RunsWhole(rendered.Config) {
+		chat, launch.Chat = false, false
+	}
 	if chat {
 		if rendered.Input.Prompt.HasSchema() {
 			return PromptRunResult{}, errors.New("chat mode does not support structured-output prompts")
 		}
 		if workflowConfigured(rendered.Input.Workflow) {
 			return PromptRunResult{}, errors.New("chat mode does not support workflow-backed prompts")
+		}
+		if len(rendered.Input.MCP) > 0 {
+			return PromptRunResult{}, errors.New("chat mode does not support prompts that select mcp catalog tools")
 		}
 	}
 
@@ -166,9 +181,10 @@ func launchAsyncRun(launch promptLaunch) (PromptRunResult, error) {
 		}
 	}
 	stream.onComplete = launch.OnComplete
+	stream.onReplace = func(fallback PromptRenderResult) { rendered = fallback }
 	capabilities := chatCapabilitiesFor(rendered.Provider, rendered.Mode)
 	stream.setRun(PromptRunFrame{
-		RunID: runID, Status: "running", Chat: chat, Model: rendered.Model,
+		RunID: runID, Name: rendered.Name, Prompt: rendered.Input.Prompt.User, StartedAt: time.Now(), Status: "running", Chat: chat, Model: rendered.Model,
 		Provider: rendered.Provider, Mode: rendered.Mode, Capabilities: capabilities,
 	})
 
@@ -219,9 +235,10 @@ func workflowConfigured(workflow *api.Workflow) bool {
 }
 
 // requiresRunner reports a spec the direct provider call cannot honour: its
-// workflow's hooks and its inline tools are only built by promptrun.
+// workflow's hooks, its inline tools and its mcp catalog tools are only built
+// by promptrun.
 func requiresRunner(spec api.Spec) bool {
-	return workflowConfigured(spec.Workflow) || len(spec.Tools) > 0
+	return workflowConfigured(spec.Workflow) || len(spec.Tools) > 0 || len(spec.MCP) > 0
 }
 
 // executeSyncRun runs the prompt in-process (CLI) — live output to stderr, final
@@ -262,7 +279,7 @@ func executeSyncRunSingleDirect(ctx context.Context, t *task.Task, rendered Prom
 	// hooks or binds inline tools, so taking it would complete the run with the
 	// declared checks skipped and the declared tools missing. So must a run on a
 	// sandbox that runs whole runs, which only that path hands over.
-	if requiresRunner(rendered.Input) || promptrun.RunsWhole(rendered.Config) {
+	if requiresRunner(rendered.Input) || promptrun.RunsWhole(rendered.Config) || rendered.resumeFallback != nil {
 		return executeSyncWorkflowRun(t, rendered, opts.NoStream, binding)
 	}
 	r, err := executeDirectPrompt(ctx, rendered, opts)

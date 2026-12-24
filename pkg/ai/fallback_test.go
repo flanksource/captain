@@ -22,10 +22,17 @@ type fakeProv struct {
 	streamEvents []Event
 	streamErr    error
 	streamCalls  int
+	// runtime is the runtime the provider serves; zero is Anthropic's API mode.
+	runtime Runtime
 }
 
-func (f *fakeProv) GetModel() string    { return f.model }
-func (f *fakeProv) GetRuntime() Runtime { return RuntimeOf(Anthropic, ModeAPI) }
+func (f *fakeProv) GetModel() string { return f.model }
+func (f *fakeProv) GetRuntime() Runtime {
+	if f.runtime == (Runtime{}) {
+		return RuntimeOf(Anthropic, ModeAPI)
+	}
+	return f.runtime
+}
 
 func (f *fakeProv) Execute(_ context.Context, _ Request) (*Response, error) {
 	f.execCalls++
@@ -243,9 +250,10 @@ func TestFallback_Stream_AllEligibleFailuresReturnPrimaryError(t *testing.T) {
 
 func TestFallback_Stream_FinalPreContentFailureKeepsItsTurnsAndUsage(t *testing.T) {
 	usage := &Usage{InputTokens: 30, OutputTokens: 7}
-	user := Event{Kind: EventTurn, Message: &api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "Find alpha."}}}}
-	reply := Event{Kind: EventTurn, Usage: usage, Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: `{"status":`}}}}
-	failure := Event{Kind: EventError, Error: "schema validation failed: data is not valid JSON", Usage: usage, CostUSD: 0.25, Model: "primary"}
+	served := RuntimeOf(Anthropic, ModeAPI)
+	user := Event{Kind: EventTurn, Runtime: served, Message: &api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "Find alpha."}}}}
+	reply := Event{Kind: EventTurn, Runtime: served, Usage: usage, Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: `{"status":`}}}}
+	failure := Event{Kind: EventError, Runtime: served, Error: "schema validation failed: data is not valid JSON", Usage: usage, CostUSD: 0.25, Model: "primary"}
 	primary := &fakeProv{model: "primary", streamEvents: []Event{user, reply, failure}}
 	fallback := &fakeProv{model: "fallback", streamEvents: []Event{{Kind: EventText, Text: "should-not-run"}}}
 	fp := newTestFallback([]string{"primary", "fallback"}, map[string]*fakeProv{"primary": primary, "fallback": fallback})
@@ -299,4 +307,39 @@ func TestFallback_Stream_CommittedErrorSurfaces(t *testing.T) {
 	assert.Equal(t, EventError, events[1].Kind)
 	assert.Equal(t, "429 mid-stream", events[1].Error)
 	assert.Equal(t, 0, fallback.streamCalls, "a committed stream must not fall back after emitting content")
+}
+
+// A run's transcript is written per runtime: an agent fallback's turns are in its own
+// transcript, so each event says which candidate's runtime served it.
+func TestFallback_Stream_StampsEachEventWithTheRuntimeThatServedIt(t *testing.T) {
+	agent := RuntimeOf(Anthropic, ModeAgent)
+	primary := &fakeProv{model: "primary", streamEvents: []Event{
+		{Kind: EventTurn, Message: &api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "fix it"}}}},
+		{Kind: EventError, Error: "429 overloaded"},
+	}}
+	fallback := &fakeProv{model: "fallback", runtime: agent, streamEvents: []Event{
+		{Kind: EventTurn, Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "fixed"}}}},
+		{Kind: EventText, Text: "fixed"},
+		{Kind: EventResult, Success: true},
+	}}
+	fp := newTestFallback([]string{"primary", "fallback"}, map[string]*fakeProv{"primary": primary, "fallback": fallback})
+
+	ch, err := fp.ExecuteStream(context.Background(), Request{})
+	require.NoError(t, err)
+	events := drain(ch)
+	require.Len(t, events, 3)
+	for _, ev := range events {
+		assert.Equal(t, agent, ev.Runtime, "%s came from the agent fallback", ev.Kind)
+	}
+
+	failing := &fakeProv{model: "failing", streamEvents: []Event{
+		{Kind: EventTurn, Message: &api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "fix it"}}}},
+		{Kind: EventError, Error: "invalid request"},
+	}}
+	fp = newTestFallback([]string{"failing", "fallback"}, map[string]*fakeProv{"failing": failing})
+	ch, err = fp.ExecuteStream(context.Background(), Request{})
+	require.NoError(t, err)
+	for _, ev := range drain(ch) {
+		assert.Equal(t, RuntimeOf(Anthropic, ModeAPI), ev.Runtime, "%s came from the candidate that ended the run", ev.Kind)
+	}
 }

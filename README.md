@@ -7,7 +7,6 @@ Captain is a Go CLI and embeddable runtime for AI prompts, agent execution, veri
 Build with the Go version declared in [go.mod](go.mod), Node.js/pnpm for the web assets, and [Task](https://taskfile.dev) installed:
 
 ```sh
-task www:build
 make build
 .bin/captain configure
 .bin/captain prompt list
@@ -105,12 +104,15 @@ History filters include tool, category, path, time range and session. Changes de
 
 ```sh
 captain hook bash-check install --user
-captain hook monitor install
-captain hook monitor install --capture-cost
+captain hook install
+captain hook install --capture-cost
+captain hook install --codex=false
+captain hook uninstall
+captain hook status
 captain browser install --global --dry-run
 ```
 
-The bash-check hook scans shell calls. Monitor hooks track session lifecycle; `--capture-cost` opts into Claude's custom status line and records its client-side estimate separately from provider billing. Installation refuses a higher-precedence project status line that would override it. Browser installation previews/merges an agent-browser launch plugin; see [browser attribution](docs/src/pages/sessions/index.mdx#browser-sessions).
+The bash-check hook scans shell calls. Monitor hooks run `captain-hook`, a small binary built and installed next to `captain` (`task build`, `task install`); the install uses the one next to `captain`, else the first on `PATH`: it records each live session's state file (PID, messaging socket, cmux pane) under `$XDG_CACHE_HOME/captain/session`, reports lifecycle events to `captain serve`, and drains the session's captain inbox so `captain sessions deliver` reaches agents captain did not launch, including idle ones. `captain hook matrix` lists what each agent gets. `--capture-cost` opts into Claude's custom status line and records its client-side estimate separately from provider billing. Installation refuses a higher-precedence project status line that would override it. Browser installation previews/merges an agent-browser launch plugin; see [browser attribution](docs/src/pages/sessions/index.mdx#browser-sessions).
 
 `captain cmux info` accepts copied surface IDs, a PID or stdin and reports process trees, resource use and listening ports; `--stack` requests Go stacks through gops. `captain cmux screenshot` captures the active browser surface. `captain port kill PORT` stops the port's listener. `projects list` and `projects clean` inspect and maintain stored Claude project history.
 
@@ -124,7 +126,7 @@ make test
 task install
 ```
 
-`make` forwards to [Taskfile.yaml](Taskfile.yaml). Build writes `.bin/captain`; install uses `go install` and its configured Go bin directory. Rebuild `task www:build` before the Go binary when changing embedded UI assets. `task www:dev` starts the Go-backed Vite development proxy.
+`make build install` updates `.bin/captain`, `.bin/captain-hook`, and the copies in your Go bin directory. Vite rebuilds the embedded UI when frontend inputs change or its outputs are missing. `task www:dev` starts Captain with Vite hot reload through Deps.
 
 ```sh
 task docs:dev
@@ -132,7 +134,7 @@ task docs:build
 pnpm --dir docs check
 ```
 
-The Astro site covers prompts, runtime composition, approvals, verification, sessions, server configuration, fixtures, sandboxes and the Gavel integration. Start at [the documentation overview](docs/src/pages/index.mdx). Source docs and examples should match the current generated CLI/schema; historical designs in `docs/plans` remain design records.
+The Astro site covers prompts, runtime composition, approvals, verification, sessions, server configuration, fixtures, sandboxes and the Gavel integration. Start at [the documentation overview](docs/src/pages/overview.mdx); the site root is the project landing page (`docs/src/pages/index.astro`). Source docs and examples should match the current generated CLI/schema; historical designs in `docs/plans` remain design records.
 
 ## Source layout
 

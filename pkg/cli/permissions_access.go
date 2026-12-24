@@ -61,7 +61,7 @@ func RunPermissionsExplain(ctx context.Context, opts PermissionsExplainOptions) 
 func renderForExplain(ctx context.Context, opts PermissionsExplainOptions, model string) (PromptRenderResult, error) {
 	runtime := AIRuntimeOptions{AIProviderOptions: AIProviderOptions{ModelFlags: aiflags.ModelFlags{Model: model}}}
 	return RenderPrompt(ctx, PromptInvocation{Reference: opts.Prompt, Stdin: strings.NewReader(""),
-		Options: AIPromptOptions{AIRuntimeOptions: runtime, Presets: opts.Presets}})
+		Options: AIPromptOptions{AIRuntimeOptions: runtime, Presets: opts.Presets, inspectOnly: true}})
 }
 
 func explainRuntime(ctx context.Context, opts PermissionsExplainOptions, model string, base PromptRenderResult) PermissionsExplainRuntime {

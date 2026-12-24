@@ -2,7 +2,6 @@ package ai
 
 import (
 	"testing"
-	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -21,7 +20,7 @@ func findModel(t *testing.T, models []Model, id string) Model {
 func TestMergeLiveCatalogUpsertsLiveAndPreservesStatic(t *testing.T) {
 	static := []Model{
 		{ID: "anthropic/claude-sonnet-5", Provider: Anthropic, Mode: ModeAPI, Label: "Claude Sonnet 5", ContextWindow: 1_000_000, ReleaseDate: "2026-06-01"},
-		{ID: "claude-opus-4-8", Provider: Anthropic, Mode: ModeAgent, Label: "Claude Agent · Opus 4.8", ContextWindow: 1_000_000},
+		{ID: "claude-opus-4-8", Provider: Anthropic, Mode: ModeAgent, Label: "Claude Opus 4.8", ContextWindow: 1_000_000},
 	}
 	adapters := []AdapterStatus{
 		{Provider: OpenAI.Name, Mode: string(ModeCLI), Type: "cli", ModelDetails: []ModelDef{
@@ -69,12 +68,12 @@ func TestMergeLiveCatalogUpsertsLiveAndPreservesStatic(t *testing.T) {
 
 func TestLiveCatalogInfoAppliesPerProviderConfigured(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 	home := t.TempDir()
 	adapterAuthProbe = func() AuthProbe { return fakeProbe(nil, nil, nil, home) }
 	adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {

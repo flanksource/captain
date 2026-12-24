@@ -23,7 +23,7 @@ var _ = Describe("Session token sizing HTTP contract", func() {
 	It("publishes the request and row footprint response schemas", func() {
 		spec := &rpc.OpenAPISpec{}
 		addCaptainSessionTokenPaths(spec)
-		operation := spec.Paths["/api/captain/sessions/{id}/tokens"]["post"]
+		operation := spec.Paths["/api/v1/sessions/{id}/tokens"]["post"]
 		Expect(operation.OperationID).To(Equal("sizeSessionTokens"))
 		Expect(operation.RequestBody.Content["application/json"].Schema.Properties["method"].Enum).To(Equal([]any{"estimate", "provider"}))
 		data, err := json.Marshal(operation)

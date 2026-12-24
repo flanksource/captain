@@ -68,23 +68,20 @@ func freeLocalPort(t *testing.T) string {
 // record, or a server exposing the wrong role — each of which leaves a working
 // protocol attached to a product that cannot complete a cycle.
 
-var (
-	captainBuildOnce sync.Once
-	captainBinPath   string
-	captainBuildErr  error
-)
-
-// captainBinaryEnv names an already-compiled captain for the e2e suite to use.
-// Without it the suite builds one itself, which is fine locally but happens
-// inside a test and so competes with that test's deadline. A dependency bump
-// empties the build cache and turns that build from seconds into minutes, which
-// is when it starts timing the package out rather than the code under test.
+// captainBinaryEnv names an already-compiled captain for the e2e suite to run
+// instead of the test binary itself, to exercise a release build.
 const captainBinaryEnv = "CAPTAIN_TEST_BINARY"
+
+// captainAsCaptainEnv makes the test binary run captain's command line instead
+// of the tests. TestMain (main_test.go, which spells the same name) reads it
+// before any test setup, so a child exec'd from the test binary is a real captain
+// with the caller's HOME and database settings.
+const captainAsCaptainEnv = "CAPTAIN_E2E_AS_CAPTAIN"
 
 // prebuiltCaptainBinary returns the binary named by captainBinaryEnv, or an
 // empty path when the variable is unset. A path that is set but unusable is an
-// error: the caller asked for a specific binary and silently building a
-// different one would hide the mistake behind several minutes of work.
+// error: the caller asked for a specific binary and silently running a
+// different one would hide the mistake.
 func prebuiltCaptainBinary() (string, error) {
 	path := strings.TrimSpace(os.Getenv(captainBinaryEnv))
 	if path == "" {
@@ -100,7 +97,9 @@ func prebuiltCaptainBinary() (string, error) {
 	return path, nil
 }
 
-// resolveCaptainBinary returns the binary the e2e suite should run.
+// resolveCaptainBinary returns the executable the e2e suite should run as captain:
+// the binary named by captainBinaryEnv, else this test binary re-executing
+// itself as captain.
 func resolveCaptainBinary(t *testing.T) string {
 	t.Helper()
 	path, err := prebuiltCaptainBinary()
@@ -110,41 +109,11 @@ func resolveCaptainBinary(t *testing.T) string {
 	if path != "" {
 		return path
 	}
-	return captainBinary(t)
-}
-
-// captainBinary builds cmd/captain once per test binary.
-func captainBinary(t *testing.T) string {
-	t.Helper()
-	captainBuildOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "captain-e2e-bin-")
-		if err != nil {
-			captainBuildErr = err
-			return
-		}
-		out := filepath.Join(dir, "captain")
-		cmd := exec.Command("go", "build", "-o", out, "./cmd/captain")
-		cmd.Dir = moduleRoot(t)
-		if combined, err := cmd.CombinedOutput(); err != nil {
-			captainBuildErr = fmt.Errorf("go build: %w\n%s", err, combined)
-			return
-		}
-		captainBinPath = out
-	})
-	if captainBuildErr != nil {
-		t.Fatal(captainBuildErr)
-	}
-	return captainBinPath
-}
-
-// moduleRoot is the repository root relative to this package.
-func moduleRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", ".."))
+	self, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("locate the test binary: %v", err)
 	}
-	return root
+	return self
 }
 
 // host is one machine in the topology: an isolated HOME and the binary.
@@ -182,7 +151,7 @@ func (h *host) env() []string {
 			env = append(env, entry)
 		}
 	}
-	return append(env, "HOME="+h.home, "CAPTAIN_SESSION_DB_URL="+databaseURL)
+	return append(env, "HOME="+h.home, "CAPTAIN_SESSION_DB_URL="+databaseURL, captainAsCaptainEnv+"=1")
 }
 
 // run executes a captain command to completion.
@@ -254,35 +223,70 @@ func (h *host) serve(port string, args ...string) {
 func (h *host) killProcesses() {
 	h.t.Helper()
 	ctx := context.Background()
-	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
-		Environment: &clickyprocess.EnvironmentOptions{Keys: []string{"HOME"}},
-	})
-	if err != nil {
-		h.t.Errorf("listing processes to stop for %s: %v", h.home, err)
-		return
+	deadline := time.Now().Add(15 * time.Second)
+	discover := func() (*clickyprocess.Snapshot, bool) {
+		snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
+			Environment: &clickyprocess.EnvironmentOptions{Keys: []string{"HOME"}},
+		})
+		if err != nil {
+			h.t.Errorf("listing processes to stop for %s: %v", h.home, err)
+		}
+		return snapshot, err == nil
 	}
-	var pids []int
-	for _, p := range snapshot.All() {
-		if p.Environment["HOME"] == h.home {
-			if err := syscall.Kill(p.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				h.t.Errorf("killing %d (%s): %v", p.PID, p.Command, err)
-			}
-			pids = append(pids, p.PID)
+	signal := func(p clickyprocess.Process, sig syscall.Signal) {
+		if err := syscall.Kill(p.PID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			h.t.Errorf("signalling %d (%s) with %v: %v", p.PID, p.Command, sig, err)
 		}
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for len(pids) > 0 {
-		snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{})
-		if err != nil {
-			h.t.Errorf("listing processes stopped for %s: %v", h.home, err)
+
+	// Freeze the whole tree before killing any of it. Killing the sidecar's
+	// agent first lets the npm install it was forking slip out: the child's
+	// environment is unreadable while it execs, so it never matches this HOME,
+	// and once its parent is dead nothing links it back. A stopped process cannot
+	// fork, so rescanning for this HOME and for children of everything already
+	// stopped converges on the complete tree.
+	var frozen []int
+	for fresh := true; fresh; {
+		snapshot, ok := discover()
+		if !ok {
 			return
 		}
-		pids = slices.DeleteFunc(pids, func(pid int) bool {
+		fresh = false
+		for _, p := range snapshot.All() {
+			if slices.Contains(frozen, p.PID) || p.Status == "zombie" {
+				continue
+			}
+			if p.Environment["HOME"] == h.home || slices.Contains(frozen, p.PPID) {
+				signal(p, syscall.SIGSTOP)
+				frozen = append(frozen, p.PID)
+				fresh = true
+			}
+		}
+	}
+	snapshot, ok := discover()
+	if !ok {
+		return
+	}
+	for _, pid := range frozen {
+		if p, found := snapshot.Get(pid); found {
+			signal(p, syscall.SIGKILL)
+		}
+	}
+
+	// A SIGKILLed process stuck in a slow filesystem call (npm writing
+	// node_modules on an external TMPDIR) reads as exiting while its pending
+	// creations still land, so wait for each pid to leave the table entirely.
+	for len(frozen) > 0 {
+		snapshot, ok := discover()
+		if !ok {
+			return
+		}
+		frozen = slices.DeleteFunc(frozen, func(pid int) bool {
 			p, found := snapshot.Get(pid)
-			return !found || !p.Active
+			return !found || p.Status == "zombie"
 		})
-		if len(pids) > 0 && time.Now().After(deadline) {
-			h.t.Errorf("processes of %s survived SIGKILL: %v", h.home, pids)
+		if len(frozen) > 0 && time.Now().After(deadline) {
+			h.t.Errorf("processes of %s survived SIGKILL: %v", h.home, frozen)
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -623,6 +627,9 @@ func TestFullCycleWithAManualAgent(t *testing.T) {
 	gitIn(t, worktree, "commit", "-q", "-m", "add greeting")
 	push := exec.Command("git", "push")
 	push.Dir = worktree
+	// The worktree's transport is this binary's ssh subcommand, so the push needs the same
+	// switch the endpoints get to run as captain.
+	push.Env = append(os.Environ(), captainAsCaptainEnv+"=1")
 	pushOut, err := push.CombinedOutput()
 	if err != nil {
 		t.Fatalf("the agent's bare push failed: %v\n%s", err, pushOut)

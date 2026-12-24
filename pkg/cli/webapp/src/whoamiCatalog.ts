@@ -14,9 +14,8 @@ export function useWhoamiCatalog() {
 
 export async function fetchWhoamiCatalog(): Promise<WhoamiResult> {
   const response = await fetch(WHOAMI_CATALOG_URL, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: "{}",
+    method: "GET",
+    headers: { Accept: "application/json" },
   });
   if (!response.ok) {
     const message = await response.text();

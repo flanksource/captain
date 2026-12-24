@@ -1,9 +1,13 @@
 package ai
 
 import (
+	"context"
 	"errors"
-	"sync"
+	"fmt"
 	"time"
+
+	"github.com/flanksource/captain/internal/snapshots"
+	"github.com/flanksource/clicky/cache/swr"
 )
 
 // adapterCacheTTL bounds how long a probed adapter set is reused. A long-running
@@ -24,73 +28,57 @@ var adapterProbe = func(probe AuthProbe) ([]AdapterStatus, error) {
 	return ProbeAdapters(WhoamiOptions{Models: true}, probe)
 }
 
-var (
-	adapterCacheMu          sync.Mutex
-	adapterCache            []AdapterStatus
-	adapterCacheAt          time.Time
-	adapterCacheFingerprint string
-)
+var adapterCache = snapshots.Pool
 
-// CachedAdapters returns the probed adapters, reusing a cached probe within the
-// TTL. A probe error is never cached: the next call retries so a transient
-// failure does not permanently empty the catalog. If host state never settles,
-// the freshest result is returned with ErrAdapterProbeUnsettled and is not
-// cached. `now` is a parameter so tests can advance time deterministically.
-//
-// The cache stores the raw probe; the user's opt-out set is applied on the way
-// out. Baking it in would make a toggle wait out the TTL.
-func CachedAdapters(now time.Time) ([]AdapterStatus, error) {
-	rawProbe := adapterAuthProbe()
-	if rawProbe.ProbeError != nil {
-		return nil, rawProbe.ProbeError
+type changedProbe struct {
+	latest  []AdapterStatus
+	current AuthProbe
+}
+
+func (e *changedProbe) Error() string { return ErrAdapterProbeUnsettled.Error() }
+
+// ProviderCatalog validates host identity before serving any snapshot.
+func ProviderCatalog(opts WhoamiOptions, now time.Time) ([]AdapterStatus, error) {
+	auth, probe := adapterAuthProbe, adapterProbe
+	if opts.Mode != "" || opts.Provider != "" || !opts.Models || opts.NoCache {
+		probe = func(raw AuthProbe) ([]AdapterStatus, error) { return ProbeAdapters(opts, raw) }
 	}
-	hint := freezeAuthProbeHint(rawProbe)
-
-	adapterCacheMu.Lock()
-	if adapterCache != nil && adapterCacheFingerprint == hint.stateFingerprint && now.Sub(adapterCacheAt) < adapterCacheTTL {
-		adapters := ApplyDisabled(adapterCache)
-		adapterCacheMu.Unlock()
-		return adapters, nil
-	}
-	adapterCacheMu.Unlock()
-
-	// Full credential-file hashing is only needed after the metadata hint says
-	// the cache may be stale. Do it outside the cache lock so unrelated readers
-	// do not queue behind disk I/O.
-	probe := freezeAuthProbe(rawProbe)
-
-	adapterCacheMu.Lock()
-	defer adapterCacheMu.Unlock()
-	if adapterCache != nil && adapterCacheFingerprint == hint.stateFingerprint && now.Sub(adapterCacheAt) < adapterCacheTTL {
-		return ApplyDisabled(adapterCache), nil
-	}
-
-	var latest []AdapterStatus
-	for attempt := 0; attempt < 2; attempt++ {
-		adapters, err := adapterProbe(probe)
+	policy := snapshots.Providers
+	policy.Now = func() time.Time { return now }
+	policy.Force = opts.NoCache
+	var changed *changedProbe
+	raw := auth()
+	for range 2 {
+		if raw.ProbeError != nil {
+			return nil, raw.ProbeError
+		}
+		hint := freezeAuthProbeHint(raw)
+		key := fmt.Sprintf("%q/%q/%t/%s", opts.Mode, opts.Provider, opts.Models, hint.stateFingerprint)
+		result, err := swr.LoadLocal(context.Background(), adapterCache, policy, key, func(context.Context) ([]AdapterStatus, error) {
+			frozen := freezeAuthProbe(raw)
+			adapters, err := probe(frozen)
+			if err != nil {
+				return nil, err
+			}
+			current := auth()
+			if current.ProbeError != nil {
+				return nil, current.ProbeError
+			}
+			if freezeAuthProbe(current).stateFingerprint != frozen.stateFingerprint || freezeAuthProbeHint(current).stateFingerprint != hint.stateFingerprint {
+				return nil, &changedProbe{latest: adapters, current: current}
+			}
+			return adapters, nil
+		})
+		if errors.As(err, &changed) {
+			raw = changed.current
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		latest = adapters
-
-		// Codex model discovery runs an external process whose account cannot be
-		// injected. Re-capture host state before publishing its result; one retry
-		// closes a login or binary change that happened during the probe.
-		currentRaw := adapterAuthProbe()
-		if currentRaw.ProbeError != nil {
-			return nil, currentRaw.ProbeError
-		}
-		currentHint := freezeAuthProbeHint(currentRaw)
-		current := freezeAuthProbe(currentRaw)
-		if current.stateFingerprint == probe.stateFingerprint {
-			adapterCache = cloneAdapterStatuses(adapters)
-			adapterCacheAt = now
-			adapterCacheFingerprint = currentHint.stateFingerprint
-			return ApplyDisabled(adapterCache), nil
-		}
-		probe = current
+		return ApplyDisabled(result), nil
 	}
-	return ApplyDisabled(latest), ErrAdapterProbeUnsettled
+	return ApplyDisabled(changed.latest), ErrAdapterProbeUnsettled
 }
 
 // freezeAuthProbeHint captures the same state dimensions as freezeAuthProbe but

@@ -17,6 +17,7 @@ import (
 
 type runtimeProfileRecord struct {
 	ID          uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+	Namespace   string    `gorm:"column:namespace"`
 	Name        string    `gorm:"column:name"`
 	Description *string   `gorm:"column:description"`
 	Spec        api.Spec  `gorm:"column:spec;serializer:json;type:jsonb"`
@@ -46,12 +47,12 @@ type RuntimeProfileInput struct {
 	Presets     []string
 }
 
-func (db *DB) ListRuntimeProfiles(ctx context.Context) ([]RuntimeProfile, error) {
+func (db *DB) ListRuntimeProfiles(ctx context.Context, namespace string) ([]RuntimeProfile, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, err
 	}
 	var records []runtimeProfileRecord
-	if err := db.gorm.WithContext(ctx).Order("lower(name), id").Find(&records).Error; err != nil {
+	if err := db.gorm.WithContext(ctx).Where("namespace = ?", namespace).Order("lower(name), id").Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("list captain runtime profiles: %w", err)
 	}
 	profiles := make([]RuntimeProfile, 0, len(records))
@@ -61,21 +62,21 @@ func (db *DB) ListRuntimeProfiles(ctx context.Context) ([]RuntimeProfile, error)
 	return profiles, nil
 }
 
-func (db *DB) GetRuntimeProfile(ctx context.Context, id uuid.UUID) (*RuntimeProfile, error) {
-	return db.findRuntimeProfile(ctx, "id = ?", id)
+func (db *DB) GetRuntimeProfile(ctx context.Context, namespace string, id uuid.UUID) (*RuntimeProfile, error) {
+	return db.findRuntimeProfile(ctx, namespace, "id = ?", id)
 }
 
 // FindRuntimeProfileByName resolves a profile by its case-insensitive name.
-func (db *DB) FindRuntimeProfileByName(ctx context.Context, name string) (*RuntimeProfile, error) {
-	return db.findRuntimeProfile(ctx, "lower(name) = lower(?)", strings.TrimSpace(name))
+func (db *DB) FindRuntimeProfileByName(ctx context.Context, namespace, name string) (*RuntimeProfile, error) {
+	return db.findRuntimeProfile(ctx, namespace, "lower(name) = lower(?)", strings.TrimSpace(name))
 }
 
-func (db *DB) findRuntimeProfile(ctx context.Context, query string, arg any) (*RuntimeProfile, error) {
+func (db *DB) findRuntimeProfile(ctx context.Context, namespace, query string, arg any) (*RuntimeProfile, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, err
 	}
 	var record runtimeProfileRecord
-	if err := db.gorm.WithContext(ctx).First(&record, query, arg).Error; err != nil {
+	if err := db.gorm.WithContext(ctx).Where("namespace = ?", namespace).First(&record, query, arg).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("%w: %v", ErrRuntimeProfileNotFound, arg)
 		}
@@ -85,7 +86,7 @@ func (db *DB) findRuntimeProfile(ctx context.Context, query string, arg any) (*R
 	return &profile, nil
 }
 
-func (db *DB) CreateRuntimeProfile(ctx context.Context, input RuntimeProfileInput) (*RuntimeProfile, error) {
+func (db *DB) CreateRuntimeProfile(ctx context.Context, namespace string, input RuntimeProfileInput) (*RuntimeProfile, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, err
 	}
@@ -93,14 +94,15 @@ func (db *DB) CreateRuntimeProfile(ctx context.Context, input RuntimeProfileInpu
 	if err != nil {
 		return nil, err
 	}
+	record.Namespace = namespace
 	if err := db.gorm.WithContext(ctx).Create(&record).Error; err != nil {
 		return nil, runtimeWriteError("create captain runtime profile", record.Name, err)
 	}
-	return db.GetRuntimeProfile(ctx, record.ID)
+	return db.GetRuntimeProfile(ctx, namespace, record.ID)
 }
 
 // UpdateRuntimeProfile replaces every authored field and bumps updated_at.
-func (db *DB) UpdateRuntimeProfile(ctx context.Context, id uuid.UUID, input RuntimeProfileInput) (*RuntimeProfile, error) {
+func (db *DB) UpdateRuntimeProfile(ctx context.Context, namespace string, id uuid.UUID, input RuntimeProfileInput) (*RuntimeProfile, error) {
 	if err := db.requireGorm(); err != nil {
 		return nil, err
 	}
@@ -116,7 +118,7 @@ func (db *DB) UpdateRuntimeProfile(ctx context.Context, id uuid.UUID, input Runt
 	if err != nil {
 		return nil, fmt.Errorf("encode captain runtime profile presets: %w", err)
 	}
-	result := db.gorm.WithContext(ctx).Model(&runtimeProfileRecord{}).Where("id = ?", id).Updates(map[string]any{
+	result := db.gorm.WithContext(ctx).Model(&runtimeProfileRecord{}).Where("namespace = ? AND id = ?", namespace, id).Updates(map[string]any{
 		"name": record.Name, "description": record.Description,
 		"spec": gorm.Expr("?::jsonb", string(spec)), "presets": gorm.Expr("?::jsonb", string(presets)),
 		"updated_at": clause.Expr{SQL: "now()"},
@@ -127,14 +129,14 @@ func (db *DB) UpdateRuntimeProfile(ctx context.Context, id uuid.UUID, input Runt
 	if result.RowsAffected == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrRuntimeProfileNotFound, id)
 	}
-	return db.GetRuntimeProfile(ctx, id)
+	return db.GetRuntimeProfile(ctx, namespace, id)
 }
 
-func (db *DB) DeleteRuntimeProfile(ctx context.Context, id uuid.UUID) error {
+func (db *DB) DeleteRuntimeProfile(ctx context.Context, namespace string, id uuid.UUID) error {
 	if err := db.requireGorm(); err != nil {
 		return err
 	}
-	result := db.gorm.WithContext(ctx).Delete(&runtimeProfileRecord{}, "id = ?", id)
+	result := db.gorm.WithContext(ctx).Delete(&runtimeProfileRecord{}, "namespace = ? AND id = ?", namespace, id)
 	if result.Error != nil {
 		return fmt.Errorf("delete captain runtime profile: %w", result.Error)
 	}

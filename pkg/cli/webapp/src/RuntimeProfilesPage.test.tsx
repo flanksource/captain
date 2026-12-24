@@ -105,6 +105,8 @@ describe("RuntimeProfilesPage", () => {
     );
     expect(screen.getAllByText("file").length).toBeGreaterThan(0);
     expect(screen.getAllByText("db").length).toBeGreaterThan(0);
+    // The server's resolution shows on the preset's Preview tab.
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
     await waitFor(() =>
       expect(screen.getByText("Resolved")).toBeInTheDocument(),
     );
@@ -310,9 +312,9 @@ describe("RuntimeProfilesPage", () => {
 
 function stubLibrary(extra: Record<string, Route> = {}) {
   const routes: Record<string, Route> = {
-    "POST /api/v1/whoami?models=true&limit=0&disabled=true": () =>
+    "GET /api/v1/whoami?models=true&limit=0&disabled=true": () =>
       jsonResponse(WHOAMI),
-    "GET /api/captain/ai/prompt/schema": () => jsonResponse(SCHEMA),
+    "GET /api/v1/prompt/schema": () => jsonResponse(SCHEMA),
     "GET /api/v1/runtime-preset": () => jsonResponse(PRESETS),
     "POST /api/chat/runtime-presets/resolve": () => jsonResponse(RESOLUTION),
     "GET /api/captain/ai/permissions/catalog?provider=anthropic&mode=cli": () =>

@@ -17,6 +17,8 @@ import (
 
 	commonsdb "github.com/flanksource/commons-db/db"
 	commonsmigrate "github.com/flanksource/commons-db/migrate"
+	"github.com/flanksource/commons/logger"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const Scope = "captain"
@@ -31,6 +33,7 @@ const (
 	captainMigrationLockKey       int32 = 0x4d494752
 
 	migrationUnlockTimeout = 5 * time.Second
+	postgresStartupTimeout = 20 * time.Minute
 )
 
 // schemaFS contains the complete Captain-owned schema. SQL files are colocated
@@ -209,12 +212,53 @@ type migrationLock struct {
 	err  error
 }
 
+func reserveMigrationConn(ctx context.Context, connect func(context.Context) (*sql.Conn, error)) (*sql.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, postgresStartupTimeout)
+	defer cancel()
+
+	for delay := time.Second; ; delay = min(2*delay, 10*time.Second) {
+		conn, err := connect(ctx)
+		if !postgresStarting(err) {
+			return conn, err
+		}
+		if delay == time.Second {
+			logger.Warnf("PostgreSQL is not ready (57P03), waiting up to %s before Captain migrations", postgresStartupTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for PostgreSQL: %w: %w", ctx.Err(), err)
+		case <-time.After(delay):
+		}
+	}
+}
+
+// pgx joins failures across addresses. A permanent error on any address
+// must not be hidden by a startup error on another.
+func postgresStarting(err error) bool {
+	for err != nil {
+		switch e := err.(type) {
+		case *pgconn.PgError:
+			return e.Code == "57P03"
+		case interface{ Unwrap() []error }:
+			causes := e.Unwrap()
+			for _, cause := range causes {
+				if !postgresStarting(cause) {
+					return false
+				}
+			}
+			return len(causes) > 0
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
 func acquireMigrationLock(ctx context.Context, request applyRequest) (migrationLockHandle, error) {
 	db, err := commonsdb.NewDB(request.Connection)
 	if err != nil {
 		return nil, fmt.Errorf("open advisory-lock database: %w", err)
 	}
-	conn, err := db.Conn(ctx)
+	conn, err := reserveMigrationConn(ctx, db.Conn)
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("reserve advisory-lock connection: %w", err)

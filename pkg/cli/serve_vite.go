@@ -4,77 +4,66 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/flanksource/captain/pkg/cli/webapp"
+	"github.com/flanksource/deps"
 )
 
-type captainUIHandlerOptions struct {
-	Dev     bool
-	ViteURL string
-}
-
-func newCaptainUIHandler(opts captainUIHandlerOptions) (http.Handler, error) {
+func startCaptainUI(ctx context.Context, opts ServeOptions, apiPort int, output io.Writer) (http.Handler, error) {
+	serve := deps.ServeOptions{Context: ctx, Dev: opts.Dev, Output: output}
 	if !opts.Dev {
-		return newCaptainWebappHandler()
+		assets, err := fs.Sub(webapp.FS, "dist/app")
+		if err != nil {
+			return nil, err
+		}
+		serve.Embedded = assets
+		return newCaptainUIHandler(serve)
 	}
-	if strings.TrimSpace(opts.ViteURL) == "" {
-		return nil, fmt.Errorf("vite development URL is required")
-	}
-	target, err := url.Parse(opts.ViteURL)
-	if err != nil {
-		return nil, fmt.Errorf("parse Vite development URL %q: %w", opts.ViteURL, err)
-	}
-	if target.Scheme != "http" || target.Host == "" {
-		return nil, fmt.Errorf("invalid Vite development URL %q", opts.ViteURL)
-	}
-	return httputil.NewSingleHostReverseProxy(target), nil
-}
-
-type viteDevServerOptions struct {
-	APIHost string
-	APIPort int
-	UIPort  int
-	Stdout  io.Writer
-	Stderr  io.Writer
-}
-
-type captainViteDevServer struct {
-	cmd *exec.Cmd
-	url string
-}
-
-func startCaptainViteDevServer(ctx context.Context, opts viteDevServerOptions) (*captainViteDevServer, error) {
-	webappDir, err := captainWebappDevDir()
+	var err error
+	serve.Directory, err = captainWebappDevDir()
 	if err != nil {
 		return nil, err
 	}
-	// Wildcard bind addresses are not dialable Vite proxy targets.
-	targetHost := opts.APIHost
-	switch targetHost {
-	case "0.0.0.0", "":
-		targetHost = "127.0.0.1"
+	host := opts.Host
+	switch host {
+	case "0.0.0.0":
+		host = "127.0.0.1"
 	case "::":
-		targetHost = "::1"
+		host = "::1"
 	}
-	apiURL := "http://" + net.JoinHostPort(targetHost, strconv.Itoa(opts.APIPort))
-	args, uiPort, err := viteDevServerArgs(opts.UIPort)
-	if err != nil {
-		return nil, err
+	serve.DevEnv = []string{"CAPTAIN_API_URL=http://" + net.JoinHostPort(host, strconv.Itoa(apiPort))}
+	if opts.UIPort != 0 {
+		// Deps allocates its own port when it starts Vite. An explicit port uses its existing-server mode.
+		serve.ViteURL, err = startCaptainViteOnPort(serve, opts.UIPort)
+		if err != nil {
+			return nil, err
+		}
 	}
-	cmd := exec.CommandContext(ctx, "pnpm", args...)
-	cmd.Dir = webappDir
-	cmd.Env = append(os.Environ(), "CAPTAIN_API_URL="+apiURL)
-	cmd.Stdout = opts.Stdout
-	cmd.Stderr = opts.Stderr
+	return newCaptainUIHandler(serve)
+}
+
+func newCaptainUIHandler(opts deps.ServeOptions) (http.Handler, error) {
+	handler, err := deps.Serve(deps.AssetPackage{}, opts)
+	if err != nil && !opts.Dev {
+		return nil, fmt.Errorf("serve embedded Captain UI (build with make build): %w", err)
+	}
+	return handler, err
+}
+
+func startCaptainViteOnPort(opts deps.ServeOptions, port int) (string, error) {
+	cmd := exec.CommandContext(opts.Context, "pnpm", "exec", "vite", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--strictPort")
+	cmd.Dir = opts.Directory
+	cmd.Env = append(os.Environ(), opts.DevEnv...)
+	cmd.Stdout, cmd.Stderr = opts.Output, opts.Output
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -84,23 +73,14 @@ func startCaptainViteDevServer(ctx context.Context, opts viteDevServerOptions) (
 	}
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start vite dev server in %s: %w", webappDir, err)
+		return "", fmt.Errorf("start Vite dev server in %s: %w", opts.Directory, err)
 	}
-	fmt.Fprintf(opts.Stdout, "  Dev API proxy: /api -> %s\n", apiURL)
-	return &captainViteDevServer{
-		cmd: cmd,
-		url: "http://" + net.JoinHostPort("localhost", strconv.Itoa(uiPort)),
-	}, nil
-}
-
-func (s *captainViteDevServer) stop() {
-	if s == nil || s.cmd == nil {
-		return
-	}
-	if s.cmd.Process != nil {
-		_ = s.cmd.Cancel()
-	}
-	_ = s.cmd.Wait()
+	go func() {
+		if err := cmd.Wait(); err != nil && opts.Context.Err() == nil {
+			log.Errorf("Vite dev server stopped: %v", err)
+		}
+	}()
+	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil
 }
 
 func captainWebappDevDir() (string, error) {

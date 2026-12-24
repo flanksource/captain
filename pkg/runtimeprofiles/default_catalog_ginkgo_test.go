@@ -166,6 +166,45 @@ var _ = Describe("Default runtime catalog", func() {
 		_, err := NewDefaultCatalog(canceled, DefaultCatalogOptions{Cwd: cwd})
 		Expect(err).To(MatchError(context.Canceled))
 	})
+
+	It("confines the database's presets and profiles to the catalog's namespace", func(ctx SpecContext) {
+		db := openRuntimeDB(ctx, "captain_runtimeprofiles_namespace")
+		own, err := db.CreateRuntimePreset(ctx, "", database.RuntimePresetInput{Name: "Fast", Scope: api.SpecLayerGlobal})
+		Expect(err).NotTo(HaveOccurred())
+		other, err := db.CreateRuntimePreset(ctx, "globex", database.RuntimePresetInput{Name: "Globex only", Scope: api.SpecLayerGlobal})
+		Expect(err).NotTo(HaveOccurred())
+		open := func(context.Context) (*database.DB, error) { return db, nil }
+		catalog, err := NewDefaultCatalog(ctx, DefaultCatalogOptions{Cwd: cwd, Read: open, Write: open, Namespace: "acme"})
+		Expect(err).NotTo(HaveOccurred())
+
+		created, err := catalog.CreatePreset(ctx, "", PresetInput{Name: "fast", Scope: api.SpecLayerGlobal,
+			Spec: api.RuntimePresetSpec{Model: api.Model{Name: "gpt-5", Mode: api.ModeAgent}}})
+		Expect(err).NotTo(HaveOccurred(), "the empty namespace's Fast doesn't take the name in acme")
+		stored, err := db.FindRuntimePresetByName(ctx, "acme", "fast")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.Key).To(Equal(stored.ID.String()), "a preset the catalog creates is stamped with its namespace")
+		_, err = catalog.CreateProfile(ctx, "", ProfileInput{Name: "Review", Presets: []string{"Fast"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.FindRuntimeProfileByName(ctx, "acme", "review")).Error().NotTo(HaveOccurred())
+
+		listed, err := catalog.ListPresets(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var fromDB []string
+		for _, preset := range listed {
+			if preset.Source.Kind == SourceDB {
+				fromDB = append(fromDB, preset.ID)
+			}
+		}
+		Expect(fromDB).To(Equal([]string{created.ID}), "only acme's database presets are listed")
+		Expect(catalog.GetPreset(ctx, "FAST")).To(HaveField("ID", created.ID), "a name resolves within acme")
+		_, err = catalog.GetPreset(ctx, EncodeID(KindPreset, DBSourceID, other.ID.String()))
+		Expect(err).To(MatchError(ErrNotFound), "another namespace's preset can't be read by id")
+		_, err = catalog.GetPreset(ctx, EncodeID(KindPreset, DBSourceID, own.ID.String()))
+		Expect(err).To(MatchError(ErrNotFound), "nor can the empty namespace's")
+		resolution, err := catalog.Resolve(ctx, "Review")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolution.Resolved.Spec.Model.Name).To(Equal("gpt-5"), "the profile layers acme's Fast")
+	})
 })
 
 func defaultFileInfo(kind Kind, dir string, implicit bool) SourceInfo {

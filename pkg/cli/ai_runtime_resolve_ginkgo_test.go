@@ -41,7 +41,7 @@ var _ = Describe("captured CLI runtime projection", func() {
 			Text:   "---\nmodel: agent:claude-sonnet-5\nprompt:\n  system: Authored system\n  appendSystem: Authored suffix\nbudget:\n  timeout: 1m\n---\nReview",
 			Source: "review.prompt",
 		}
-		layers, _, _, err := renderLoadedLayers(context.Background(), body, promptVarsResult{}, "", opts, saved)
+		layers, _, err := renderLoadedLayers(context.Background(), body, promptVarsResult{}, "", opts, promptBase{})
 		Expect(err).NotTo(HaveOccurred())
 		result, err := opts.Resolve(AIRuntimeResolveOptions{Layers: layers, Saved: saved})
 		Expect(err).NotTo(HaveOccurred())
@@ -165,6 +165,19 @@ var _ = Describe("captured CLI runtime projection", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resolved.Config.SandboxSelection).To(Equal(&api.SandboxConfig{Kind: api.SandboxDocker, Name: "review-pool", Options: map[string]any{"image": "example/review"}}))
 		Expect(resolved.Request.Sandbox.Backend).To(Equal("review-pool"))
+	})
+
+	It("keeps the hosts a layer asks a substrate backend for", func() {
+		policy := &api.NativeSandboxPolicy{Network: &api.SandboxNetworkPolicy{AllowedDomains: []string{"proxy.golang.org"}}}
+		saved := captainconfig.Config{Sandbox: captainconfig.SandboxDefaults{Backends: map[string]captainconfig.SandboxBackend{
+			"beta-substrate": {Kind: "substrate"},
+		}}}
+		resolved, err := (AIRuntimeOptions{}).Resolve(AIRuntimeResolveOptions{Layers: []api.SpecLayer{
+			api.PromptSpecLayer("preset", api.Spec{Sandbox: &api.SandboxRef{Mode: api.SandboxSubstrate, Backend: "beta-substrate", Policy: policy}}),
+			api.PromptSpecLayer("operation", api.Spec{Model: api.Model{Name: "claude-sonnet-5", Mode: api.ModeAgent}}),
+		}, Saved: saved, Cwd: GinkgoT().TempDir(), RequireModel: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.Request.Sandbox).To(Equal(&api.SandboxRef{Mode: api.SandboxSubstrate, Backend: "beta-substrate", Policy: policy}))
 	})
 
 	It("retains an explicit sandbox selector in the CLI layer before backend normalization", func() {

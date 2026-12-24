@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samber/lo"
+
 	"github.com/flanksource/commons-db/db/sqlitetable"
 	sqlitedb "github.com/flanksource/commons-db/sqlite"
 	"github.com/flanksource/commons/logger"
-	"github.com/samber/lo"
+	"github.com/flanksource/commons/xdg"
 )
 
 // log is the package-scoped logger for AI providers. Its level follows
@@ -92,11 +94,11 @@ func (c *Cache) GetTTL() time.Duration { return c.config.TTL }
 
 func New(config Config) (*Cache, error) {
 	if config.DBPath == "" {
-		homeDir, err := os.UserHomeDir()
+		path, err := xdg.DataDir("captain", "llm.db")
 		if err != nil {
-			return nil, fmt.Errorf("failed to get home directory: %w", err)
+			return nil, err
 		}
-		config.DBPath = filepath.Join(homeDir, ".cache", "captain-llm.db")
+		config.DBPath = path
 	}
 
 	if err := os.MkdirAll(filepath.Dir(config.DBPath), 0o750); err != nil {

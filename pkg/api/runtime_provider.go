@@ -1,6 +1,13 @@
 package api
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrNoActiveTurn is what Steer and Interrupt wrap when the session is between
+// turns: nothing was sent, so a caller may try another channel.
+var ErrNoActiveTurn = errors.New("no active turn")
 
 // Provider executes a single buffered model/agent call. Spec is the serializable
 // request (model, prompt, budget, permissions, context, session).

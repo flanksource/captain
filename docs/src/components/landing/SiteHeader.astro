@@ -1,0 +1,54 @@
+---
+import { UiLogoGithub } from "@flanksource/clicky-ui/icons";
+import CaptainLogo from "./CaptainLogo.astro";
+import { LINKS } from "./content";
+
+const NAV = [
+  { label: "Docs", href: LINKS.docs },
+  { label: "Prompts", href: LINKS.prompts },
+  { label: "Verification", href: LINKS.verification },
+  { label: "Sessions", href: LINKS.sessions },
+];
+---
+
+<header class="sticky top-0 z-50 border-b border-night-edge bg-night/80 backdrop-blur">
+  <div class="mx-auto flex h-16 max-w-6xl items-center gap-6 px-6">
+    <a href="/" class="flex shrink-0 items-center" aria-label="captain home">
+      <CaptainLogo />
+    </a>
+    <nav aria-label="Primary" class="hidden items-center gap-1 md:flex">
+      {
+        NAV.map((item) => (
+          <a
+            href={item.href}
+            class="rounded-control px-3 py-2 text-[15px] text-night-muted no-underline transition-colors hover:bg-night-card hover:text-night-text"
+          >
+            {item.label}
+          </a>
+        ))
+      }
+    </nav>
+    <div class="ml-auto flex items-center gap-2">
+      <a
+        href={LINKS.docs}
+        class="flex min-h-11 items-center rounded-control px-3 text-[15px] text-night-muted no-underline transition-colors hover:text-night-text md:hidden"
+      >
+        Docs
+      </a>
+      <a
+        href={LINKS.github}
+        class="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-control px-2 text-[15px] text-night-muted no-underline transition-colors hover:bg-night-card hover:text-night-text sm:px-3"
+        aria-label="captain on GitHub"
+      >
+        <UiLogoGithub className="h-5 w-5" />
+        <span class="hidden sm:inline" aria-hidden="true">GitHub</span>
+      </a>
+      <a
+        href={LINKS.quickStart}
+        class="hidden min-h-10 items-center rounded-control border border-night-control px-4 text-[15px] font-medium text-night-text no-underline transition-colors hover:border-night-purple hover:bg-night-card sm:flex"
+      >
+        Quick start
+      </a>
+    </div>
+  </div>
+</header>

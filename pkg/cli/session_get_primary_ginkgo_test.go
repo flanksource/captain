@@ -10,7 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// GET /api/captain/sessions/{id} serializes only the session the id names, but
+// GET /api/v1/sessions/{id} serializes only the session the id names, but
 // a root id expands to its whole thread: hydrating every member (and probing
 // the process table for browsers the response never carries) cost seconds on
 // threads with a dozen sub-agents.

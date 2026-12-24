@@ -12,21 +12,30 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/flanksource/captain/pkg/ai/agent/verify"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/commons/logger"
 )
 
 // Stdio is the environment's side of the channel: it sends messages on out, the process's
 // stdout, and reads the caller's replies from in, its stdin.
 func Stdio(out io.Writer, in io.Reader) Serve {
-	s := &stdio{out: json.NewEncoder(out), pending: map[string]chan Reply{}}
+	encoder := json.NewEncoder(out)
+	return serveWith(func(message Message) error { return encoder.Encode(message) }, in)
+}
+
+// serveWith is the environment's side of a channel that sends messages with write, one at a time,
+// and reads the caller's replies from in, its stdin.
+func serveWith(write func(Message) error, in io.Reader) Serve {
+	s := &stdio{write: write, pending: map[string]chan Reply{}}
 	go s.read(json.NewDecoder(in))
 	return Serve{Send: s.send, Call: s.call}
 }
 
 type stdio struct {
 	sending sync.Mutex
-	out     *json.Encoder
+	write   func(Message) error
 
 	mu      sync.Mutex
 	pending map[string]chan Reply
@@ -37,7 +46,7 @@ type stdio struct {
 func (s *stdio) send(message Message) error {
 	s.sending.Lock()
 	defer s.sending.Unlock()
-	return s.out.Encode(message)
+	return s.write(message)
 }
 
 // call sends message as a call and waits for its reply.
@@ -96,18 +105,24 @@ func (s *stdio) read(in *json.Decoder) {
 var ErrNoResult = errors.New("the relocated run ended without a result")
 
 // Relay is the caller's side of the channel. It reads the run's messages from out, its process's
-// stdout; calls started with the spec the run starts with; hands events, verification progress
-// and transcripts to in's OnEvent, Verify.Progress and OnTranscript; answers tool calls,
+// stdout; calls started with the spec the run starts with; hands events and verification progress
+// to in's OnEvent and Verify.Progress, and the transcript files listed as they change and with the
+// result to transcripts, when set; answers tool calls,
 // approvals and host calls with in's tools, OnApproval and HostCalls on input, its stdin; and
-// returns the run's result and error. Handlers get ctx. Relay
-// returns when the run sends its result, out ends, or started fails, so a caller cancels a run by
-// ending its process.
-func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, out io.Reader, input io.Writer) (promptrun.Result, error) {
+// returns the run's result and error. Handlers get ctx, with the ID of the call they answer
+// (promptrun.CallID). Each message is numbered from the run's start and told to in's OnRelaying
+// before it is handled. A run taken over sends its messages again from its start: the first
+// in.Seen are replayed, and their calls are answered one at a time, in the order the run made
+// them, while every later call is answered as it comes. A message of a kind it doesn't know is
+// skipped, and a call of one refused. Relay returns when the run sends its result, out ends, or
+// started fails, so a caller cancels a run by ending its process.
+func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error, transcripts func(TranscriptFiles), out io.Reader, input io.Writer) (promptrun.Result, error) {
 	messages := json.NewDecoder(out)
 	replies := &replier{out: json.NewEncoder(input)}
 	var calls sync.WaitGroup
+	var spec *api.Spec
 	defer calls.Wait()
-	for {
+	for n := 1; ; n++ {
 		var message Message
 		if err := messages.Decode(&message); err != nil {
 			if errors.Is(err, io.EOF) {
@@ -115,47 +130,75 @@ func Relay(ctx context.Context, in promptrun.Input, started func(api.Spec) error
 			}
 			return promptrun.Result{}, fmt.Errorf("read the relocated run's messages: %w", err)
 		}
+		replayed := n <= in.Seen
+		if in.OnRelaying != nil {
+			in.OnRelaying(n, replayed)
+		}
 		switch message.Kind {
 		case KindStarted:
-			var spec api.Spec
-			if message.Spec != nil {
-				spec = *message.Spec
+			spec = message.Spec
+			if spec == nil {
+				return promptrun.Result{}, errors.New("relocated run started without a spec")
 			}
-			if err := started(spec); err != nil {
+			if err := started(*spec); err != nil {
 				return promptrun.Result{}, fmt.Errorf("the relocated run started, but its start couldn't be recorded: %w", err)
 			}
 		case KindEvent:
 			if in.OnEvent != nil {
-				in.OnEvent(message.Iteration, message.DecodedEvent())
+				event := message.DecodedEvent()
+				if event.Kind == api.EventTurnStart {
+					if spec == nil {
+						return promptrun.Result{}, errors.New("relocated run sent turn_start before its start spec")
+					}
+					event.Raw = &api.TurnStart{
+						Iteration: message.Iteration, MaxIterations: verify.MaxIterationsForWorkflow(spec.Workflow), Request: *spec,
+					}
+				}
+				in.OnEvent(message.Iteration, event)
 			}
 		case KindProgress:
 			if in.Verify.Progress != nil && message.Progress != nil {
 				in.Verify.Progress(*message.Progress)
 			}
-		case KindTranscript:
-			if in.OnTranscript != nil && message.Transcript != nil {
-				in.OnTranscript(message.Transcript.Source, message.Transcript.Name, message.Transcript.Data)
+		case KindTranscripts:
+			if transcripts != nil && message.Transcripts != nil {
+				transcripts(*message.Transcripts)
 			}
 		case KindTool, KindApproval, KindHost:
+			if replayed {
+				// What a replayed call's handler records may build on the calls before it.
+				replies.send(answer(ctx, in, message))
+				continue
+			}
 			calls.Add(1)
 			go func() {
 				defer calls.Done()
 				replies.send(answer(ctx, in, message))
 			}()
 		case KindResult:
+			if transcripts != nil && message.Transcripts != nil {
+				transcripts(*message.Transcripts)
+			}
 			result := message.Result.Unwrap()
 			if message.Error != "" {
 				return result, errors.New(message.Error)
 			}
 			return result, nil
 		default:
-			return promptrun.Result{}, fmt.Errorf("the relocated run sent a message of unknown kind %q", message.Kind)
+			// A run's program may be newer than its caller, as when a caller of an older release
+			// takes over a run: what the caller doesn't know is skipped, and a call of it is
+			// answered with an error rather than left waiting.
+			logger.Warnf("skipped a message of kind %q from the relocated run, which this caller doesn't know", message.Kind)
+			if message.ID != "" {
+				replies.send(Reply{ID: message.ID, Error: fmt.Sprintf("the caller doesn't know calls of kind %q", message.Kind)})
+			}
 		}
 	}
 }
 
 // answer is the caller's reply to call: its tool's output, or its approval decision.
 func answer(ctx context.Context, in promptrun.Input, call Message) Reply {
+	ctx = promptrun.WithCallID(ctx, call.ID)
 	reply := Reply{ID: call.ID}
 	if call.Kind == KindHost {
 		handle, ok := in.HostCalls[call.Name]

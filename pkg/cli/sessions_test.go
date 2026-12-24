@@ -298,11 +298,12 @@ func TestRunSessionLiveEnrichesSummaryWithProcessHealth(t *testing.T) {
 			StartedAt:     &started,
 			CWD:           project,
 			Command:       "codex",
+			Environment:   map[string]string{"CODEX_THREAD_ID": "sess-live"},
 		}}, nil
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "codex", Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "codex", Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -371,7 +372,7 @@ func TestRunSessionLiveExcludesEndedSessions(t *testing.T) {
 		}}, nil
 	}
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -395,15 +396,16 @@ func TestRunSessionLiveScopesUnmatchedProcessesToCurrentProject(t *testing.T) {
 	t.Chdir(project)
 	markProjectRoot(t, project)
 
+	started := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	monitorDiscoverProcesses = func() ([]monitor.Process, error) {
 		return []monitor.Process{
-			{Source: "codex", PID: 100, Status: "sleeping", CWD: project, Command: "codex"},
-			{Source: "claude", PID: 200, Status: "sleeping", CWD: otherProject, Command: "claude"},
+			{Source: "codex", PID: 100, StartedAt: &started, Status: "sleeping", CWD: project, Command: "codex"},
+			{Source: "claude", PID: 200, StartedAt: &started, Status: "sleeping", CWD: otherProject, Command: "claude"},
 		}, nil
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}
@@ -414,7 +416,7 @@ func TestRunSessionLiveScopesUnmatchedProcessesToCurrentProject(t *testing.T) {
 		t.Fatalf("scoped live session = %+v", result.Sessions[0])
 	}
 
-	all, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+	all, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive all: %v", err)
 	}
@@ -465,15 +467,16 @@ func TestRunSessionLiveRestrictsExplicitProject(t *testing.T) {
 			},
 		},
 	)
+	started := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	monitorDiscoverProcesses = func() ([]monitor.Process, error) {
 		return []monitor.Process{
-			{Source: "claude", PID: 301, Status: "sleeping", CWD: project, Command: "claude --resume sess-current"},
-			{Source: "claude", PID: 302, Status: "sleeping", CWD: otherProject, Command: "claude --resume sess-other"},
+			{Source: "claude", PID: 301, StartedAt: &started, Status: "sleeping", CWD: project, Command: "claude --resume sess-current"},
+			{Source: "claude", PID: 302, StartedAt: &started, Status: "sleeping", CWD: otherProject, Command: "claude --resume sess-other"},
 		}, nil
 	}
 	refreshTestSessionDB(t)
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true,
 		Source:  "claude",
 		All:     true,
 		Project: otherProject,

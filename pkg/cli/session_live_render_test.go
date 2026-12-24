@@ -24,7 +24,7 @@ func TestSessionLiveResultPrettyReportsDatabaseDiagnostics(t *testing.T) {
 			},
 		}},
 		Total: 1,
-		Database: SessionDatabaseStatusWire{
+		Database: &SessionDatabaseStatusWire{
 			Source: "captain embedded database", DSN: "postgres://localhost/captain", ReadAt: sampledAt,
 			LatestSampledAt: &sampledAt, LatestHeartbeatAt: &sampledAt, EarliestLeaseExpiry: &expiresAt,
 		},
@@ -42,7 +42,7 @@ func TestSessionLiveResultPrettyReportsDatabaseDiagnostics(t *testing.T) {
 }
 
 func TestSessionLiveResultPrettyKeepsUnavailableDatabaseDiagnosticsVisible(t *testing.T) {
-	rendered := (SessionLiveResult{Database: SessionDatabaseStatusWire{ReadAt: time.Now()}}).Pretty().String()
+	rendered := (SessionLiveResult{Database: &SessionDatabaseStatusWire{ReadAt: time.Now()}}).Pretty().String()
 	for _, expected := range []string{"Latest sample", "Latest heartbeat", "Lease expiry", "—"} {
 		if !strings.Contains(rendered, expected) {
 			t.Fatalf("pretty output missing %q: %s", expected, rendered)
@@ -121,15 +121,15 @@ func TestSessionLiveRowPIDIncludesCmuxSurfaceRef(t *testing.T) {
 	}
 }
 
-func TestSessionLiveRowCodexTitleUsesFullFirstPromptLine(t *testing.T) {
+func TestSessionLiveRowCodexPreservesStoredTitle(t *testing.T) {
 	firstLine := "Review dependency installation versions and identify duplication using jscpd"
 	row := sessionLiveRow{SessionRecord: SessionRecord{
 		Source:        "codex",
 		Title:         "Review dependency installation versions and identify duplication…",
 		InitialPrompt: firstLine + "\n\nDetails that do not belong in the title",
 	}}.Row()
-	if got := row["title"]; got != firstLine {
-		t.Fatalf("title = %q, want full first prompt line", got)
+	if got := row["title"]; got != "Review dependency installation versions and identify duplication…" {
+		t.Fatalf("title = %q, want stored title", got)
 	}
 }
 

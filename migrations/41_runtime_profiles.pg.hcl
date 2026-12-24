@@ -21,6 +21,13 @@ table "captain_runtime_presets" {
     type    = uuid
     default = sql("gen_random_uuid()")
   }
+  # The opaque namespace a host keeps the record in, such as an organization;
+  # empty for captain's own records. Names are unique within a namespace.
+  column "namespace" {
+    null    = false
+    type    = text
+    default = ""
+  }
   column "name" {
     null = false
     type = text
@@ -66,8 +73,11 @@ table "captain_runtime_presets" {
     columns = [column.id]
   }
 
-  index "captain_runtime_presets_name_key" {
+  index "captain_runtime_presets_namespace_name_key" {
     unique = true
+    on {
+      column = column.namespace
+    }
     on {
       expr = "lower(name)"
     }
@@ -91,6 +101,13 @@ table "captain_runtime_profiles" {
     null    = false
     type    = uuid
     default = sql("gen_random_uuid()")
+  }
+  # The opaque namespace a host keeps the record in, such as an organization;
+  # empty for captain's own records. Names are unique within a namespace.
+  column "namespace" {
+    null    = false
+    type    = text
+    default = ""
   }
   column "name" {
     null = false
@@ -127,8 +144,11 @@ table "captain_runtime_profiles" {
     columns = [column.id]
   }
 
-  index "captain_runtime_profiles_name_key" {
+  index "captain_runtime_profiles_namespace_name_key" {
     unique = true
+    on {
+      column = column.namespace
+    }
     on {
       expr = "lower(name)"
     }

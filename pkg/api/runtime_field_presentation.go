@@ -25,6 +25,8 @@ func runtimeFieldTitle(path string) string {
 		return "Max turns"
 	case "budget.timeout":
 		return "Timeout"
+	case "budget.requestTimeout":
+		return "Request timeout"
 	case "permissions.mode":
 		return "Permission posture"
 	case "sandbox.mode":
@@ -117,7 +119,7 @@ func runtimeFieldIcon(path string) string {
 		return "coins"
 	case "budget.maxTurns":
 		return "repeat"
-	case "budget.timeout":
+	case "budget.timeout", "budget.requestTimeout":
 		return "timer"
 	case "sandbox.mode", "permissions.tools", "toolPreferences", "toolPolicy":
 		return "shield"

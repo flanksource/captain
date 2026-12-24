@@ -2,6 +2,7 @@ package setup_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -237,6 +238,64 @@ var _ = Describe("the setup plugin's worktree state", func() {
 		Expect(noticeTexts(hc)).To(ContainElement(
 			"[post-run] removed worktree " + wt.Path + "; branch " + wt.Branch + " @ " + head[:7]))
 	})
+
+	// agentCommit commits one file in the worktree, as an agent's work would.
+	agentCommit := func(wt *api.WorktreeState) string {
+		writeFile(wt.Path, "agent.go", "package main\n")
+		gitIn(wt.Path, "add", "agent.go")
+		gitIn(wt.Path, "commit", "-q", "-m", "feat: agent work")
+		return gitIn(wt.Path, "rev-parse", "HEAD")
+	}
+
+	It("after a run that succeeded, deletes a branch whose commits another ref holds", func() {
+		plugin, hc := worktreeHook(repo)
+		wt := preRun(plugin, hc, repo)
+		agentCommit(wt)
+		gitIn(repo, "merge", "-q", "--ff-only", wt.Branch) // the landing step promoted it onto main
+		hc.Verified = true
+
+		Expect(plugin.Post(hc, agent.PhaseRun)).To(Succeed())
+
+		Expect(wt.Removed).To(BeTrue())
+		Expect(wt.BranchDeleted).To(BeTrue())
+		Expect(branchExists(repo, wt.Branch)).To(BeFalse())
+		Expect(noticeTexts(hc)).To(ContainElement("[post-run] removed worktree " + wt.Path + "; deleted branch " + wt.Branch))
+	})
+
+	It("after a run that succeeded, keeps a branch holding a commit nothing else reaches, and says why", func() {
+		plugin, hc := worktreeHook(repo)
+		wt := preRun(plugin, hc, repo)
+		head := agentCommit(wt)
+		hc.Verified = true
+
+		Expect(plugin.Post(hc, agent.PhaseRun)).To(Succeed())
+
+		reason := "1 commits are on no other branch, remote-tracking branch or tag"
+		Expect(wt.BranchDeleted).To(BeFalse())
+		Expect(wt.BranchKeptReason).To(Equal(reason))
+		Expect(gitIn(repo, "rev-parse", "refs/heads/"+wt.Branch)).To(Equal(head))
+		Expect(noticeTexts(hc)).To(ContainElement("[post-run] removed worktree " + wt.Path + "; kept branch " + wt.Branch + " @ " + head[:7] + ": " + reason))
+	})
+
+	DescribeTable("never prunes the branch of a run that did not succeed, even when another ref holds it",
+		func(outcome func(*agent.HookContext)) {
+			plugin, hc := worktreeHook(repo)
+			wt := preRun(plugin, hc, repo)
+			head := agentCommit(wt)
+			gitIn(repo, "merge", "-q", "--ff-only", wt.Branch)
+			hc.Verified = true
+			outcome(hc)
+
+			Expect(plugin.Post(hc, agent.PhaseRun)).To(Succeed())
+
+			Expect(wt.BranchDeleted).To(BeFalse())
+			Expect(wt.BranchKeptReason).To(BeEmpty())
+			Expect(gitIn(repo, "rev-parse", "refs/heads/"+wt.Branch)).To(Equal(head))
+		},
+		Entry("the loop failed", func(hc *agent.HookContext) { hc.Failed = true }),
+		Entry("verification failed", func(hc *agent.HookContext) { hc.Verified = false }),
+		Entry("a landing step failed", func(hc *agent.HookContext) { hc.PostErr = errors.New("git promote refused") }),
+	)
 
 	It("continues on an existing branch and never deletes it, even with no new commits", func() {
 		gitIn(repo, "branch", "shell/previous")

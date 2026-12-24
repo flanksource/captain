@@ -36,7 +36,7 @@ export function ChatLayer() {
     <>
       <ChatFab />
       <ChatWindowLayer
-        sessionsApi="/api/chat/sessions"
+        sessionsApi="/api/v1/sessions"
         tools={tools}
         defaultToolPolicy="auto"
         chat={{

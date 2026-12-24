@@ -16,6 +16,7 @@ type ChatRequest struct {
 	Explicit        api.FieldPresence       `json:"-"`
 	ID              string                  `json:"id,omitempty"`
 	Trigger         string                  `json:"trigger,omitempty"`
+	SendNow         bool                    `json:"sendNow,omitempty"`
 	MessageID       string                  `json:"messageId,omitempty"`
 	Messages        []UIMessage             `json:"messages"`
 	Model           string                  `json:"model,omitempty"`
@@ -34,6 +35,8 @@ type ChatRequest struct {
 
 	ThreadID          string `json:"threadId,omitempty"`
 	ProviderSessionID string `json:"providerSessionId,omitempty"`
+
+	abandonmentMarkers []UIPart
 }
 
 func (r *ChatRequest) UnmarshalJSON(data []byte) error {

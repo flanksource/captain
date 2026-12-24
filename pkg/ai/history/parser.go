@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/jsonl"
 	"github.com/flanksource/commons/collections"
 	"github.com/flanksource/commons/logger"
@@ -17,11 +18,6 @@ import (
 // log is the package-scoped logger for session-history parsing. Its level
 // follows -v/--log-level and can be tuned with -Plog.level.history=debug.
 var log = logger.GetLogger("history")
-
-func NormalizePath(path string) string {
-	normalized := strings.ReplaceAll(path, "/", "-")
-	return strings.ReplaceAll(normalized, ".", "-")
-}
 
 func FindSessionFiles(projectsDir, currentDir string, searchAll bool) ([]string, error) {
 	if _, err := os.Stat(projectsDir); os.IsNotExist(err) {
@@ -38,7 +34,7 @@ func FindSessionFiles(projectsDir, currentDir string, searchAll bool) ([]string,
 
 	var normalized string
 	if !searchAll && currentDir != "" {
-		normalized = NormalizePath(currentDir)
+		normalized = claude.NormalizePath(currentDir)
 		log.Debugf("Looking for directories matching: %s", normalized)
 	}
 

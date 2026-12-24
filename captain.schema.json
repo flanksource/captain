@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/flanksource/captain/main/captain.schema.json",
+  "$ref": "#/$defs/Config",
+  "$defs": {
+    "AIDefaults": {
+      "properties": {
+        "defaultProvider": {
+          "type": "string"
+        },
+        "defaultModel": {
+          "type": "string"
+        },
+        "providers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ProviderDefaults"
+          },
+          "type": "object"
+        },
+        "disabled": {
+          "$ref": "#/$defs/DisabledSelections"
+        },
+        "budgetUSD": {
+          "type": "number"
+        },
+        "maxTokens": {
+          "type": "integer"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "timeout": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": "string"
+        },
+        "noCache": {
+          "type": "boolean"
+        },
+        "noMCP": {
+          "type": "boolean"
+        },
+        "noHooks": {
+          "type": "boolean"
+        },
+        "noSkills": {
+          "type": "boolean"
+        },
+        "noUser": {
+          "type": "boolean"
+        },
+        "noProject": {
+          "type": "boolean"
+        },
+        "noMemory": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "AttachmentDefaults": {
+      "properties": {
+        "directory": {
+          "type": "string"
+        },
+        "maxFileBytes": {
+          "type": "integer"
+        },
+        "maxRequestBytes": {
+          "type": "integer"
+        },
+        "maxFiles": {
+          "type": "integer"
+        },
+        "retention": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ChatDefaults": {
+      "properties": {
+        "presets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtimeProfile": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Config": {
+      "properties": {
+        "ai": {
+          "$ref": "#/$defs/AIDefaults"
+        },
+        "prompts": {
+          "$ref": "#/$defs/PromptDefaults"
+        },
+        "attachments": {
+          "$ref": "#/$defs/AttachmentDefaults"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/SandboxDefaults"
+        },
+        "credentials": {
+          "$ref": "#/$defs/CredentialDefaults"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeDefaults"
+        },
+        "chat": {
+          "$ref": "#/$defs/ChatDefaults"
+        },
+        "verify": {
+          "$ref": "#/$defs/VerifyDefaults"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CredentialDefaults": {
+      "properties": {
+        "refreshMargin": {
+          "type": "string"
+        },
+        "publish": {
+          "items": {
+            "$ref": "#/$defs/CredentialPublish"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CredentialPublish": {
+      "properties": {
+        "providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/CredentialSecretRef"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "CredentialSecretRef": {
+      "properties": {
+        "context": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DisabledRuntime": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "DisabledSelections": {
+      "properties": {
+        "modes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/DisabledRuntime"
+          },
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "PromptDefaults": {
+      "properties": {
+        "dirs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schemaRepair": {
+          "$ref": "#/$defs/SchemaRepairDefaults"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ProviderDefaults": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningEffort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "RuntimeDefaults": {
+      "properties": {
+        "presetDirs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "profileDirs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SandboxBackend": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "type": "object",
+      "required": [
+        "kind"
+      ]
+    },
+    "SandboxDefaults": {
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "backends": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SandboxBackend"
+          },
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "SchemaRepairDefaults": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "VerifyDefaults": {
+      "properties": {
+        "fixtureRunner": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    }
+  },
+  "title": "~/.captain.yaml"
+}

@@ -47,7 +47,7 @@ func RuntimeAccessDialect(runtime Runtime) AccessDialect {
 	if !ok || runtime.Mode.Kind() != "cli" {
 		return ""
 	}
-	return agentAccessDialects[p.AgentName]
+	return agentAccessDialects[harnessName(p, runtime.Mode)]
 }
 
 type accessCompiler func(runtime Runtime, spec *Spec, state *AccessState, report *AccessReport) error
@@ -178,6 +178,9 @@ func compileSandboxAccess(runtime Runtime, spec *Spec, state *AccessState, repor
 func codexExecPolicyMechanism(runtime Runtime) (string, error) {
 	if runtime.Mode == ModeCLI {
 		return "user and project rules ignored (--ignore-rules)", nil
+	}
+	if runtime.Mode == ModeAgent {
+		return "isolated CODEX_HOME under codex-homes without user rules; project rules that allow a command are refused", nil
 	}
 	home, err := codexhome.ReadOnlyHome()
 	if err != nil {

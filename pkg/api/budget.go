@@ -20,6 +20,12 @@ type Budget struct {
 
 	// Timeout caps the overall request duration. Empty means caller default.
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty" pretty:"label=Timeout"`
+
+	// RequestTimeout caps one request to the model provider's API, after which
+	// the agent or client gives it up and retries it; Timeout still bounds the
+	// whole run. Empty means the runtime's own default. Claude runs and
+	// captain's API mode apply it; Codex doesn't, and warns.
+	RequestTimeout string `json:"requestTimeout,omitempty" yaml:"requestTimeout,omitempty" pretty:"label=Request Timeout"`
 }
 
 // Validate rejects negative ceilings (fail loud).
@@ -36,6 +42,9 @@ func (b Budget) Validate() error {
 	if _, err := b.ParseTimeout(); err != nil {
 		return err
 	}
+	if _, err := b.ParseRequestTimeout(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -44,15 +53,25 @@ func (b Budget) Validate() error {
 // error rather than a silent fallback: a declared ceiling that quietly does
 // nothing is worse than no ceiling, because it reads as enforced.
 func (b Budget) ParseTimeout() (time.Duration, error) {
-	if b.Timeout == "" {
+	return parseBudgetDuration("timeout", b.Timeout)
+}
+
+// ParseRequestTimeout resolves RequestTimeout to a duration, zero when none is
+// declared, refusing a value that can't bound a request as ParseTimeout does.
+func (b Budget) ParseRequestTimeout() (time.Duration, error) {
+	return parseBudgetDuration("requestTimeout", b.RequestTimeout)
+}
+
+func parseBudgetDuration(field, value string) (time.Duration, error) {
+	if value == "" {
 		return 0, nil
 	}
-	timeout, err := time.ParseDuration(b.Timeout)
+	duration, err := time.ParseDuration(value)
 	if err != nil {
-		return 0, fmt.Errorf("invalid budget timeout %q: %w", b.Timeout, err)
+		return 0, fmt.Errorf("invalid budget %s %q: %w", field, value, err)
 	}
-	if timeout <= 0 {
-		return 0, fmt.Errorf("invalid budget timeout %q (must be > 0)", b.Timeout)
+	if duration <= 0 {
+		return 0, fmt.Errorf("invalid budget %s %q (must be > 0)", field, value)
 	}
-	return timeout, nil
+	return duration, nil
 }

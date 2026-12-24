@@ -281,7 +281,7 @@ LEFT JOIN LATERAL (
     count(*) FILTER (WHERE r.state IN ('approved', 'answered'))::bigint AS approved_request_count,
     count(*) FILTER (WHERE r.state = 'denied')::bigint AS denied_request_count
   FROM public.captain_turn_requests r
-  WHERE r.session_id = s.id
+  WHERE r.session_id = s.id AND r.kind <> 'prompt'
 ) request_stats ON true
 LEFT JOIN LATERAL (
   SELECT

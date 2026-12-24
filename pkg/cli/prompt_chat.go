@@ -12,6 +12,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/chat"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/session"
@@ -22,12 +23,14 @@ import (
 const chatIdleTimeout = 10 * time.Minute
 
 type chatSession struct {
-	mu       sync.Mutex
-	runID    string
-	rendered PromptRenderResult
-	timeout  time.Duration
-	stream   *runStream
-	wake     chan struct{}
+	delivery    sync.Mutex
+	turnContext context.Context
+	mu          sync.Mutex
+	runID       string
+	rendered    PromptRenderResult
+	timeout     time.Duration
+	stream      *runStream
+	wake        chan struct{}
 
 	provider   ai.Provider
 	streamer   ai.StreamingProvider
@@ -48,8 +51,10 @@ type chatSession struct {
 	sessionIDs  []uuid.UUID
 	lastOutcome database.PromptRunState
 	terminal    bool
-	startedAt   time.Time
-	binding     *promptSessionBinding
+	// finishing is set by finish and read by the idle chat it wakes.
+	finishing bool
+	startedAt time.Time
+	binding   *promptSessionBinding
 	// admissionSessionID is the captain session a fresh chat files every turn
 	// on; nil for a batch member or a chat that continues a provider session.
 	admissionSessionID uuid.UUID
@@ -66,6 +71,7 @@ func newChatSession(runID string, rendered PromptRenderResult, timeout time.Dura
 		permissionMode: rendered.Input.Permissions.Mode,
 		state: ChatStateFrame{
 			RunID: runID, Status: "starting", Capabilities: capabilities,
+			SessionID: strings.TrimSpace(rendered.Input.SessionID),
 		},
 	}
 	if binding == nil && strings.TrimSpace(rendered.Input.SessionID) == "" {
@@ -108,6 +114,7 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	}
 
 	req, cfg := c.rendered.Input, c.rendered.Config
+	cfg.OnApproval = c.stream.approvalFunc(c.rendered)
 	if err := preparePromptAttachments(baseCtx, &req, cfg); err != nil {
 		return c.fail(t, err)
 	}
@@ -115,12 +122,21 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	if err != nil {
 		return c.fail(t, err)
 	}
-	provider, cleanup, err := buildProvider(baseCtx, &req, cfg)
+	checkout := checkoutOf(req)
+	c.stream.trackSandbox(cfg)
+	provider, prepared, cleanup, err := buildProvider(baseCtx, &req, cfg)
 	if err != nil {
 		return c.fail(t, err)
 	}
 	defer cleanup()
 	defer closeProvider(provider)
+	if !promptrun.Relocates(cfg) {
+		run := preparedRun{Cwd: req.Cwd(), Checkout: checkout}
+		if prepared != nil {
+			run.Workspace = prepared.Workspace
+		}
+		c.stream.trackWorkspace(baseCtx, run)
+	}
 	// One tools environment serves every turn: prepared where setup left the
 	// chat, and torn down before setup's own cleanup when the chat ends.
 	if tools != nil {
@@ -169,7 +185,28 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	}
 }
 
+// errChatIdle ends a chat as successful: it idled out, cannot take a follow-up,
+// or was finished.
 var errChatIdle = errors.New("chat idle timeout")
+
+// finish ends an idle chat as successful, where stop records it cancelled. A
+// message that arrives before the chat ends is answered first.
+func (c *chatSession) finish() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.terminal {
+		return newChatError(http.StatusConflict, "the run has already ended")
+	}
+	if c.state.Status != "idle" || len(c.queue) > 0 {
+		return newChatError(http.StatusConflict, "the agent is still working; stop it, or wait for its turn to end")
+	}
+	c.finishing = true
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
 
 // chatTurn is how one turn of a chat ended.
 type chatTurn struct {
@@ -203,6 +240,8 @@ func (c *chatSession) runTurn(baseCtx context.Context, req ai.Request) (chatTurn
 	turnDone := make(chan struct{})
 	c.mu.Lock()
 	c.state.Turn++
+	c.state.TurnID = fmt.Sprintf("%s:%d", c.runID, c.state.Turn)
+	c.turnContext = turnCtx
 	turn := c.state.Turn
 	c.state.Status = "starting"
 	c.turnCancel = cancel
@@ -263,46 +302,51 @@ func (c *chatSession) runTurn(baseCtx context.Context, req ai.Request) (chatTurn
 }
 
 func (c *chatSession) waitForMessage(ctx context.Context, summary PromptRunSummary) (ChatQueuedMessage, error) {
-	c.mu.Lock()
-	if len(c.queue) > 0 {
-		message := c.popQueueLocked()
-		state := c.stateCopyLocked()
-		c.mu.Unlock()
-		c.stream.setChatState(state)
-		return message, nil
-	}
-	if !c.state.Capabilities.FollowUp {
-		c.mu.Unlock()
-		return ChatQueuedMessage{}, errChatIdle
-	}
-	c.state.Status = "idle"
-	c.state.Summary = &summary
-	state := c.stateCopyLocked()
-	c.mu.Unlock()
-	c.stream.setChatState(state)
-
 	timer := time.NewTimer(chatIdleTimeout)
 	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ChatQueuedMessage{}, ctx.Err()
-	case <-timer.C:
-		return ChatQueuedMessage{}, errChatIdle
-	case <-c.wake:
+	for {
+		c.delivery.Lock()
 		c.mu.Lock()
-		if len(c.queue) == 0 {
+		c.delivery.Unlock()
+		now := time.Now()
+		c.queue = slices.DeleteFunc(c.queue, func(msg ChatQueuedMessage) bool { return msg.Expired(now) })
+		c.state.Queued = slices.Clone(c.queue)
+		if len(c.queue) > 0 {
+			c.finishing = false
+			message := c.popQueueLocked()
+			state := c.stateCopyLocked()
 			c.mu.Unlock()
-			return ChatQueuedMessage{}, fmt.Errorf("chat wake without a queued message")
+			c.stream.setChatState(state)
+			return message, nil
 		}
-		message := c.popQueueLocked()
+		if c.finishing || !c.state.Capabilities.FollowUp {
+			c.mu.Unlock()
+			return ChatQueuedMessage{}, errChatIdle
+		}
+		c.state.Status = "idle"
+		c.state.Summary = &summary
 		state := c.stateCopyLocked()
 		c.mu.Unlock()
 		c.stream.setChatState(state)
-		return message, nil
+		select {
+		case <-ctx.Done():
+			return ChatQueuedMessage{}, ctx.Err()
+		case <-timer.C:
+			return ChatQueuedMessage{}, errChatIdle
+		case <-c.wake:
+		}
 	}
 }
 
 func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (ChatMessageResponse, error) {
+	c.delivery.Lock()
+	defer c.delivery.Unlock()
+	if request.Delivery == chat.Cancel || request.Delivery == chat.Steer {
+		return c.changeQueued(ctx, request)
+	}
+	if request.Delivery != "" && request.Delivery != chat.Queue {
+		return ChatMessageResponse{}, newChatError(400, "unknown delivery")
+	}
 	text := strings.TrimSpace(request.Text)
 	if text == "" {
 		return ChatMessageResponse{}, newChatError(http.StatusBadRequest, "message text is required")
@@ -311,7 +355,14 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 	if messageID == "" {
 		messageID = uuid.NewString()
 	}
-	message := ChatQueuedMessage{MessageID: messageID, Text: text}
+	message := ChatQueuedMessage{MessageID: messageID, Text: text, ExpiresAt: request.ExpiresAt}
+	if message.Expired(time.Now()) {
+		return ChatMessageResponse{}, newChatError(400, "prompt has expired")
+	}
+	if request.Delivery == chat.Queue {
+		until := chat.Deadline(time.Now(), request.ExpiresAt, chat.Queue)
+		message.ExpiresAt = &until
+	}
 	if request.PermissionMode != "" && request.PermissionMode != c.currentPermissionMode() {
 		if _, err := c.setPermissionMode(ctx, request.PermissionMode); err != nil {
 			return ChatMessageResponse{}, err
@@ -326,22 +377,38 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 	status := c.state.Status
 	capabilities := c.state.Capabilities
 	provider := c.provider
-	if status == "starting" || status == "interrupting" || status == "stopping" {
+	if status == "interrupting" || status == "stopping" {
 		c.mu.Unlock()
 		return ChatMessageResponse{}, newChatError(http.StatusConflict, "run is not ready for a message")
 	}
-	if status == "running" && capabilities.Steer {
-		c.mu.Unlock()
-		steerer, ok := api.ProviderAs[api.SteerableProvider](provider)
-		if !ok {
-			return ChatMessageResponse{}, newChatError(http.StatusConflict, "active provider cannot be steered")
+	for _, queued := range c.queue {
+		if queued.MessageID == messageID {
+			c.mu.Unlock()
+			if queued.Text != text {
+				return ChatMessageResponse{}, newChatError(409, "message id already used")
+			}
+			return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "queued", Capabilities: capabilities}, nil
 		}
+	}
+	if status == "running" && capabilities.Steer && request.Delivery == "" &&
+		(request.ExpectedTurnID == "" || request.ExpectedTurnID == c.state.TurnID) &&
+		(c.turnContext == nil || c.turnContext.Err() == nil) {
+		c.mu.Unlock()
 		req := c.followUpRequest(c.rendered.Input, text)
-		if err := steerer.Steer(ctx, req); err != nil {
+		err := (chat.Steering{Provider: provider, Input: req, ExpiresAt: chat.Deadline(time.Now(), request.ExpiresAt, chat.Steer)}).Send(ctx)
+		if err == nil {
+			c.publishUser(message)
+			return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "steered", Capabilities: capabilities}, nil
+		}
+		if !errors.Is(err, api.ErrNoActiveTurn) {
 			return ChatMessageResponse{}, err
 		}
-		c.publishUser(message)
-		return ChatMessageResponse{RunID: c.runID, MessageID: messageID, Status: "steered", Capabilities: capabilities}, nil
+		c.mu.Lock()
+		status = c.state.Status
+		if c.terminal || status == "interrupting" || status == "stopping" || message.Expired(time.Now()) {
+			c.mu.Unlock()
+			return ChatMessageResponse{}, newChatError(http.StatusConflict, "run cannot accept this message")
+		}
 	}
 	if !capabilities.FollowUp {
 		c.mu.Unlock()
@@ -351,7 +418,9 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 	c.state.Queued = append([]ChatQueuedMessage(nil), c.queue...)
 	state := c.stateCopyLocked()
 	c.mu.Unlock()
-	c.publishUser(message)
+	if message.ExpiresAt == nil {
+		c.publishUser(message)
+	}
 	c.stream.setChatState(state)
 	if status == "idle" {
 		select {
@@ -367,6 +436,8 @@ func (c *chatSession) send(ctx context.Context, request ChatMessageRequest) (Cha
 }
 
 func (c *chatSession) interrupt(ctx context.Context) (ChatInterruptResponse, error) {
+	c.delivery.Lock()
+	defer c.delivery.Unlock()
 	c.mu.Lock()
 	if c.terminal || c.state.Status != "running" || !c.state.Capabilities.Interrupt {
 		c.mu.Unlock()
@@ -626,6 +697,9 @@ func (c *chatSession) publishUser(message ChatQueuedMessage) {
 
 func (c *chatSession) popQueueLocked() ChatQueuedMessage {
 	message := c.queue[0]
+	if message.ExpiresAt != nil {
+		c.publishUser(message)
+	}
 	c.queue = c.queue[1:]
 	c.state.Queued = append([]ChatQueuedMessage(nil), c.queue...)
 	return message
@@ -673,12 +747,18 @@ func closeProvider(provider ai.Provider) {
 	}
 }
 
+// chatHTTPError is a chat failure with its HTTP status; fields, when set, ride
+// beside `error` in a JSON body.
 type chatHTTPError struct {
 	status int
 	msg    string
+	fields map[string]any
+	cause  error
 }
 
 func (e chatHTTPError) Error() string { return e.msg }
+
+func (e chatHTTPError) Unwrap() error { return e.cause }
 
 func newChatError(status int, message string) error {
 	return chatHTTPError{status: status, msg: message}

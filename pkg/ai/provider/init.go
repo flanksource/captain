@@ -48,6 +48,7 @@ func init() {
 		return NewCodexAppServer(cfg)
 	})
 
+	ai.RegisterProvider(ai.RuntimeOf(ai.SubQ, ai.ModeCLI), newSubQ)
 	ai.RegisterProvider(ai.RuntimeOf(ai.Anthropic, ai.ModeCLI), func(cfg ai.Config) (ai.Provider, error) {
 		return NewClaudeCLI(cfg), nil
 	})

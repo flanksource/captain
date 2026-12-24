@@ -10,11 +10,11 @@ import (
 
 const sessionIDDisplayWidth = 12
 
-// sessionInitialPromptStyle collapses the prompt to a single line but sets no
+// sessionTitleStyle collapses the title to a single line but sets no
 // width cap: the column runs to whatever the terminal leaves it and the renderer
 // truncates there, rather than at a width picked here that the terminal knows
 // nothing about.
-const sessionInitialPromptStyle = "max-lines-[1] truncate-suffix"
+const sessionTitleStyle = "max-lines-[1] truncate-suffix"
 
 var _ api.TableProvider = SessionRecord{}
 
@@ -27,17 +27,17 @@ func (SessionRecord) Columns() []api.ColumnDef {
 		api.Column("project").Label("Project").MaxWidth(20).Build(),
 		api.Column("session").Label("Session").MaxWidth(sessionIDDisplayWidth).Build(),
 		api.Column("model").Label("Model").MaxWidth(24).Build(),
-		api.Column("initial_prompt").Label("Initial Prompt").Style(sessionInitialPromptStyle).Build(),
+		api.Column("title").Label("Title").Style(sessionTitleStyle).Build(),
 		api.Column("tokens").Label("Tokens").Build(),
 	}
 }
 
 func (r SessionRecord) Row() map[string]any {
 	row := map[string]any{
-		"source":         r.Source,
-		"session":        sessionListID(r.ID),
-		"model":          r.Model,
-		"initial_prompt": sessionInitialPromptCell(r.InitialPrompt),
+		"source":  r.Source,
+		"session": sessionListID(r.ID),
+		"model":   r.Model,
+		"title":   api.Text{}.Append(r.Title, sessionTitleStyle),
 	}
 	if project := sessionProjectName(r); project != "" {
 		row["project"] = project
@@ -56,10 +56,6 @@ func sessionListID(id string) string {
 		return id[:sessionIDDisplayWidth]
 	}
 	return id
-}
-
-func sessionInitialPromptCell(prompt string) api.Textable {
-	return api.Text{}.Append(prompt, sessionInitialPromptStyle)
 }
 
 func sessionProjectName(r SessionRecord) string {

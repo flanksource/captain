@@ -1,7 +1,5 @@
-// Covers how the e2e suite obtains the compiled binary. The build it would
-// otherwise run happens inside a test, so it competes with that test's deadline
-// — and a dependency bump, which empties the build cache, is exactly when it
-// gets slow enough to matter.
+// Covers how the e2e suite picks the captain executable: a prebuilt release
+// binary when CAPTAIN_TEST_BINARY names one, else the test binary itself.
 package cli
 
 import (
@@ -32,16 +30,16 @@ func TestCaptainBinaryRejectsAMissingPrebuiltPath(t *testing.T) {
 	}
 }
 
-// Unset means the suite builds for itself, so `go test ./...` still works with
-// no setup.
-func TestCaptainBinaryFallsBackToBuilding(t *testing.T) {
+// Unset means the suite re-executes the test binary as captain, so `go test ./...`
+// still works with no setup.
+func TestCaptainBinaryDefaultsToTheTestBinary(t *testing.T) {
 	t.Setenv(captainBinaryEnv, "")
 
-	path, err := prebuiltCaptainBinary()
+	self, err := os.Executable()
 	if err != nil {
-		t.Fatalf("an unset variable must not be an error: %v", err)
+		t.Fatal(err)
 	}
-	if path != "" {
-		t.Errorf("path = %q, want empty so the caller builds", path)
+	if got := resolveCaptainBinary(t); got != self {
+		t.Errorf("resolveCaptainBinary() = %q, want the test binary %q", got, self)
 	}
 }

@@ -105,7 +105,7 @@ stop := cli.StartSessionHost(ctx)         // prunes finished runs, stops live ch
 defer stop()
 
 mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", cli.PromptRunHandler()))
-mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", cli.SessionHandler()))
+mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", cli.SessionHandler()))
 
 // Embedded prompts are a read-only source that resolves by bare name.
 handler := cli.PromptSourcesMiddleware(root, cli.PromptSources{
@@ -114,5 +114,5 @@ handler := cli.PromptSourcesMiddleware(root, cli.PromptSources{
 `} />
 
 - **Start**: `POST <executor prefix>/prompt/run?id=<prompt id or bare name>` with a `PromptRenderRequest` body (`{"variables": {...}, "presets": [...], "spec": {...}}`) answers a `PromptRunResult` (`{"runId", "status": "running", "model", "provider", "mode", ...}`).
-- **Follow**: `GET /api/captain/prompt/runs/{runId}/stream` is SSE: a `run` frame whose `sessionId` is followable at `/api/captain/sessions/{id}`, then `entry`, `state` and `verify` frames, ending in `done` or `error` carrying a `PromptRunSummary`. `GET /api/captain/prompt/runs/{runId}` is the same state as one JSON snapshot.
+- **Follow**: `GET /api/captain/prompt/runs/{runId}/stream` is SSE: a `run` frame whose `sessionId` is followable at `/api/v1/sessions/{id}`, then `entry`, `state` and `verify` frames, ending in `done` or `error` carrying a `PromptRunSummary`. `GET /api/captain/prompt/runs/{runId}` is the same state as one JSON snapshot.
 - **Stop**: `POST /api/captain/prompt/runs/{runId}/stop`.

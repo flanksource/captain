@@ -41,6 +41,7 @@ var _ = Describe("Follow before the transcript is ingested", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		logPath := filepath.Join(home, ".claude", "projects", claude.NormalizePath(cwd), providerID+".jsonl")
 
+		By("following the launcher before its transcript exists")
 		followCtx, cancel := context.WithCancel(ctx)
 		events, err := Follow(followCtx, db, launcher.ID.String(), FollowOptions{Replay: true})
 		Expect(err).NotTo(HaveOccurred())
@@ -50,6 +51,7 @@ var _ = Describe("Follow before the transcript is ingested", Ordered, func() {
 		})
 		nextState(events)
 
+		By("reading a message written to the provider log before ingestion")
 		transcript, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
 			ProviderSessionID: providerID, Source: "claude", Provider: "anthropic", HostID: "follow-tail", CWD: cwd,
 			ParentSessionID: &launcher.ID, RootSessionID: &launcher.ID, ParentRelation: database.SessionParentRelationTranscript,
@@ -58,18 +60,23 @@ var _ = Describe("Follow before the transcript is ingested", Ordered, func() {
 		appendClaudeEntry(logPath, providerID, cwd, "a1", "written before ingest")
 		Expect(bodies(nextMessages(events, 1))).To(Equal([]string{"written before ingest"}))
 
+		By("ingesting that message without emitting it again")
 		Expect(db.PutChatMessage(ctx, database.PutChatMessageInput{
 			SessionID: transcript.ID, ProviderMessageID: "a1", Role: "assistant",
 			Parts: json.RawMessage(`[{"type":"text","text":"written before ingest"}]`),
 		})).To(Succeed())
 		expectNoMessage(events)
 
+		By("reading a message written to the provider log after ingestion")
 		appendClaudeEntry(logPath, providerID, cwd, "a2", "written after ingest")
 		Expect(bodies(nextMessages(events, 1))).To(Equal([]string{"written after ingest"}))
 
+		By("reading a sub-agent log created after following started")
 		childPath := filepath.Join(filepath.Dir(logPath), providerID, "subagents", "agent-new-child.jsonl")
 		appendClaudeEntry(childPath, providerID, cwd, "child-1", "new sub-agent")
 		Expect(bodies(nextMessages(events, 1))).To(Equal([]string{"new sub-agent"}))
+
+		By("reading a later write to that sub-agent log")
 		appendClaudeEntry(childPath, providerID, cwd, "child-2", "sub-agent continued")
 		Expect(bodies(nextMessages(events, 1))).To(Equal([]string{"sub-agent continued"}))
 	})

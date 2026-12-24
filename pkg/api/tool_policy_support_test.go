@@ -18,6 +18,7 @@ import (
 func TestRequireToolPolicySupport(t *testing.T) {
 	supported := map[Runtime]bool{
 		{Provider: "anthropic", Mode: ModeCLI}:   true,
+		{Provider: "subq", Mode: ModeCLI}:        true,
 		{Provider: "anthropic", Mode: ModeAgent}: true,
 		{Provider: "anthropic", Mode: ModeCmux}:  true,
 	}

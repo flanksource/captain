@@ -2,7 +2,9 @@ package ai
 
 import (
 	"errors"
+	"github.com/flanksource/clicky/cache/swr"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,52 +12,62 @@ import (
 	"github.com/flanksource/captain/pkg/credentials"
 )
 
+func testAdapterPool() *swr.LocalPool { return swr.NewLocalPool(4 << 20) }
+
 func TestCachedAdaptersReusesWithinTTL(t *testing.T) {
 	prevProbe := adapterProbe
 	prevAuthProbe := adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe = prevProbe
 		adapterAuthProbe = prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
 	probe := fakeProbe(nil, nil, nil, t.TempDir())
 	adapterAuthProbe = func() AuthProbe { return probe }
 
 	stub := []AdapterStatus{{Provider: Anthropic.Name, Mode: string(ModeAPI), Type: "api"}}
-	calls := 0
+	var calls atomic.Int32
+	refreshed := make(chan struct{})
 	adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {
-		calls++
+		if calls.Add(1) == 2 {
+			close(refreshed)
+		}
 		return stub, nil
 	}
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	base := time.Unix(1_000_000, 0)
-	if _, err := CachedAdapters(base); err != nil {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base); err != nil {
 		t.Fatalf("CachedAdapters: %v", err)
 	}
-	if _, err := CachedAdapters(base.Add(10 * time.Second)); err != nil {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(10*time.Second)); err != nil {
 		t.Fatalf("CachedAdapters: %v", err)
 	}
-	if calls != 1 {
-		t.Errorf("probe called %d times within TTL, want 1", calls)
+	if calls.Load() != 1 {
+		t.Errorf("probe called %d times within TTL, want 1", calls.Load())
 	}
-	if _, err := CachedAdapters(base.Add(2 * adapterCacheTTL)); err != nil {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(2*adapterCacheTTL)); err != nil {
 		t.Fatalf("CachedAdapters: %v", err)
 	}
-	if calls != 2 {
-		t.Errorf("probe called %d times after TTL expiry, want 2", calls)
+	select {
+	case <-refreshed:
+	case <-time.After(time.Second):
+		t.Fatal("missing background refresh")
+	}
+	if calls.Load() != 2 {
+		t.Errorf("probe called %d times after TTL expiry, want 2", calls.Load())
 	}
 }
 
 func TestCachedAdaptersUsesMetadataForCacheHits(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	home := t.TempDir()
 	authFile := filepath.Join(home, ".codex", "auth.json")
@@ -86,14 +98,14 @@ func TestCachedAdaptersUsesMetadataForCacheHits(t *testing.T) {
 	}
 
 	base := time.Unix(1_500_000, 0)
-	got, err := CachedAdapters(base)
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, base)
 	if err != nil || got[0].Models[0] != "content-a" {
 		t.Fatalf("initial adapters = %+v err=%v", got, err)
 	}
 	if hashReads != 2 {
 		t.Fatalf("initial credential hashes = %d, want 2", hashReads)
 	}
-	if _, err := CachedAdapters(base.Add(time.Second)); err != nil {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if hashReads != 2 || calls != 1 {
@@ -102,7 +114,7 @@ func TestCachedAdaptersUsesMetadataForCacheHits(t *testing.T) {
 
 	metadataIdentity = "mtime-b"
 	contentIdentity = "content-b"
-	got, err = CachedAdapters(base.Add(2 * time.Second))
+	got, err = ProviderCatalog(WhoamiOptions{Models: true}, base.Add(2*time.Second))
 	if err != nil || got[0].Models[0] != "content-b" {
 		t.Fatalf("changed credentials adapters = %+v err=%v", got, err)
 	}
@@ -114,15 +126,15 @@ func TestCachedAdaptersUsesMetadataForCacheHits(t *testing.T) {
 func TestCachedAdaptersDoesNotCacheErrors(t *testing.T) {
 	prevProbe := adapterProbe
 	prevAuthProbe := adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe = prevProbe
 		adapterAuthProbe = prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
 	probe := fakeProbe(nil, nil, nil, t.TempDir())
 	adapterAuthProbe = func() AuthProbe { return probe }
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	calls := 0
 	adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {
@@ -134,12 +146,12 @@ func TestCachedAdaptersDoesNotCacheErrors(t *testing.T) {
 	}
 
 	base := time.Unix(2_000_000, 0)
-	if _, err := CachedAdapters(base); err == nil {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base); err == nil {
 		t.Fatal("expected the transient probe error to surface")
 	}
 	// The next call within the TTL window must retry rather than serve a cached
 	// (empty) failure.
-	got, err := CachedAdapters(base.Add(time.Second))
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(time.Second))
 	if err != nil {
 		t.Fatalf("CachedAdapters retry: %v", err)
 	}
@@ -153,12 +165,12 @@ func TestCachedAdaptersDoesNotCacheErrors(t *testing.T) {
 
 func TestCachedAdaptersInvalidatesCredentialSourceTokenAndEndpointImmediately(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	token := "same-effective-token"
 	source := credentials.SourceVault
@@ -180,31 +192,31 @@ func TestCachedAdaptersInvalidatesCredentialSourceTokenAndEndpointImmediately(t 
 	}
 
 	base := time.Unix(3_000_000, 0)
-	got, err := CachedAdapters(base)
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, base)
 	if err != nil || len(got) != 1 || got[0].AuthMethod != "Captain vault" {
 		t.Fatalf("initial adapters = %+v err=%v", got, err)
 	}
-	if _, err := CachedAdapters(base.Add(time.Second)); err != nil || calls != 1 {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(time.Second)); err != nil || calls != 1 {
 		t.Fatalf("unchanged cache: calls=%d err=%v", calls, err)
 	}
 
 	// The effective token is unchanged, but auth reporting must immediately move
 	// from vault to environment.
 	source, detail = credentials.SourceEnvironment, "OPENAI_API_KEY"
-	got, err = CachedAdapters(base.Add(2 * time.Second))
+	got, err = ProviderCatalog(WhoamiOptions{Models: true}, base.Add(2*time.Second))
 	if err != nil || got[0].AuthMethod != "OPENAI_API_KEY (env)" || calls != 2 {
 		t.Fatalf("source change adapters = %+v calls=%d err=%v", got, calls, err)
 	}
 	apiURL = "https://two.example/v1"
-	if _, err := CachedAdapters(base.Add(3 * time.Second)); err != nil || calls != 3 {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(3*time.Second)); err != nil || calls != 3 {
 		t.Fatalf("endpoint change: calls=%d err=%v", calls, err)
 	}
 	token = "rotated-effective-token"
-	if _, err := CachedAdapters(base.Add(4 * time.Second)); err != nil || calls != 4 {
+	if _, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(4*time.Second)); err != nil || calls != 4 {
 		t.Fatalf("token rotation: calls=%d err=%v", calls, err)
 	}
 	token = ""
-	got, err = CachedAdapters(base.Add(5 * time.Second))
+	got, err = ProviderCatalog(WhoamiOptions{Models: true}, base.Add(5*time.Second))
 	if err != nil || got[0].Authenticated || calls != 5 {
 		t.Fatalf("token removal adapters = %+v calls=%d err=%v", got, calls, err)
 	}
@@ -212,12 +224,12 @@ func TestCachedAdaptersInvalidatesCredentialSourceTokenAndEndpointImmediately(t 
 
 func TestCachedAdaptersInvalidatesLocalLoginIdentityImmediately(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	home := t.TempDir()
 	authFile := filepath.Join(home, ".codex", "auth.json")
@@ -241,12 +253,12 @@ func TestCachedAdaptersInvalidatesLocalLoginIdentityImmediately(t *testing.T) {
 	}
 
 	base := time.Unix(4_000_000, 0)
-	got, err := CachedAdapters(base)
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, base)
 	if err != nil || got[0].Models[0] != "account-a" || calls != 1 {
 		t.Fatalf("initial local account = %+v calls=%d err=%v", got, calls, err)
 	}
 	accountIdentity = "account-b"
-	got, err = CachedAdapters(base.Add(time.Second))
+	got, err = ProviderCatalog(WhoamiOptions{Models: true}, base.Add(time.Second))
 	if err != nil || got[0].Models[0] != "account-b" || calls != 2 {
 		t.Fatalf("changed local account = %+v calls=%d err=%v", got, calls, err)
 	}
@@ -254,12 +266,12 @@ func TestCachedAdaptersInvalidatesLocalLoginIdentityImmediately(t *testing.T) {
 
 func TestCachedAdaptersReturnsDeepCopies(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 	probe := fakeProbe(nil, nil, nil, t.TempDir())
 	adapterAuthProbe = func() AuthProbe { return probe }
 	adapterProbe = func(AuthProbe) ([]AdapterStatus, error) {
@@ -272,7 +284,7 @@ func TestCachedAdaptersReturnsDeepCopies(t *testing.T) {
 	}
 
 	base := time.Unix(5_000_000, 0)
-	first, err := CachedAdapters(base)
+	first, err := ProviderCatalog(WhoamiOptions{Models: true}, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +294,7 @@ func TestCachedAdaptersReturnsDeepCopies(t *testing.T) {
 	first[0].ModelDetails[0].InputMediaTypes[0] = "poisoned"
 	first[0].ModelDetails[0].SupportedEfforts[0] = api.EffortHigh
 
-	second, err := CachedAdapters(base.Add(time.Second))
+	second, err := ProviderCatalog(WhoamiOptions{Models: true}, base.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +305,12 @@ func TestCachedAdaptersReturnsDeepCopies(t *testing.T) {
 
 func TestCachedAdaptersReturnsFreshestUnsettledProbeState(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	home := t.TempDir()
 	captures := 0
@@ -317,26 +329,26 @@ func TestCachedAdaptersReturnsFreshestUnsettledProbeState(t *testing.T) {
 		}}, nil
 	}
 
-	got, err := CachedAdapters(time.Unix(6_000_000, 0))
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, time.Unix(6_000_000, 0))
 	if !errors.Is(err, ErrAdapterProbeUnsettled) {
 		t.Fatalf("unsettled probe error = %v, want ErrAdapterProbeUnsettled", err)
 	}
 	if len(got) != 1 || len(got[0].Models) != 1 || got[0].Models[0] != "c" {
 		t.Fatalf("unsettled probe adapters = %+v, want freshest observation", got)
 	}
-	if adapterCache != nil {
+	if adapterCache.Bytes("") != 0 {
 		t.Fatalf("unsettled probe published cache: %+v", adapterCache)
 	}
 }
 
 func TestCachedAdaptersRejectsRecaptureError(t *testing.T) {
 	prevProbe, prevAuthProbe := adapterProbe, adapterAuthProbe
-	prevCache, prevAt, prevFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+	prevCache := adapterCache
 	t.Cleanup(func() {
 		adapterProbe, adapterAuthProbe = prevProbe, prevAuthProbe
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = prevCache, prevAt, prevFingerprint
+		adapterCache = prevCache
 	})
-	adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+	adapterCache = testAdapterPool()
 
 	wantErr := errors.New("credential vault became unreadable")
 	captures := 0
@@ -352,7 +364,7 @@ func TestCachedAdaptersRejectsRecaptureError(t *testing.T) {
 		return []AdapterStatus{{Provider: OpenAI.Name, Mode: string(ModeAPI)}}, nil
 	}
 
-	got, err := CachedAdapters(time.Unix(7_000_000, 0))
+	got, err := ProviderCatalog(WhoamiOptions{Models: true}, time.Unix(7_000_000, 0))
 	if !errors.Is(err, wantErr) || got != nil {
 		t.Fatalf("recapture error returned adapters=%+v err=%v", got, err)
 	}

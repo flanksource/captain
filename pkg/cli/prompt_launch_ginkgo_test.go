@@ -331,6 +331,6 @@ var _ = Describe("Prompt launch", func() {
 // session id, readable at captain serve's sessions mount, whatever its summary.
 func beCaptainSession(id string) OmegaMatcher {
 	return PointTo(MatchFields(IgnoreExtras, Fields{
-		"Type": Equal("captain"), "ID": Equal(id), "Href": Equal("/api/captain/sessions/" + id),
+		"Type": Equal("captain"), "ID": Equal(id), "Href": Equal("/api/v1/sessions/" + id),
 	}))
 }

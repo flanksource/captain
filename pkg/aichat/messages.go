@@ -102,7 +102,7 @@ func requestSpec(request ChatRequest, profile RuntimeProfile, attachments map[pa
 	spec.Prompt.AppendSystem = ""
 	spec.Prompt.Attachments = nil
 	if request.ToolApproval == nil {
-		messages, err := canonicalMessages(request.Messages, attachments)
+		messages, err := canonicalMessages(request, attachments)
 		if err != nil {
 			return api.ResolvedSpec{}, err
 		}
@@ -187,13 +187,48 @@ func validateChatModel(request ChatRequest, resolved api.Model) error {
 	return nil
 }
 
-func canonicalMessages(messages []UIMessage, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
+type abandonedCall struct {
+	MessageID string `json:"messageId"`
+	CallID    string `json:"callId"`
+}
+
+func (p UIPart) abandonable() bool {
+	return p.IsTool() && p.State == "input-available" && p.Approval == nil
+}
+
+func canonicalMessages(request ChatRequest, attachments map[partLocation]api.AttachmentRef) ([]api.Message, error) {
+	messages := request.Messages
+	abandoned := make(map[abandonedCall]bool)
+	history := messages
+	if len(request.abandonmentMarkers) > 0 {
+		history = append(messages[:len(messages):len(messages)], UIMessage{Role: "assistant", Parts: request.abandonmentMarkers})
+	}
+	for _, message := range history {
+		if message.Role != "assistant" {
+			continue
+		}
+		for _, part := range message.Parts {
+			if part.Type == "data-abandoned-tools" {
+				var calls []abandonedCall
+				if err := json.Unmarshal(part.Data, &calls); err != nil {
+					return nil, fmt.Errorf("read abandoned tools: %w", err)
+				}
+				for _, call := range calls {
+					abandoned[call] = true
+				}
+			}
+		}
+	}
+	sendNow := request.SendNow && request.Trigger == "submit-message" && len(messages) > 0 && messages[len(messages)-1].Role == string(api.RoleUser)
 	out := make([]api.Message, 0, len(messages))
 	for messageIndex, message := range messages {
 		role := api.MessageRole(message.Role)
 		parts := make([]api.Part, 0, len(message.Parts))
 		results := make([]api.Part, 0)
 		for partIndex, part := range message.Parts {
+			if role == api.RoleAssistant && part.abandonable() && (sendNow || abandoned[abandonedCall{message.ID, part.ToolCallID}]) {
+				continue
+			}
 			mapped, result, err := canonicalPart(role, part, attachments[partLocation{message: messageIndex, part: partIndex}])
 			if err != nil {
 				return nil, fmt.Errorf("message %d part %d: %w", messageIndex+1, partIndex+1, err)

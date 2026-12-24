@@ -3,26 +3,16 @@ package process
 import (
 	"context"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/session/state"
 	clickyprocess "github.com/flanksource/clicky/process"
 )
 
-type Surface struct {
-	SurfaceID   string `json:"surfaceId,omitempty"`
-	SurfaceRef  string `json:"surfaceRef,omitempty"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-	TabID       string `json:"tabId,omitempty"`
-	PanelID     string `json:"panelId,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	AgentKind   string `json:"agentKind,omitempty"`
-	SocketPath  string `json:"socketPath,omitempty"`
-	ClaudePID   int    `json:"claudePid,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Workspace   string `json:"workspace,omitempty"`
-}
+// Surface is the cmux pane an agent runs in; the session state file records the
+// same shape.
+type Surface = state.Surface
 
 type Agent struct {
 	Source        string
@@ -41,12 +31,7 @@ type Agent struct {
 }
 
 func Discover(ctx context.Context) ([]Agent, error) {
-	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{
-		Environment: &clickyprocess.EnvironmentOptions{
-			Keys:     []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID"},
-			Prefixes: []string{"CMUX_", "AGENT_BROWSER_"},
-		},
-	})
+	snapshot, err := clickyprocess.Discover(ctx, clickyprocess.SnapshotOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +40,10 @@ func Discover(ctx context.Context) ([]Agent, error) {
 	for _, agent := range agents {
 		pids = append(pids, agent.PID)
 	}
+	snapshot.PopulateEnvironments(ctx, pids, clickyprocess.EnvironmentOptions{
+		Keys:     []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDE_CONFIG_DIR", "CODEX_THREAD_ID", "CODEX_HOME"},
+		Prefixes: []string{"CMUX_", "AGENT_BROWSER_"},
+	})
 	snapshot.PopulateWorkingDirectories(ctx, pids)
 	return FromSnapshot(snapshot), nil
 }
@@ -84,27 +73,35 @@ func agentFrom(process clickyprocess.Process, source string) Agent {
 		CPUPercent: process.CPUPercent, MemoryPercent: process.MemoryPercent,
 		RSSBytes:  process.RSSBytes,
 		StartedAt: process.StartedAt, CWD: process.CWD, Command: process.Command,
-		Environment: process.Environment, Surface: SurfaceFromEnvironment(process.Environment),
+		Environment: process.Environment, Surface: state.SurfaceFromEnvironment(process.Environment),
 	}
 }
 
 func Source(command string) string {
 	lower := strings.ToLower(command)
-	switch executableName(lower) {
-	// cmux hook helpers ("cmux hooks claude spool-forwarder") inherit their
-	// agent's session environment; counting them would bind a second live
-	// process to that session.
-	case "captain", "ctop", "claude-manager", "cmux":
+	fields := strings.Fields(lower)
+	if len(fields) == 0 || strings.Contains(fields[0], "claude.app/") || strings.Contains(fields[0], "codex.app/") {
 		return ""
 	}
-	if strings.Contains(lower, "claude.app") || strings.Contains(lower, "codex.app") {
-		return ""
+	name := strings.TrimSuffix(executableName(lower), ".exe")
+	if name == "node" || name == "bun" {
+		if len(fields) < 2 {
+			return ""
+		}
+		script := strings.Trim(fields[1], `"'`)
+		switch {
+		case strings.HasSuffix(script, "/@anthropic-ai/claude-code/cli.js"), filepath.Base(script) == "claude":
+			name = "claude"
+		case strings.HasSuffix(script, "/@openai/codex/bin/codex.js"), filepath.Base(script) == "codex":
+			name = "codex"
+		default:
+			return ""
+		}
 	}
-	if commandNameMatches(lower, "claude") {
+	switch {
+	case name == "claude":
 		return "claude"
-	}
-	if strings.Contains(lower, "codex-darwin") || strings.Contains(lower, "codex-linux") ||
-		strings.Contains(lower, "codex-win") || commandNameMatches(lower, "codex") {
+	case name == "codex", strings.HasPrefix(name, "codex-darwin-"), strings.HasPrefix(name, "codex-linux-"), strings.HasPrefix(name, "codex-win"):
 		if commandNameMatches(lower, "mcp-server") || commandNameMatches(lower, "app-server") {
 			return ""
 		}
@@ -136,20 +133,6 @@ func IdentityFromEnvironment(environment map[string]string) (string, string) {
 		return "codex", threadID
 	}
 	return "", ""
-}
-
-func SurfaceFromEnvironment(environment map[string]string) *Surface {
-	surface := Surface{
-		SurfaceID: environment["CMUX_SURFACE_ID"], WorkspaceID: environment["CMUX_WORKSPACE_ID"],
-		TabID: environment["CMUX_TAB_ID"], PanelID: environment["CMUX_PANEL_ID"],
-		AgentKind: environment["CMUX_AGENT_LAUNCH_KIND"], SocketPath: environment["CMUX_SOCKET_PATH"],
-	}
-	surface.Port, _ = strconv.Atoi(environment["CMUX_PORT"])
-	surface.ClaudePID, _ = strconv.Atoi(environment["CMUX_CLAUDE_PID"])
-	if surface == (Surface{}) {
-		return nil
-	}
-	return &surface
 }
 
 func executableName(command string) string {

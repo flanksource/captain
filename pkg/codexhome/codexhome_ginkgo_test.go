@@ -108,6 +108,17 @@ var _ = Describe("read-only CODEX_HOME", func() {
 })
 
 var _ = Describe("project execpolicy rules", func() {
+	It("checks system, isolated home and project rules before a turn", func() {
+		root := GinkgoT().TempDir()
+		writeFile(filepath.Join(root, ".git", "HEAD"), "")
+		home := filepath.Join(root, "home")
+		Expect(policyRuleDirs(home, root)).To(ConsistOf(
+			filepath.FromSlash("/etc/codex/rules"),
+			filepath.Join(home, "rules"),
+			filepath.Join(root, ".codex", "rules"),
+		))
+	})
+
 	DescribeTable("refuses a project rules file that allows a command",
 		func(files map[string]string, cwd string, want string) {
 			root := GinkgoT().TempDir()

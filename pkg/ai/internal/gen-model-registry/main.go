@@ -265,7 +265,10 @@ func generateModels(data []byte, patches map[string]json.RawMessage) ([]generate
 			}
 			return models[i].ReleaseDate > models[j].ReleaseDate
 		}
-		return providerRank(models[i].Provider) < providerRank(models[j].Provider)
+		if ri, rj := providerRank(models[i].Provider), providerRank(models[j].Provider); ri != rj {
+			return ri < rj
+		}
+		return models[i].Provider < models[j].Provider
 	})
 	return models, nil
 }
@@ -282,7 +285,9 @@ func generatedModelFromModelsDev(provider, id string, model modelsDevModel, expl
 	if !supportedFamily(identity) {
 		return generatedModel{}, false
 	}
-	label := strings.TrimSpace(model.Name)
+	// models.dev marks an undated alias "(latest)" on release, which goes stale once a newer
+	// version ships.
+	label := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(model.Name), "(latest)"))
 	if label == "" {
 		label = titleModelID(id)
 	}
@@ -475,6 +480,10 @@ func providerRank(provider string) int {
 		return 2
 	case "deepseek":
 		return 3
+	case "subq":
+		return 4
+	case "jev":
+		return 5
 	default:
 		return 100
 	}

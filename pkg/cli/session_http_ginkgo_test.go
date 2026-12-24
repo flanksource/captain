@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,13 +72,13 @@ var _ = Describe("SessionHandler", Ordered, func() {
 
 		// Mounted exactly as a host (captain serve, gavel) mounts it.
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
 
 	It("returns the unified session with the plan the transcript's ExitPlanMode carried", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+planned.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+planned.ID.String(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -89,16 +90,93 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		Expect(body.DetailSource["messages"]).To(Equal("transcript"))
 		Expect(body.Plan).NotTo(BeNil())
 		Expect(body.Plan.Content).To(Equal(planMarkdown))
+		Expect(body.PermissionModes).To(Equal(api.SupportedPermissionModes(api.Anthropic, resumeMode)))
+	})
+
+	It("returns only identity and permissions for a resume read", func(ctx SpecContext) {
+		base := server.URL + "/api/v1/sessions/" + planned.ID.String()
+		response := getSession(ctx, base+"?view=resume", "application/json")
+		defer response.Body.Close()
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		var fields map[string]json.RawMessage
+		Expect(json.NewDecoder(response.Body).Decode(&fields)).To(Succeed())
+		Expect(fields).To(HaveKey("id"))
+		Expect(fields["id"]).To(MatchJSON(strconv.Quote(planned.ID.String())))
+		var modes []api.PermissionMode
+		Expect(json.Unmarshal(fields["permissionModes"], &modes)).To(Succeed())
+		Expect(modes).To(Equal(api.SupportedPermissionModes(api.Anthropic, resumeMode)))
+		Expect(fields["view"]).To(MatchJSON(`"resume"`))
+		delete(fields, "permissionMode")
+		Expect(fields).To(HaveLen(3))
+
+		for _, query := range []string{"?view=unknown", "?view=resume&tail=1", "?view=resume&follow=1"} {
+			invalid := getSession(ctx, base+query, "application/json")
+			invalid.Body.Close()
+			Expect(invalid.StatusCode).To(Equal(http.StatusBadRequest), query)
+		}
 	})
 
 	It("reports an unknown session as a JSON 404", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+uuid.NewString(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+uuid.NewString(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
 		var body map[string]any
 		Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
 		Expect(body["error"]).To(ContainSubstring("not found"))
+	})
+
+	It("returns the same canonical session for its provider, owner, and transcript IDs", func(ctx SpecContext) {
+		providerID := uuid.NewString()
+		owner, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: providerID, Source: "captain", Provider: "anthropic", HostID: captainHostID(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		transcript, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: providerID, Source: "claude", Provider: "anthropic", HostID: captainHostID(),
+			ParentSessionID: &owner.ID, ParentRelation: database.SessionParentRelationTranscript,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		const message = "A follow-up in the execution transcript"
+		Expect(db.PutChatMessage(ctx, database.PutChatMessageInput{
+			SessionID: transcript.ID, ProviderMessageID: uuid.NewString(), Role: "user",
+			Parts: json.RawMessage(`[{"type":"text","text":"` + message + `"}]`),
+		})).To(Succeed())
+
+		for _, identity := range []string{owner.ID.String(), transcript.ID.String(), providerID} {
+			response := getSession(ctx, server.URL+"/api/v1/sessions/"+identity+"?tail=1", "application/json")
+			defer response.Body.Close()
+			Expect(response.StatusCode).To(Equal(http.StatusOK), identity)
+			var body sessionReadResponse
+			Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
+			Expect(body.ID).To(Equal(owner.ID.String()), identity)
+			resume := getSession(ctx, server.URL+"/api/v1/sessions/"+identity+"?view=resume", "application/json")
+			defer resume.Body.Close()
+			Expect(resume.StatusCode).To(Equal(http.StatusOK))
+			var metadata sessionResumeResponse
+			Expect(json.NewDecoder(resume.Body).Decode(&metadata)).To(Succeed())
+			Expect(metadata).To(Equal(sessionResumeResponse{
+				View: "resume", ID: body.ID, PermissionMode: body.PermissionMode, PermissionModes: body.PermissionModes,
+			}))
+			Expect(body.Messages).To(ConsistOf(HaveField("Parts", ConsistOf(HaveField("Text", message)))))
+		}
+	})
+
+	It("reports a provider ID shared by unrelated sessions as a JSON 409", func(ctx SpecContext) {
+		providerID := uuid.NewString()
+		for _, host := range []string{"first-host", "second-host"} {
+			_, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+				ProviderSessionID: providerID, Source: "claude", Provider: "anthropic", HostID: host,
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+providerID, "application/json")
+		defer response.Body.Close()
+		Expect(response.StatusCode).To(Equal(http.StatusConflict))
+		var body map[string]string
+		Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
+		Expect(body["error"]).To(ContainSubstring("ambiguous"))
 	})
 
 	It("preserves estimated tool usage and cache cost in the session JSON", func(ctx SpecContext) {
@@ -118,7 +196,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		Expect(db.PutChatMessage(ctx, database.PutChatMessageInput{
 			SessionID: stored.ID, ProviderMessageID: "estimated-message", Role: "assistant", Parts: parts,
 		})).To(Succeed())
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+stored.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+stored.ID.String(), "application/json")
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
 		var body session.Session
@@ -133,7 +211,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+empty.ID.String(), "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+empty.ID.String(), "application/json")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -152,7 +230,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 	It("streams entry and state frames with ?follow=1", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"?follow=1", "")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"?follow=1", "")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -176,7 +254,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		// Every browser EventSource request carries this Accept header.
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"?follow=1&after="+unknownCursor, "text/event-stream")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"?follow=1&after="+unknownCursor, "text/event-stream")
 		defer response.Body.Close()
 
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -191,7 +269,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 	It("streams with Accept: text/event-stream", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+followed.ID.String(), "text/event-stream")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+followed.ID.String(), "text/event-stream")
 		defer response.Body.Close()
 
 		Expect(response.Header.Get("Content-Type")).To(Equal("text/event-stream"))
@@ -200,7 +278,7 @@ var _ = Describe("SessionHandler", Ordered, func() {
 
 	DescribeTable("serves POST /{id}/message through the mounted handler",
 		func(ctx SpecContext, body, wantMessage string) {
-			response := postSessionMessage(ctx, server.URL+"/api/captain/sessions/"+followed.ID.String()+"/message", body)
+			response := postSessionMessage(ctx, server.URL+"/api/v1/sessions/"+followed.ID.String()+"/message", body)
 			defer response.Body.Close()
 
 			// A 400 naming the request defect proves handleSessionMessage ran: an
@@ -237,7 +315,7 @@ func getSession(ctx context.Context, url, accept string) *http.Response {
 	return response
 }
 
-type sseFrame struct{ event, data string }
+type sseFrame struct{ id, event, data string }
 
 // readSSEFrames reads the first n event frames, skipping keep-alive comments.
 func readSSEFrames(response *http.Response, n int) []sseFrame {
@@ -252,6 +330,8 @@ func readSSEFrames(response *http.Response, n int) []sseFrame {
 		for scanner.Scan() {
 			line := scanner.Text()
 			switch {
+			case strings.HasPrefix(line, "id: "):
+				current.id = strings.TrimPrefix(line, "id: ")
 			case strings.HasPrefix(line, "event: "):
 				current.event = strings.TrimPrefix(line, "event: ")
 			case strings.HasPrefix(line, "data: "):

@@ -1,0 +1,19 @@
+---
+// Section rhythm: mono eyebrow, two-tone H2 (bright first sentence, muted second), lead.
+type Props = { id: string; eyebrow: string; title: string; titleMuted?: string };
+const { id, eyebrow, title, titleMuted } = Astro.props;
+---
+
+<div class="mb-10 max-w-3xl">
+  <div class="mb-3 font-mono text-eyebrow text-night-purple uppercase">{eyebrow}</div>
+  <h2 id={id} class="m-0 text-title text-night-text">
+    {title}{titleMuted && <span class="text-night-muted"> {titleMuted}</span>}
+  </h2>
+  {
+    Astro.slots.has("default") && (
+      <p class="mt-4 mb-0 max-w-2xl text-lead text-night-muted">
+        <slot />
+      </p>
+    )
+  }
+</div>

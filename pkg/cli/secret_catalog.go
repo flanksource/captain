@@ -93,6 +93,8 @@ type kubeClientOptions struct {
 	Context string
 	// Namespace overrides the context's own namespace.
 	Namespace string
+	// Kubeconfig is the kubeconfig file to read instead of $KUBECONFIG or ~/.kube/config.
+	Kubeconfig string
 }
 
 // kubernetesClient builds a client for the selected cluster, returning the
@@ -104,6 +106,7 @@ type kubeClientOptions struct {
 // nothing. Here an unresolvable cluster is an error.
 func kubernetesClient(opts kubeClientOptions) (kubernetes.Interface, string, error) {
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
+	loadingRules.ExplicitPath = strings.TrimSpace(opts.Kubeconfig)
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: strings.TrimSpace(opts.Context)}
 	config := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, overrides)
 	restConfig, err := config.ClientConfig()
@@ -134,6 +137,7 @@ func kubernetesClient(opts kubeClientOptions) (kubernetes.Interface, string, err
 // otherwise touches.
 func kubernetesDynamicClient(opts kubeClientOptions) (dynamic.Interface, error) {
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
+	loadingRules.ExplicitPath = strings.TrimSpace(opts.Kubeconfig)
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: strings.TrimSpace(opts.Context)}
 	restConfig, err := clientcmd.
 		NewNonInteractiveDeferredLoadingClientConfig(loadingRules, overrides).

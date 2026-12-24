@@ -112,6 +112,15 @@ var _ = Describe("Session list pages", func() {
 			byID[row.ID] = row
 		}
 		Expect(byID).To(HaveLen(2))
+		cached, _, err := db.ListSessionCacheRows(ctx, SessionListFilter{ExcludeSubagents: true, Limit: 10})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cached).To(HaveLen(2))
+		_, found, err := db.SessionCacheRowByID(ctx, transcript, SessionListFilter{ExcludeSubagents: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		_, found, err = db.SessionCacheRowByID(ctx, transcript, SessionListFilter{RootsOnly: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeFalse())
 		Expect(byID[root]).To(MatchFields(IgnoreExtras, Fields{
 			"ParentRelation": Equal(SessionParentRelation("")),
 			"ActivityState":  Equal(string(SessionActivityApproval)),

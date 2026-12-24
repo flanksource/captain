@@ -12,7 +12,7 @@ import type {
   ChatStateFrame,
 } from "./hooks/usePromptRunStream";
 
-export type SourceFilter = "all" | "claude" | "codex";
+export type SourceFilter = "all" | "claude" | "codex" | "amp";
 export const ALL_PROJECTS_SCOPE = "all";
 export type ProjectScope = typeof ALL_PROJECTS_SCOPE | string;
 
@@ -35,6 +35,7 @@ export type SessionRecord = {
   title?: string;
   /** User-assigned session name (Claude's /rename); never derived. */
   name?: string;
+  promptPreview?: string;
   initialPrompt?: string;
   startedAt?: string;
   endedAt?: string;
@@ -194,6 +195,7 @@ export const SOURCE_OPTIONS = [
   { id: "all", label: "All" },
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
+  { id: "amp", label: "Amp" },
 ] satisfies Array<{ id: SourceFilter; label: string }>;
 
 export async function fetchLiveSessions(params: {
@@ -206,9 +208,11 @@ export async function fetchLiveSessions(params: {
   cursor?: string;
 }): Promise<SessionListResult & { timing?: TimingMetric[] }> {
   const response = await apiClient.executeCommand(
-    "/api/captain/sessions/live",
+    "/api/v1/sessions",
     "GET",
     {
+      live: "true",
+      view: "summary",
       source: params.source,
       ...projectScopeQuery(params.project),
       q: params.query ?? "",
@@ -229,6 +233,19 @@ export async function fetchLiveSessions(params: {
   };
 }
 
+export async function fetchResidentSessions(): Promise<SessionRecord[]> {
+  const response = await apiClient.executeCommand(
+    "/api/captain/cache/session-picker",
+    "GET",
+    {},
+    { Accept: "application/json" },
+  );
+  if (!response.success || !Array.isArray(response.parsed)) {
+    throw new Error(response.error || "Expected resident session rows.");
+  }
+  return response.parsed;
+}
+
 /**
  * Global session search for the ⌘K palette. Unlike {@link fetchLiveSessions} —
  * which is backed by `RunSessionLive` and hardcodes `LiveOnly: true` — this hits
@@ -246,6 +263,7 @@ export async function fetchSessionSearch(params: {
     {
       source: "all",
       all: "true",
+      view: "picker",
       q: params.query,
       limit: String(params.limit ?? 20),
     },
@@ -318,7 +336,7 @@ export async function fetchSessionThroughput(params: {
   limit?: number;
 }): Promise<SessionThroughputResult & { timing?: TimingMetric[] }> {
   const response = await apiClient.executeCommand(
-    "/api/captain/sessions/throughput",
+    "/api/v1/sessions/throughput",
     "GET",
     {
       source: params.source,
@@ -355,7 +373,7 @@ export async function fetchSession(
   id: string,
   page?: { offset?: number; limit?: number; tail?: number },
 ): Promise<SessionGetResult & { timing?: TimingMetric[] }> {
-  const params: Record<string, string> = { id };
+  const params: Record<string, string> = { id, view: "thread" };
   if (page?.tail) params.tail = String(page.tail);
   if (page?.offset) params.offset = String(page.offset);
   if (page?.limit) params.limit = String(page.limit);
@@ -411,14 +429,7 @@ export function unifiedSessionTitle(session: UnifiedSession): string {
 }
 
 export function sessionTitle(session: SessionRecord) {
-  if (session.detailAvailable === false && session.live?.pid) {
-    return `${session.source} process ${session.live.pid}`;
-  }
-  if (session.title) return session.title;
-  if (session.slug) return session.slug;
-  if (session.gitBranch) return `${session.gitBranch} - ${shortID(session.id)}`;
-  if (session.model) return `${session.model} - ${shortID(session.id)}`;
-  return shortID(session.id) || session.key;
+  return session.title || shortID(session.id) || session.key;
 }
 
 export function shortID(id: string) {

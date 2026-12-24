@@ -32,6 +32,24 @@ func TestEgressPolicyAllowsOnlyWhatItNames(t *testing.T) {
 	}, policy.GetRules())
 }
 
+func TestEgressPolicyDecryptsAHostItPutsACredentialIntoRatherThanPassingItThrough(t *testing.T) {
+	policy, err := egressPolicy("ate-env", Egress{
+		Passthrough: []HostPort{{Host: "github.com", Port: 443}, {Host: "proxy.golang.org", Port: 443}, {Host: "github.com", Port: 8443}},
+		Credentials: []Credential{{Host: "github.com", Header: "Authorization", Prefix: "Basic ", URI: "ate-secret://gavel/beta/run/github"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []*ateapipb.EgressRule{
+		{TlsPassthrough: &ateapipb.TlsPassthroughRule{Hostnames: []string{"proxy.golang.org"}, Ports: &ateapipb.Ports{Numbers: []int32{443}}}},
+		{TlsPassthrough: &ateapipb.TlsPassthroughRule{Hostnames: []string{"github.com"}, Ports: &ateapipb.Ports{Numbers: []int32{8443}}}},
+		{Https: &ateapipb.HttpsRule{
+			Hostnames: []string{"github.com"},
+			Effects: &ateapipb.HttpRuleEffects{ReplaceHeaders: []*ateapipb.CredentialHeader{{
+				Header: "Authorization", Prefix: "Basic ", CredentialUri: "ate-secret://gavel/beta/run/github",
+			}}},
+		}},
+	}, policy.GetRules(), "a credential's rule takes port 443, which substrate allows one rule per host")
+}
+
 func TestEgressPolicyRefusesWhatSubstrateCannotEnforce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		egress Egress

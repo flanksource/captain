@@ -50,7 +50,7 @@ func TestRunSessionLiveReadsStoredProcessStatusWithoutPolling(t *testing.T) {
 		return nil, nil
 	}
 
-	result, err := RunSessionLive(context.Background(), SessionLiveOptions{Source: "all", Limit: 10})
+	result, err := RunSessionList(context.Background(), SessionListOptions{Live: true, Source: "all", Limit: 10})
 	if err != nil {
 		t.Fatalf("RunSessionLive: %v", err)
 	}

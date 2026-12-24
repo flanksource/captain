@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/agent"
-	"github.com/flanksource/captain/pkg/ai/history"
 	captools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
-	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/monitor"
 	"github.com/flanksource/commons/logger"
@@ -45,10 +44,39 @@ type Recorder struct {
 	generateTurn  int
 	firstWriteErr error
 	// apiLog is the transcript Captain writes for an API-mode run, whose
-	// provider keeps none; apiFailed records that it already holds the error
-	// that ended the run.
-	apiLog    *claude.SyntheticTranscript
-	apiFailed bool
+	// provider keeps none.
+	apiLog *apiTranscript
+	// sandbox is what a whole run's environment events said of it, filed as the run's sandbox
+	// metadata.
+	sandbox map[string]any
+	// rewriteAPITranscript starts the API transcript afresh when it opens, for a run taken over,
+	// which relays every turn again from its start.
+	rewriteAPITranscript bool
+}
+
+// continueTakenOver files run, which this caller takes over from the caller that started it, from
+// what that caller recorded: what the run's environment said of it stays, a later detail
+// replacing an earlier one of the same name, and the API transcript is written again from the
+// turns the run relays again.
+func (r *Recorder) continueTakenOver(run *database.PromptRun) {
+	if sandbox, ok := run.Metadata["sandbox"].(map[string]any); ok {
+		r.sandbox = maps.Clone(sandbox)
+	}
+	r.rewriteAPITranscript = true
+}
+
+// Detach leaves the run running, for the caller that takes it over to file and finish: it only
+// lets go of what this process holds of its record, the API transcript's file.
+func (r *Recorder) Detach(result Result, runErr error) (Result, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result.PromptRunID = r.runID
+	var closeErr error
+	if r.apiLog != nil {
+		closeErr = r.apiLog.log.Close()
+		r.apiLog = nil
+	}
+	return result, errors.Join(runErr, r.firstWriteErr, closeErr)
 }
 
 func newRecorder(ctx context.Context, rec *Recording, run *database.PromptRun) *Recorder {
@@ -112,10 +140,16 @@ type offeredTool struct {
 // run rejected outright never gets past. Only a run whose events the recorder
 // sees can be transcribed.
 func (r *Recorder) transcribeAPIRun() {
-	if r.knownSessID != "" || r.verifyOnly || TranscriptSource(r.runtime) != api.TranscriptSourceAPI {
+	if !recorderTranscribes(r.runtime, r.verifyOnly, r.knownSessID) {
 		return
 	}
 	r.knownSessID = uuid.NewSHA1(r.runID, []byte(api.TranscriptSourceAPI)).String()
+}
+
+// recorderTranscribes reports whether a recorder writes a run's transcript from the turns it
+// observes: an API-mode run that generates and names no provider session of its own.
+func recorderTranscribes(runtime api.Runtime, verifyOnly bool, providerSessionID string) bool {
+	return strings.TrimSpace(providerSessionID) == "" && !verifyOnly && TranscriptSource(runtime) == api.TranscriptSourceAPI
 }
 
 // Start marks the run running with the spec that actually runs — the one setup
@@ -220,6 +254,7 @@ func (r *Recorder) bindTranscript(providerSessionID string) error {
 		return err
 	}
 	r.boundSession = providerSessionID
+	r.keep(r.recordLaunchState(providerSessionID, run, admission))
 	if transcript == nil {
 		return nil
 	}
@@ -235,52 +270,38 @@ func (r *Recorder) openAPITranscript(transcript *database.Session) error {
 	if transcript.Source != api.TranscriptSourceAPI || r.apiLog != nil {
 		return nil
 	}
-	path, err := history.APITranscriptPath(transcript.ProviderSessionID)
+	log, err := startAPITranscript(transcript.ProviderSessionID, r.cwd, r.model.Name, r.tools, r.rewriteAPITranscript)
 	if err != nil {
 		return fmt.Errorf("promptrun: API transcript of session %s: %w", transcript.ID, err)
 	}
-	log, err := claude.CreateSyntheticTranscript(path, transcript.ProviderSessionID, r.cwd)
-	if err != nil {
-		return fmt.Errorf("promptrun: %w", err)
-	}
-	if err := log.Start(r.model.Name, r.tools); err != nil {
-		return errors.Join(fmt.Errorf("promptrun: %w", err), log.Close())
-	}
-	r.apiLog = log
+	r.apiLog, r.rewriteAPITranscript = log, false
 	return nil
 }
 
 // writeAPITranscript appends what an API-mode run exchanged with its model.
 func (r *Recorder) writeAPITranscript(ev ai.Event) {
-	if r.apiLog == nil {
+	if r.apiLog == nil || r.servedOutsideAPIRun(ev) {
 		return
 	}
-	model := firstNonEmpty(ev.Model, r.model.Name)
-	switch ev.Kind {
-	case ai.EventTurn:
-		if ev.Message == nil {
-			r.keep(fmt.Errorf("promptrun: turn event of run %s carries no message", r.runID))
-			return
-		}
-		r.keep(r.apiLog.Append(model, *ev.Message, ev.Usage))
-	case ai.EventError:
-		r.apiFailed = true
-		r.keep(r.apiLog.Fail(model, ev.Error))
+	if err := r.apiLog.write(ev); err != nil {
+		r.keep(fmt.Errorf("promptrun: API transcript of run %s: %w", r.runID, err))
 	}
 }
 
-// closeAPITranscript ends an API-mode run's transcript. A run that failed
-// without its stream saying why — a request refused before it was sent — has
-// its error written here, so the transcript never ends without its cause.
+// servedOutsideAPIRun reports that ev, in an API-mode run, was served by an
+// agent or CLI fallback: its own transcript, under its own session, is that
+// fallback's record, so the run neither binds its session nor transcribes it.
+func (r *Recorder) servedOutsideAPIRun(ev ai.Event) bool {
+	return TranscriptSource(r.runtime) == api.TranscriptSourceAPI && ev.Runtime != (api.Runtime{}) && ev.Runtime.Mode != api.ModeAPI
+}
+
+// closeAPITranscript ends an API-mode run's transcript, with the run's error
+// when its stream never said why it failed.
 func (r *Recorder) closeAPITranscript(outcome Outcome) error {
 	if r.apiLog == nil {
 		return nil
 	}
-	var err error
-	if !r.apiFailed && outcome.Error != "" {
-		err = r.apiLog.Fail(r.model.Name, outcome.Error)
-	}
-	err = errors.Join(err, r.apiLog.Close())
+	err := r.apiLog.close(outcome.Error)
 	r.apiLog = nil
 	return err
 }
@@ -408,7 +429,7 @@ func registerTranscript(ctx context.Context, db *database.DB, transcript *databa
 func (r *Recorder) Observe(iter int, ev ai.Event) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ev.Kind == ai.EventSystem && ev.SessionID != "" {
+	if ev.Kind == ai.EventSystem && ev.SessionID != "" && !r.servedOutsideAPIRun(ev) {
 		r.keep(r.bindTranscript(ev.SessionID))
 	}
 	r.writeAPITranscript(ev)
@@ -419,6 +440,26 @@ func (r *Recorder) Observe(iter int, ev ai.Event) {
 	phase := database.PromptRunPhaseGenerate
 	_, err := r.updateRun(func(run *database.PromptRun) (database.UpdatePromptRunInput, bool) {
 		return database.UpdatePromptRunInput{Phase: &phase}, !finishedRun(run.State)
+	})
+	r.keep(err)
+}
+
+// Environment files what a whole run's environment said of itself as the run's sandbox metadata:
+// the kind and backend of selection, the sandbox it runs in, with every detail event and the
+// events before it gave, a later detail replacing an earlier one of the same name.
+func (r *Recorder) Environment(selection api.SandboxConfig, event EnvironmentEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sandbox == nil {
+		r.sandbox = map[string]any{"kind": string(selection.Kind)}
+		if selection.Name != "" {
+			r.sandbox["backend"] = selection.Name
+		}
+	}
+	maps.Copy(r.sandbox, event.Data)
+	metadata := map[string]any{"sandbox": maps.Clone(r.sandbox)}
+	_, err := r.updateRun(func(*database.PromptRun) (database.UpdatePromptRunInput, bool) {
+		return database.UpdatePromptRunInput{Metadata: &metadata}, true
 	})
 	r.keep(err)
 }

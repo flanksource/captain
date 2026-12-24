@@ -130,6 +130,7 @@ func (h *hookActions) childInput(ctx context.Context, path string, vars map[stri
 	return Input{
 		Resolved: api.ResolvedSpec{Spec: spec}, Config: childConfig(h.parent.Config, cfg),
 		Provider: h.parent.Provider, OnEvent: h.parent.OnEvent, Timeout: h.parent.Timeout, Record: record,
+		TranscribeAPICalls: h.parent.TranscribeAPICalls, apiCalls: h.parent.apiCalls,
 	}, nil, nil
 }
 

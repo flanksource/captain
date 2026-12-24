@@ -21,12 +21,13 @@ type Resolver interface {
 type captainResolver struct{}
 
 func (captainResolver) Models(_ context.Context) (ModelCatalogResponse, error) {
-	// A credential belongs to a provider, not to a runtime: every mode of a
-	// family authenticates the same way, so only the API mode is probed.
 	providers := api.Providers()
 	configured := make([]string, 0, len(providers))
 	for _, p := range providers {
-		resolved, err := ai.ResolveAPIKey(p, api.ModeAPI)
+		if p.VaultMode() == "" {
+			continue
+		}
+		resolved, err := ai.ResolveAPIKey(p, p.VaultMode())
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s credentials: %w", p.Name, err)
 		}

@@ -60,6 +60,9 @@ type Config struct {
 	ApprovalSweepInterval time.Duration
 	// DiscoverProcesses overrides ps-based agent-process discovery (tests).
 	DiscoverProcesses func() ([]Process, error)
+	// SessionStateDir holds captain-hook session state and inboxes (default
+	// state.DefaultDir); ingest records read receipts there.
+	SessionStateDir string
 }
 
 // activityWindow is how long after the last observed session activity (agent
@@ -270,9 +273,7 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 	backfillWG.Add(1)
 	go func() {
 		defer backfillWG.Done()
-		if err := m.db.EnsureOverviews(runCtx); err != nil && runCtx.Err() == nil {
-			log.Errorf("complete Captain overviews after crash recovery: %v", err)
-		}
+		recoverOverviews(runCtx, m.db.EnsureOverviews)
 	}()
 	backfillWG.Add(1)
 	go func() {
@@ -289,6 +290,16 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 			}
 		}
 	}()
+	backfillWG.Add(1)
+	go func() {
+		defer backfillWG.Done()
+		m.syncAmpThreads(runCtx, ingestor)
+	}()
+	backfillWG.Add(1)
+	go func() {
+		defer backfillWG.Done()
+		m.followCodexTitles(runCtx)
+	}()
 	defer func() {
 		cancel()
 		backfillWG.Wait()
@@ -301,6 +312,9 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 	defer processTicker.Stop()
 	defer backfillTicker.Stop()
 	defer approvalTicker.Stop()
+	// A host that restarted after dying mid-run left its runs unsettled; they
+	// hold their sessions until reclaimed, so reclaim them now, not a minute in.
+	m.reclaimOrphanedRuns(runCtx)
 
 	for {
 		select {
@@ -326,6 +340,7 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 			m.maintenanceDue.Store(true)
 			requestBackfill(backfillRequests)
 		case <-approvalTicker.C:
+			m.reclaimOrphanedRuns(runCtx)
 			m.sweepApprovals(runCtx)
 		case event, ok := <-watcher.events():
 			if !ok {
@@ -336,6 +351,23 @@ func (m *Monitor) runLocked(ctx context.Context, lock *sql.Conn) error {
 			if ok && err != nil {
 				log.Warnf("transcript watcher: %v", err)
 			}
+		}
+	}
+}
+
+func recoverOverviews(ctx context.Context, ensure func(context.Context) error) {
+	for ctx.Err() == nil {
+		err := ensure(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		log.Errorf("complete Captain overviews after crash recovery: %v", err)
+		timer := time.NewTimer(time.Minute)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
 		}
 	}
 }

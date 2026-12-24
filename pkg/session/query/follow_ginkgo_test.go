@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -76,6 +77,44 @@ var _ = Describe("Follow", Ordered, func() {
 		putMessage(ctx, stored.ID, "m2", "ingested live + tool output", true)
 		Expect(messageTexts(nextMessages(events, 1))).To(Equal([]string{"m2: ingested live + tool output"}))
 		expectNoMessage(events)
+	})
+
+	It("reconciles a revision older than the default lookback", func(ctx SpecContext) {
+		stored := newSession(ctx)
+		const original = "original message"
+		putMessage(ctx, stored.ID, "oldest", original, false)
+		for i := range 100 {
+			putMessage(ctx, stored.ID, fmt.Sprintf("lookback-%d", i), original, false)
+		}
+		events := follow(ctx, stored.ID.String(), FollowOptions{})
+		nextState(events)
+		putMessage(ctx, stored.ID, "oldest", "edited beyond lookback", true)
+		Expect(messageTexts(nextMessages(events, 1))).To(Equal([]string{"oldest: edited beyond lookback"}))
+		expectNoMessage(events)
+	})
+
+	It("scopes retained transcript cursors to the selected tenant", func(ctx SpecContext) {
+		stored := newSession(ctx)
+		first, finish, err := TranscriptCheckpoint(WithTranscriptNamespace(ctx, "tenant-a"), db, stored.ID.String())
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+		_, err = Follow(WithTranscriptNamespace(ctx, "tenant-b"), db, stored.ID.String(), FollowOptions{Cursor: first})
+		Expect(err).To(MatchError(ErrTranscriptCursorExpired))
+	})
+
+	It("resumes a terminal session from the checkpoint its read returned", func(ctx SpecContext) {
+		ended := newSession(ctx)
+		putMessage(ctx, ended.ID, "m1", "final answer", false)
+		setLifecycle(ctx, ended.ID, database.SessionLifecycleFailed)
+
+		cursor, finish, err := TranscriptCheckpoint(ctx, db, ended.ID.String())
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+
+		events, err := Follow(ctx, db, ended.ID.String(), FollowOptions{Cursor: cursor})
+		Expect(err).NotTo(HaveOccurred(), "a cursor the read just issued must resume, not expire")
+		Expect(withoutFacets(nextState(events)).LifecycleStatus).To(Equal("failed"))
+		Eventually(events, followWait).Should(BeClosed())
 	})
 
 	It("emits only changes without replay, a state frame per revision, and closes on terminal", func(ctx SpecContext) {
@@ -195,9 +234,21 @@ func nextEvent(events <-chan FollowEvent) FollowEvent {
 		Expect(event.Err).NotTo(HaveOccurred())
 		return event
 	case <-time.After(followWait):
-		Fail(fmt.Sprintf("no follow event within %s", followWait))
+		Fail(fmt.Sprintf("no follow event within %s%s", followWait, currentStep()))
 		return FollowEvent{}
 	}
+}
+
+// currentStep names the spec's latest By step, so a timeout in a shared
+// helper says which step of the spec was waiting.
+func currentStep() string {
+	events := CurrentSpecReport().SpecEvents
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].SpecEventType == types.SpecEventByStart {
+			return " (step: " + events[i].Message + ")"
+		}
+	}
+	return ""
 }
 
 func expectNoMessage(events <-chan FollowEvent) {

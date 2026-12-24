@@ -52,6 +52,9 @@ func TestSetSessionTitlePrecedence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, userTitle, renamed.Title)
 
+	require.NoError(t, db.projectSessionColumns(t.Context(), created.ID, IngestSessionInput{
+		Title: "Native rename", Metadata: map[string]any{"name": "Native rename"},
+	}))
 	afterRename, err := db.SetSessionTitle(t.Context(), SetSessionTitleInput{
 		ID: created.ID, Title: "a later agent title", Source: SessionTitleAI,
 	})

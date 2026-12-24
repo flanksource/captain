@@ -205,7 +205,7 @@ func (f *fallbackProvider) ExecuteStream(ctx context.Context, req Request) (<-ch
 				return
 			}
 
-			committed, held, failure := f.pump(ctx, ch, out, abandoned)
+			committed, held, failure := f.pump(ctx, ch, out, abandoned, p.GetRuntime())
 			if committed {
 				return // the committed candidate's events (incl. any terminal error) are already forwarded
 			}
@@ -229,7 +229,7 @@ func (f *fallbackProvider) ExecuteStream(ctx context.Context, req Request) (<-ch
 					return
 				}
 			}
-			final := Event{Kind: EventError, Error: streamErr.Error()}
+			final := Event{Kind: EventError, Error: streamErr.Error(), Runtime: p.GetRuntime()}
 			if failure != nil {
 				final = *failure
 			}
@@ -297,10 +297,14 @@ func logFallbackTransition(log logger.Logger, candidates []api.Model, i int, err
 // did not, the events it held back and the error event that ended it (nil on a
 // silent close), for the caller to forward if this candidate is the last. The
 // spend of candidates abandoned before this one is added to its terminal event.
-func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<- Event, abandoned candidateSpend) (bool, []Event, *Event) {
+// Each event is stamped with runtime, the candidate's, unless it names its own.
+func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<- Event, abandoned candidateSpend, runtime Runtime) (bool, []Event, *Event) {
 	var buffered []Event
 	committed := false
 	for ev := range ch {
+		if ev.Runtime == (Runtime{}) {
+			ev.Runtime = runtime
+		}
 		if committed {
 			if !sendEvent(ctx, out, abandoned.onto(ev)) {
 				return true, nil, nil
@@ -310,7 +314,7 @@ func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<-
 		switch {
 		case ev.Kind == EventError:
 			return false, buffered, &ev
-		case isCommittingEvent(ev.Kind):
+		case IsCommittingEvent(ev.Kind):
 			committed = true
 			for _, b := range buffered {
 				if !sendEvent(ctx, out, b) {
@@ -328,9 +332,9 @@ func (f *fallbackProvider) pump(ctx context.Context, ch <-chan Event, out chan<-
 	return committed, buffered, nil
 }
 
-// isCommittingEvent reports whether an event carries content the user has already
+// IsCommittingEvent reports whether an event carries content the user has already
 // seen, past which point falling back to another model would double up output.
-func isCommittingEvent(k EventKind) bool {
+func IsCommittingEvent(k EventKind) bool {
 	switch k {
 	case EventText, EventThinking, EventToolUse, EventToolResult, EventResult, EventPermission:
 		return true

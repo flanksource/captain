@@ -32,6 +32,9 @@ func (composed *ComposedSpec) applyDefaults(options ResolveSpecOptions) error {
 	if options.Saved != nil {
 		saved = *options.Saved
 	}
+	if mode := PermissionMode(saved.PermissionMode); !mode.Valid() {
+		return &SavedDefaultsError{Source: "~/.captain.yaml ai", Err: fmt.Errorf("ai.permissionMode %q is not a permission mode (valid: %s)", mode, permissionModeList())}
+	}
 	model := composed.Spec.modelWithPresence()
 	defaults := aiflags.DefaultOptions{Model: model, Saved: saved, CatalogDefaults: options.Saved != nil, AllowUnknownModel: true}
 	var normalized *SpecNormalization
@@ -109,6 +112,7 @@ func (composed *ComposedSpec) fillSavedSpec(saved captainconfig.AIDefaults) {
 		{"/budget/cost", "budgetUSD", saved.BudgetUSD},
 		{"/budget/maxTokens", "maxTokens", saved.MaxTokens},
 		{"/budget/timeout", "timeout", saved.Timeout},
+		{"/permissions/mode", "permissionMode", PermissionMode(saved.PermissionMode)},
 		{"/permissions/mcp/disabled", "noMCP", saved.NoMCP},
 		{"/memory/skipHooks", "noHooks", saved.NoHooks},
 		{"/memory/skipSkills", "noSkills", saved.NoSkills},

@@ -37,8 +37,7 @@ type RuntimeModeEntry struct {
 	// Kind is "api" or "cli": whether the mode runs in-process against a remote
 	// API or supervises a local binary.
 	Kind string `json:"kind"`
-	// Keyless marks modes that ride the local CLI's own login and never consult
-	// an API key.
+	// Keyless modes never consult an API key. CLI transports may still need login.
 	Keyless bool `json:"keyless"`
 	// DefaultModel is the id a picker should seed this mode with — the
 	// provider's current top pick, already skipping disabled models. Serving it

@@ -1,10 +1,10 @@
 import { Button } from "@flanksource/clicky-ui/components";
-import { Icon, UiCopy, UiRefresh, UiTrash } from "@flanksource/clicky-ui/data";
+import { Icon, UiCopy, UiTrash } from "@flanksource/clicky-ui/data";
 import { RunningPromptsBadge } from "./RunningPrompts";
 import { PromptWriteAction } from "./PromptWriteModal";
 import type { PromptDetail } from "./promptData";
 
-/** The header toolbar: running-run badge, Duplicate, Delete, Save / Save as…, Refresh. */
+/** The header toolbar: running-run badge, Duplicate, Delete, and Save / Save as…. */
 export function PromptWorkbenchActions({
   detail,
   scratch,
@@ -19,7 +19,6 @@ export function PromptWorkbenchActions({
   onDelete,
   onSave,
   onSaveAs,
-  onRefresh,
 }: {
   detail?: PromptDetail;
   scratch: boolean;
@@ -34,7 +33,6 @@ export function PromptWorkbenchActions({
   onDelete: () => void;
   onSave: () => void;
   onSaveAs: () => void;
-  onRefresh: () => void;
 }) {
   const editable = Boolean(detail) && !scratch;
   return (
@@ -67,10 +65,6 @@ export function PromptWorkbenchActions({
             onClick={detail.writable ? onSave : onSaveAs}
           />
         )}
-      <Button size="sm" variant="outline" onClick={onRefresh}>
-        <Icon icon={UiRefresh} className="size-4" />
-        Refresh
-      </Button>
     </div>
   );
 }

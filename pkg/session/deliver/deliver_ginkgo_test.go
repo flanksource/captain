@@ -4,14 +4,20 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/captain/pkg/session/process"
+	"github.com/flanksource/captain/pkg/session/state"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -25,145 +31,270 @@ const (
 
 var cmuxSurface = &process.Surface{WorkspaceID: "workspace:ws1", SurfaceID: "surface:sf1"}
 
-func claudeEnvironment(socket string) map[string]string {
-	return map[string]string{
-		"CLAUDE_CODE_SESSION_ID": claudeSessionID,
-		EnvMessagingSocket:       socket,
-		EnvMessagingToken:        messagingToken,
+// recordingCmux is a cmux client whose agent messages are recorded and answer err.
+func recordingCmux(calls *[]string, err error) *cmux.Client {
+	client := cmux.NewClient("")
+	client.Runner = func(_ context.Context, _, _ string, _ time.Duration, args ...string) (string, error) {
+		*calls = append(*calls, strings.Join(args, " "))
+		return "", err
 	}
+	return client
 }
 
-var _ = Describe("ChooseChannel", func() {
-	DescribeTable("prefers the agent's native channel over typing into its pane",
-		func(target Target, expected Channel) {
-			Expect(ChooseChannel(target)).To(Equal(expected))
-		},
-		Entry("claude with a messaging socket, in cmux",
-			Target{Source: "claude", SessionID: claudeSessionID, Environment: claudeEnvironment("/tmp/cc.sock"), Surface: cmuxSurface},
-			ChannelClaudeSocket),
-		Entry("codex with a thread id, in cmux",
-			Target{Source: "codex", SessionID: codexThreadID, Environment: map[string]string{"CODEX_THREAD_ID": codexThreadID}, Surface: cmuxSurface},
-			ChannelCodexQueue),
-		Entry("claude without a messaging socket, in cmux",
-			Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface},
-			ChannelCmux),
+var _ = Describe("Deliver to a session running captain-hook", func() {
+	var (
+		store  state.Store
+		socket string
+		self   state.Process
 	)
-
-	DescribeTable("names what is missing when no channel reaches the session",
-		func(target Target, reason string) {
-			_, err := ChooseChannel(target)
-			Expect(err).To(MatchError(ContainSubstring(reason)))
-		},
-		Entry("claude outside cmux without a socket",
-			Target{Source: "claude", SessionID: claudeSessionID},
-			EnvMessagingSocket),
-		Entry("a socket without its token",
-			Target{Source: "claude", SessionID: claudeSessionID, Environment: map[string]string{EnvMessagingSocket: "/tmp/cc.sock"}},
-			EnvMessagingToken),
-		Entry("codex outside cmux without a thread id",
-			Target{Source: "codex"},
-			"CODEX_THREAD_ID"),
-	)
-})
-
-var _ = Describe("ClaudeMessagingEnvironment", func() {
-	const claudePID = 86227
-	owned := func(pid string) map[string]string {
-		env := claudeEnvironment("/tmp/cc-socks-501/" + pid + ".sock")
-		env[EnvClaudePID] = pid
-		return env
-	}
-	spoolForwarder := map[string]string{}
-
-	DescribeTable("takes the environment claude exported to a child it spawned",
-		func(children []map[string]string, expected map[string]string) {
-			Expect(ClaudeMessagingEnvironment(claudePID, children)).To(Equal(expected))
-		},
-		Entry("cmux's inbox-wait helper carries the socket",
-			[]map[string]string{spoolForwarder, owned("86227")}, owned("86227")),
-		Entry("children without a socket carry nothing",
-			[]map[string]string{spoolForwarder}, nil),
-		Entry("a child stamped with an ancestor claude's pid is not this claude's",
-			[]map[string]string{owned("2445")}, nil),
-		Entry("no children", nil, nil),
-	)
-})
-
-var _ = Describe("Deliver", func() {
 	ctx := context.Background()
+	target := Target{Source: "claude", SessionID: claudeSessionID}
 
-	It("authenticates and injects one user message into claude's messaging socket", func() {
-		socket := filepath.Join(shortTempDir(), "cc.sock")
+	BeforeEach(func() {
+		store = state.Store{Dir: filepath.Join(GinkgoT().TempDir(), "session")}
+		socket = filepath.Join(shortTempDir(), "cc.sock")
+		var err error
+		self, err = state.CurrentProcess(os.Getpid())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	hooked := func(mutate func(*state.State)) {
+		_, err := store.Update(claudeSessionID, func(s *state.State) error {
+			s.Provider = "claude"
+			s.Process = &self
+			s.Messaging = &state.Messaging{Socket: socket, Token: messagingToken}
+			mutate(s)
+			return nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	inbox := func() []state.Message {
+		messages, err := store.Messages(claudeSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		return messages
+	}
+	refusedDial := func(context.Context, string) (net.Conn, error) { return nil, os.ErrNotExist }
+
+	It("pushes the framed message over the socket its hooks recorded", func() {
+		hooked(func(*state.State) {})
 		lines := listenLines(socket)
 
-		result, err := Deliverer{}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Environment: claudeEnvironment(socket)}, threadText)
+		result, err := Deliverer{Store: store}.Deliver(ctx, target, threadText)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(Result{Channel: ChannelClaudeSocket, Status: StatusSent}))
+		Expect(result.Channel).To(Equal(ChannelClaudeSocket))
+		Expect(result.Status).To(Equal(StatusSent))
+		Expect(result.Attempts).To(BeEmpty())
+		messages := inbox()
+		Expect(messages).To(HaveLen(1))
+		Expect(messages[0].ID).To(Equal(result.MessageID))
+		Expect(messages[0].Delivery.Channel).To(Equal(ChannelClaudeSocket))
 		Expect(<-lines).To(Equal([]map[string]any{
 			{"type": "auth", "token": messagingToken},
-			{"type": "user", "message": map[string]any{"role": "user", "content": threadText}},
+			{"type": "user", "message": map[string]any{"role": "user", "content": hook.FormatMessages([]state.Message{messages[0]})}},
 		}))
 	})
 
+	It("leaves the message for an armed waiter when the socket refuses the connection", func() {
+		hooked(func(s *state.State) {
+			s.Waiter = &state.Waiter{PID: os.Getpid(), ArmedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+		})
+
+		result, err := Deliverer{Store: store, Dial: refusedDial}.Deliver(ctx, target, threadText)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Channel).To(Equal(ChannelWaiter))
+		Expect(result.Status).To(Equal(StatusQueued))
+		Expect(result.Attempts).To(HaveLen(1))
+		Expect(result.Attempts[0].Channel).To(Equal(ChannelClaudeSocket))
+		Expect(result.Attempts[0].Error).To(ContainSubstring(socket))
+		Expect(inbox()[0].State).To(Equal(state.MessageQueued), "a refused push returns the message to the queue")
+	})
+
+	It("hands the message to the recorded cmux pane, saying why each earlier channel was passed over", func() {
+		hooked(func(s *state.State) { s.Surface = &state.Surface{SurfaceID: "surface-recorded"} })
+		var calls []string
+
+		result, err := Deliverer{Store: store, Dial: refusedDial, Cmux: recordingCmux(&calls, nil)}.Deliver(ctx, target, threadText)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Channel).To(Equal(ChannelCmuxMessage))
+		Expect([]Channel{result.Attempts[0].Channel, result.Attempts[1].Channel}).To(Equal([]Channel{ChannelClaudeSocket, ChannelWaiter}))
+		messages := inbox()
+		Expect(calls).To(Equal([]string{"agent message surface-recorded --from captain -- " + hook.FormatMessages(messages[:1])}),
+			"the framed id lets ingest record that the agent read it")
+		Expect(messages[0].Delivery.Channel).To(Equal(ChannelCmuxMessage), "the inbox must not deliver a second copy")
+	})
+
+	It("leaves the message queued for the next prompt when no channel can push it", func() {
+		hooked(func(s *state.State) { s.Messaging = nil })
+
+		result, err := Deliverer{Store: store}.Deliver(ctx, target, threadText)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Channel).To(Equal(ChannelInbox))
+		Expect(result.Status).To(Equal(StatusQueued))
+		Expect(result.Attempts[0].Error).To(ContainSubstring("CLAUDE_CODE_MESSAGING_SOCKET"))
+		Expect(inbox()[0].State).To(Equal(state.MessageQueued))
+	})
+
+	It("keeps a partial socket write final, without a second copy elsewhere", func() {
+		hooked(func(s *state.State) { s.Surface = &state.Surface{SurfaceID: "surface-recorded"} })
+		conn, peer := net.Pipe()
+		DeferCleanup(peer.Close)
+		var calls []string
+		deliverer := Deliverer{Store: store, Cmux: recordingCmux(&calls, nil), Dial: func(context.Context, string) (net.Conn, error) {
+			return partialSocketWrite{Conn: conn}, nil
+		}}
+
+		_, err := deliverer.Deliver(ctx, target, threadText)
+
+		Expect(err).To(MatchError(io.ErrUnexpectedEOF))
+		Expect(calls).To(BeEmpty())
+		Expect(inbox()[0].State).To(Equal(state.MessageDelivered), "the agent may have it, so it is not requeued")
+	})
+
+	It("reports a message a hook claimed first as delivered by that hook", func() {
+		hooked(func(*state.State) {})
+		queued, err := store.Enqueue(claudeSessionID, state.Message{From: "captain", Text: threadText})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = store.ClaimPending(claudeSessionID, state.ChannelHookContext)
+		Expect(err).NotTo(HaveOccurred())
+		session, err := store.Load(claudeSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		run := delivery{store: store, target: target, session: &session, hooked: true, message: queued}
+
+		done, err := run.send(ChannelClaudeSocket, StatusSent, func() error {
+			Fail("a claimed message must not be pushed again")
+			return nil
+		}, errSocketUnavailable)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeTrue())
+		Expect(run.result.Channel).To(Equal(state.ChannelHookContext))
+		Expect(run.result.Status).To(Equal(StatusDelivered))
+	})
+
 	It("refuses a message longer than claude's line limit before connecting", func() {
-		_, err := Deliverer{}.Deliver(ctx,
-			Target{Source: "claude", SessionID: claudeSessionID, Environment: claudeEnvironment("/nonexistent/cc.sock")},
-			strings.Repeat("x", claudeLineLimit))
+		hooked(func(*state.State) {})
+		_, err := Deliverer{Store: store}.Deliver(ctx, target, strings.Repeat("x", claudeLineLimit))
 		Expect(err).To(MatchError(ContainSubstring("line limit")))
 	})
 
-	It("fails naming the socket when claude is not listening", func() {
-		socket := filepath.Join(shortTempDir(), "gone.sock")
-		_, err := Deliverer{}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Environment: claudeEnvironment(socket)}, threadText)
-		Expect(err).To(MatchError(ContainSubstring(socket)))
+	It("ignores the state of an agent process that has exited", func() {
+		exited := exec.Command("true")
+		Expect(exited.Run()).To(Succeed())
+		hooked(func(s *state.State) { s.Process = &state.Process{PID: exited.Process.Pid, StartedAt: time.Now()} })
+		var calls []string
+
+		result, err := Deliverer{Store: store, Cmux: recordingCmux(&calls, nil)}.Deliver(ctx,
+			Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface}, threadText)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(Result{Channel: ChannelCmuxMessage, Status: StatusQueued}))
+		Expect(inbox()).To(BeEmpty())
+	})
+})
+
+var _ = Describe("Deliver to a session without captain-hook", func() {
+	ctx := context.Background()
+	var store state.Store
+
+	BeforeEach(func() {
+		GinkgoT().Setenv(EnvCodexHome, GinkgoT().TempDir())
+		store = state.Store{Dir: filepath.Join(GinkgoT().TempDir(), "session")}
 	})
 
-	It("queues the message on the codex thread", func() {
+	It("queues the message on the codex thread named by its session id", func() {
+		const codexHome = "/codex/profile"
+		var home string
 		var args []string
-		deliverer := Deliverer{Codex: func(_ context.Context, argv ...string) error {
+		deliverer := Deliverer{Store: store, Codex: func(_ context.Context, envHome string, argv ...string) error {
+			home = envHome
 			args = argv
 			return nil
 		}}
 
-		result, err := deliverer.Deliver(ctx, Target{Source: "codex", SessionID: codexThreadID, Environment: map[string]string{"CODEX_THREAD_ID": codexThreadID}}, threadText)
+		result, err := deliverer.Deliver(ctx, Target{Source: "codex", SessionID: codexThreadID, Environment: map[string]string{EnvCodexHome: codexHome}, Surface: cmuxSurface}, threadText)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(Result{Channel: ChannelCodexQueue, Status: StatusQueued}))
-		Expect(args).To(Equal([]string{"queue", "--thread", codexThreadID, "--message", threadText}))
+		Expect(result).To(Equal(Result{Channel: ChannelCodexQueue, Status: StatusQueued,
+			Attempts: []Attempt{{Channel: ChannelCodexSteer, Error: "no steerable Codex daemon turn"}}}))
+		Expect(home).To(Equal(codexHome))
+		Expect(args).To(Equal([]string{"queue", "--thread", codexThreadID, "--message=" + threadText}))
 	})
 
-	It("pastes into the agent's cmux surface and presses Enter until its session log grows", func() {
-		sessionLog := filepath.Join(GinkgoT().TempDir(), "session.jsonl")
-		Expect(os.WriteFile(sessionLog, []byte("{}\n"), 0o600)).To(Succeed())
-		screen := "> "
-		var sent [][]string
-		client := cmux.NewClient("")
-		client.Runner = func(_ context.Context, _, _ string, _ time.Duration, args ...string) (string, error) {
-			switch args[0] {
-			case "read-screen":
-				return screen, nil
-			case "send":
-				sent = append(sent, args)
-				screen = "> " + args[len(args)-1]
-			case "send-key":
-				sent = append(sent, args)
-				appendLine(sessionLog, `{"type":"user"}`)
-			}
-			return "", nil
-		}
-		target := Target{Source: "claude", SessionID: claudeSessionID, SessionFile: sessionLog, Surface: cmuxSurface}
+	It("falls back to the cmux pane when the codex queue is unavailable", func() {
+		var calls []string
+		deliverer := Deliverer{Store: store, Cmux: recordingCmux(&calls, nil), Codex: func(context.Context, string, ...string) error {
+			return exec.ErrNotFound
+		}}
 
-		result, err := Deliverer{Cmux: client}.Deliver(ctx, target, threadText)
+		result, err := deliverer.Deliver(ctx, Target{Source: "codex", SessionID: codexThreadID, Surface: cmuxSurface}, threadText)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(Result{Channel: ChannelCmux, Status: StatusSent}))
-		Expect(sent).To(Equal([][]string{
-			{"send", "--workspace", cmuxSurface.WorkspaceID, "--surface", cmuxSurface.SurfaceID, "--", threadText},
-			{"send-key", "--workspace", cmuxSurface.WorkspaceID, "--surface", cmuxSurface.SurfaceID, "Enter"},
-		}))
+		Expect(result.Channel).To(Equal(ChannelCmuxMessage))
+		Expect(result.Attempts).To(HaveLen(2))
+		Expect(result.Attempts[0].Channel).To(Equal(ChannelCodexSteer))
+		Expect(result.Attempts[1].Channel).To(Equal(ChannelCodexQueue))
+	})
+
+	It("hands the message to cmux's agent inbox for the surface instead of typing into its prompt", func() {
+		var calls []string
+
+		result, err := Deliverer{Store: store, Cmux: recordingCmux(&calls, nil)}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface}, threadText)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(Result{Channel: ChannelCmuxMessage, Status: StatusQueued}))
+		Expect(calls).To(Equal([]string{"agent message " + cmuxSurface.SurfaceID + " --from " + messageSender + " -- " + threadText}))
+	})
+
+	DescribeTable("reports no channel only when cmux never started",
+		func(cmuxErr error, wantNoChannel bool) {
+			client := cmux.NewClient("")
+			client.Runner = func(context.Context, string, string, time.Duration, ...string) (string, error) {
+				return "", cmuxErr
+			}
+
+			_, err := Deliverer{Store: store, Cmux: client}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface}, threadText)
+
+			Expect(err).To(MatchError(ContainSubstring(cmuxSurface.SurfaceID)))
+			Expect(errors.Is(err, ErrNoChannel)).To(Equal(wantNoChannel))
+		},
+		Entry("cmux binary missing", fmt.Errorf("%w: exec: \"cmux\": executable file not found in $PATH", cmux.ErrNotStarted), true),
+		Entry("cmux ran and failed", errors.New("cmux agent message failed (exit 1): socket closed"), false),
+	)
+
+	It("names the surface when cmux refuses the agent message", func() {
+		var calls []string
+		refusal := errors.New("cmux agent message failed (exit 1): agent messages are off")
+
+		_, err := Deliverer{Store: store, Cmux: recordingCmux(&calls, refusal)}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID, Surface: cmuxSurface}, threadText)
+
+		Expect(err).To(MatchError(And(ContainSubstring(cmuxSurface.SurfaceID), ContainSubstring("agent messages are off"))))
+	})
+
+	It("names what is missing when no channel reaches the session", func() {
+		_, err := Deliverer{Store: store}.Deliver(ctx, Target{Source: "claude", SessionID: claudeSessionID}, threadText)
+		Expect(err).To(And(MatchError(ErrNoChannel), MatchError(ContainSubstring("no captain-hook state"))))
 	})
 })
+
+var _ = Describe("Codex queue rejection", func() {
+	DescribeTable("permits fallback only when the queue rejected the write",
+		func(code int, stderr string, want bool) {
+			Expect(codexQueueRejected(code, stderr)).To(Equal(want))
+		},
+		Entry("CLI without queue support", 2, "error: unrecognized subcommand 'queue'\n\nUsage: codex [COMMAND]", true),
+		Entry("daemon without queue support", 1, "Error: the local app-server daemon does not support thread/queue/add; update or restart the local app-server daemon: failed to queue session message", true),
+		Entry("thread absent from the app server", 1, "Error: failed to queue session message: thread/queue/add failed: failed to read thread: invalid thread-store request: no rollout found for thread id "+codexThreadID+" (code -32603)", true),
+		Entry("server disconnected during send", 1, "Error: failed to queue session message: transport closed", false),
+	)
+})
+
+type partialSocketWrite struct{ net.Conn }
+
+func (partialSocketWrite) Write([]byte) (int, error) { return 1, io.ErrUnexpectedEOF }
 
 // shortTempDir keeps unix socket paths under the 104-byte sun_path limit that
 // a nested GinkgoT().TempDir() on macOS exceeds.
@@ -172,14 +303,6 @@ func shortTempDir() string {
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(os.RemoveAll, dir)
 	return dir
-}
-
-func appendLine(path, line string) {
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	Expect(err).NotTo(HaveOccurred())
-	defer file.Close()
-	_, err = file.WriteString(line + "\n")
-	Expect(err).NotTo(HaveOccurred())
 }
 
 // listenLines accepts one connection on socket and reports the JSON lines it

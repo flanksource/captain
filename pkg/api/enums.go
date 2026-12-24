@@ -210,6 +210,15 @@ func AllPermissionModes() []PermissionMode {
 	}
 }
 
+func permissionModeList() string {
+	modes := AllPermissionModes()
+	out := make([]string, len(modes))
+	for i, mode := range modes {
+		out[i] = string(mode)
+	}
+	return strings.Join(out, ", ")
+}
+
 // Valid reports whether m is a recognised permission mode (including "").
 func (m PermissionMode) Valid() bool {
 	if m == "" {

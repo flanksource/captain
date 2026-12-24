@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -27,6 +28,8 @@ import (
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/session/control"
+	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/commons/logger"
 )
@@ -50,7 +53,7 @@ const (
 const methodCanUseTool = "can_use_tool"
 
 const (
-	defaultModel     = "claude-sonnet-5-5"
+	defaultModel     = "claude-sonnet-5-6"
 	errorOutputLimit = 16 * 1024
 	// initTimeout bounds the initialize handshake (after provisioning). The npm
 	// install / tsx cold start happen synchronously before this window.
@@ -129,6 +132,10 @@ type Provider struct {
 	sessMu    sync.Mutex
 	sessionID string
 
+	// control serves the session's control socket once its id is known, and
+	// gates cfg.OnApproval so another process can answer what the agent asks.
+	control *control.Server
+
 	// sessionSchema is the JSON schema the SDK query() session was initialized
 	// with (nil = text mode). The SDK's outputFormat is a session-level option,
 	// so it is pinned from the first turn and every later turn must match it.
@@ -156,6 +163,8 @@ func New(cfg ai.Config) (*Provider, error) {
 		initDone:   make(chan struct{}),
 		procExited: make(chan struct{}),
 	}
+	provider.control = control.NewServer(provider)
+	provider.cfg.OnApproval = provider.control.Gate(cfg.OnApproval)
 	if cfg.CallerTools != nil {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneHeaders(cfg.CallerTools.Headers)
@@ -295,6 +304,9 @@ func (p *Provider) ExecuteStream(ctx context.Context, req ai.Request) (<-chan ai
 	// structured session, or a differing schema, cannot be honoured).
 	p.sessionSchemaOnce.Do(func() { p.sessionSchema = schema })
 
+	if err := p.control.Preflight(); err != nil {
+		return nil, fmt.Errorf("claude-agent: session control socket: %w", err)
+	}
 	if err := p.prepareCallerTools(req); err != nil {
 		return nil, err
 	}
@@ -346,10 +358,11 @@ func (p *Provider) Close() error {
 	if p.baseCancel != nil {
 		p.baseCancel()
 	}
+	controlErr := p.control.Close()
 	if p.callerToolsRuntime != nil {
-		return p.callerToolsRuntime.Close()
+		return errors.Join(controlErr, p.callerToolsRuntime.Close())
 	}
-	return nil
+	return controlErr
 }
 
 // ensureStarted provisions and supervises the process and waits for the
@@ -506,6 +519,10 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 	if maxBudget == 0 {
 		maxBudget = p.cfg.Budget.Cost
 	}
+	env, err := api.ClaudeRequestTimeoutEnv(req.Budget)
+	if err != nil {
+		return initializeParams{}, err
+	}
 
 	return initializeParams{
 		Cwd:                req.Cwd(),
@@ -524,10 +541,12 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		ApprovalMode:       approvalMode,
 		OutputSchema:       p.sessionSchema,
 		MonitorURL:         monitorHooksURL(req),
+		MonitorEvents:      monitorHookEvents(req),
 		MCPServers:         callerToolServers(p.callerTools),
 		StrictMCPConfig:    req.Permissions.MCP.Disabled,
 		CallerToolUseIDKey: callerToolUseIDKey(p.callerTools),
 		GuardGitCommits:    req.Workflow != nil && len(req.Workflow.Commits) > 0,
+		Env:                env,
 	}, nil
 }
 
@@ -538,7 +557,16 @@ func monitorHooksURL(req ai.Request) string {
 	if !api.MonitorHooksEnabled(req) {
 		return ""
 	}
-	return api.ServeBaseURL()
+	return hook.ServeURL()
+}
+
+// monitorHookEvents are the hook catalog's Claude events the SDK subscribes to
+// alongside monitorHooksURL.
+func monitorHookEvents(req ai.Request) []string {
+	if !api.MonitorHooksEnabled(req) {
+		return nil
+	}
+	return hook.ClaudeNotifyEvents()
 }
 
 func (p *Provider) setInitResult(err error) {

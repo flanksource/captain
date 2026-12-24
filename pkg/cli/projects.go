@@ -12,7 +12,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/claude"
 	"github.com/flanksource/captain/pkg/database"
-	"github.com/timberio/go-datemath"
+	"github.com/flanksource/captain/pkg/timeexpr"
 )
 
 type ProjectsListOptions struct{}
@@ -189,11 +189,11 @@ func parseSince(s string) (time.Time, error) {
 	if bareDurationRe.MatchString(s) {
 		s = "now-" + s
 	}
-	expr, err := datemath.Parse(s)
+	since, err := timeexpr.Evaluate(s, time.Now())
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid since value %q: %w", s, err)
 	}
-	return expr.Time(datemath.WithNow(time.Now())), nil
+	return since, nil
 }
 
 type CleanRow struct {

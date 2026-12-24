@@ -17,6 +17,9 @@ type DefaultCatalogOptions struct {
 	// omitting only Write keeps the database read-only.
 	Read  func(context.Context) (*database.DB, error)
 	Write func(context.Context) (*database.DB, error)
+	// Namespace confines the database's records to those a host keeps in it
+	// (see DBSourceOptions.Namespace); empty is captain's own.
+	Namespace string
 	// Cwd is the absolute repository directory; empty uses the process directory.
 	Cwd string
 	// Config avoids reloading ~/.captain.yaml when the host already loaded it.
@@ -38,7 +41,7 @@ func NewDefaultCatalog(ctx context.Context, options DefaultCatalogOptions) (*Cat
 	}
 	var sources []Source
 	if options.Read != nil || options.Write != nil {
-		source, err := NewDBSource(DBSourceOptions{Read: options.Read, Write: options.Write})
+		source, err := NewDBSource(DBSourceOptions{Read: options.Read, Write: options.Write, Namespace: options.Namespace})
 		if err != nil {
 			return nil, err
 		}

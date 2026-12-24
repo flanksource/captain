@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/flanksource/commons/logger"
 )
 
@@ -29,6 +31,9 @@ var messagesTS string
 //go:embed bash_guard.ts
 var bashGuardTS string
 
+//go:embed query_env.ts
+var queryEnvTS string
+
 //go:embed package.json
 var agentPackageJSON string
 
@@ -37,7 +42,7 @@ var agentPackageJSON string
 // install` have a real working tree. The directory is reused across runs;
 // writeIfChanged avoids spurious rewrites (and the npm reinstall they imply).
 func prepareAgentDir() (string, error) {
-	cacheDir, err := os.UserCacheDir()
+	cacheDir, err := xdg.CacheDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get user cache dir: %w", err)
 	}
@@ -53,6 +58,7 @@ func prepareAgentDir() (string, error) {
 		{"elicitation.ts", elicitationTS},
 		{"messages.ts", messagesTS},
 		{"bash_guard.ts", bashGuardTS},
+		{"query_env.ts", queryEnvTS},
 		{"package.json", agentPackageJSON},
 	}
 	for _, source := range sources {

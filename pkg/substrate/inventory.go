@@ -15,11 +15,49 @@ import (
 type Actor struct {
 	Atespace string `json:"atespace"`
 	Name     string `json:"name"`
+	// UID is new each time an actor of this name is created; Substrate names the actor's external
+	// volumes after it.
+	UID string `json:"uid,omitempty"`
+	// Template is the name of the actor template the actor was created from, in its atespace;
+	// empty when Substrate doesn't say.
+	Template string `json:"template,omitempty"`
 	// State is resuming, running, suspending, suspended, crashed, deleting or reverting;
 	// unspecified when Substrate doesn't say, or the state's number for one this client doesn't know.
 	State string `json:"state"`
 	// Created is when the actor was created; zero when Substrate doesn't say.
 	Created time.Time `json:"created,omitzero"`
+	// Worker, Pool and Node are the worker Substrate placed the actor on, its pool and its node;
+	// empty while the actor has no worker, as when it is suspended or crashed.
+	Worker string `json:"worker,omitempty"`
+	Pool   string `json:"pool,omitempty"`
+	Node   string `json:"node,omitempty"`
+	// Crash is why a crashed actor crashed, as Substrate says; empty otherwise.
+	Crash string `json:"crash,omitempty"`
+	// AssignedNode is the node Substrate assigned the actor to, which it keeps while suspended so
+	// it resumes where its snapshot is.
+	AssignedNode string `json:"assignedNode,omitempty"`
+	// WorkerSelector are the labels of the worker pools the actor may resume on, as PinToNode
+	// sets them; empty when it may resume on any of its template's.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+	// WorkerPod and WorkerNamespace are the Kubernetes pod of the worker the actor runs on, and its
+	// namespace; SandboxRuntime is the sandbox class it runs in, such as gvisor or microvm.
+	WorkerPod       string `json:"workerPod,omitempty"`
+	WorkerNamespace string `json:"workerNamespace,omitempty"`
+	SandboxRuntime  string `json:"sandboxRuntime,omitempty"`
+	// Generation is the snapshot generation the actor was last assigned to a worker from.
+	Generation int `json:"generation,omitempty"`
+	// SourceTag is the snapshot tag the actor was created from; empty when it wasn't.
+	SourceTag string `json:"sourceTag,omitempty"`
+	// Snapshots are the actor's snapshots, oldest first.
+	Snapshots []Snapshot `json:"snapshots,omitempty"`
+}
+
+// Snapshot is one snapshot of an actor: its generation, the node holding it, and whether it was
+// also stored durably, so the actor can resume elsewhere.
+type Snapshot struct {
+	Generation int    `json:"generation"`
+	Locality   string `json:"locality,omitempty"`
+	Durable    bool   `json:"durable,omitempty"`
 }
 
 // Worker is one of substrate's workers, the pods that actors run on. Name is Substrate's name for
@@ -61,15 +99,46 @@ func (c *Client) ListActors(ctx context.Context, atespace string) ([]Actor, erro
 		}
 		actors := make([]Actor, 0, len(page.GetActors()))
 		for _, actor := range page.GetActors() {
-			metadata := actor.GetMetadata()
-			listed := Actor{Atespace: metadata.GetAtespace(), Name: metadata.GetName(), State: stateName(actor.GetStatus().GetState().String(), "ACTOR_STATE_")}
-			if metadata.GetCreateTime() != nil {
-				listed.Created = metadata.GetCreateTime().AsTime()
-			}
-			actors = append(actors, listed)
+			actors = append(actors, actorOf(actor))
 		}
 		return actors, page.GetNextPageToken(), nil
 	})
+}
+
+// GetActor reads the actor of environment id in the client's atespace: its state and the worker
+// it is placed on. An actor that doesn't exist, or no longer does, is a NOT_FOUND error.
+func (c *Client) GetActor(ctx context.Context, id string) (Actor, error) {
+	actor, err := c.control.GetActor(ctx, &ateapipb.GetActorRequest{Actor: &ateapipb.ObjectRef{Atespace: c.options.Atespace, Name: id}})
+	if err != nil {
+		return Actor{}, fmt.Errorf("read the actor of substrate environment %s/%s: %w", c.options.Atespace, id, err)
+	}
+	return actorOf(actor), nil
+}
+
+// actorOf is actor as the client reports it.
+func actorOf(actor *ateapipb.Actor) Actor {
+	metadata, status := actor.GetMetadata(), actor.GetStatus()
+	assignment := status.GetWorkerAssignment()
+	read := Actor{
+		Atespace: metadata.GetAtespace(), Name: metadata.GetName(), UID: metadata.GetUid(), Template: actor.GetActorTemplate().GetName(),
+		WorkerSelector: actor.GetWorkerSelector().GetMatchLabels(),
+		State:          stateName(status.GetState().String(), "ACTOR_STATE_"),
+		Worker:         assignment.GetWorker().GetName(), Pool: assignment.GetWorkerPool(), Node: assignment.GetNodeName(),
+		Crash:        status.GetCrash().GetMessage(),
+		AssignedNode: status.GetAssignedNode(), WorkerPod: assignment.GetWorkerPod(), WorkerNamespace: assignment.GetWorkerNamespace(),
+		SandboxRuntime: assignment.GetSandboxRuntime().GetSandboxClass(), Generation: int(status.GetLastAssignedGeneration()),
+		SourceTag: actor.GetSourceTag().GetName(),
+	}
+	for _, snapshot := range status.GetSnapshots() {
+		read.Snapshots = append(read.Snapshots, Snapshot{
+			Generation: int(snapshot.GetGeneration()), Locality: snapshot.GetLocality(),
+			Durable: snapshot.GetDurableSnapshot().GetState() == ateapipb.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED,
+		})
+	}
+	if metadata.GetCreateTime() != nil {
+		read.Created = metadata.GetCreateTime().AsTime()
+	}
+	return read
 }
 
 // ListWorkers lists the substrate's workers.

@@ -14,9 +14,10 @@ import (
 )
 
 type providerDefaultsRequest struct {
-	Mode   string `json:"mode"`
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
+	MakeDefault bool   `json:"makeDefault"`
+	Mode        string `json:"mode"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort"`
 }
 
 type providerDefaultsResponse struct {
@@ -29,6 +30,12 @@ type providerDefaultsResponse struct {
 
 type defaultProviderRequest struct {
 	Provider string `json:"provider"`
+}
+
+// RegisterProviderConfiguration mounts the local-only credential and defaults APIs for dashboard hosts.
+func RegisterProviderConfiguration(mux *http.ServeMux) {
+	registerProviderTokenHandlers(mux)
+	registerProviderDefaultsHandlers(mux)
 }
 
 func registerProviderDefaultsHandlers(mux *http.ServeMux) {
@@ -65,6 +72,9 @@ func handleProviderDefaults(w http.ResponseWriter, r *http.Request) {
 			Mode: defaults.Mode, Model: defaults.Model, ReasoningEffort: defaults.Effort,
 		}); err != nil {
 			return err
+		}
+		if request.MakeDefault {
+			cfg.AI.DefaultProvider = provider.Name
 		}
 		active = cfg.AI.ActiveProvider() == provider.Name
 		return nil

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/commons/collections"
+	"github.com/invopop/jsonschema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -50,6 +51,18 @@ func (p MatchPatterns) Matches(item string) bool {
 		return true
 	}
 	return collections.MatchItems(item, p...)
+}
+
+// JSONSchema accepts both spellings the decoders take: one pattern string or a
+// list of them.
+func (MatchPatterns) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Description: "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+		OneOf: []*jsonschema.Schema{
+			{Type: "string"},
+			{Type: "array", Items: &jsonschema.Schema{Type: "string"}},
+		},
+	}
 }
 
 func (p *MatchPatterns) UnmarshalJSON(data []byte) error {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/session/deliver"
 	"github.com/flanksource/clicky/rpc"
 )
 
@@ -11,20 +12,9 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	spec.Paths["/api/captain/prompt/names"] = rpc.OpenAPIPath{"get": {
-		Tags: []string{"Prompt runs"}, Summary: "List distinct executed prompt names", OperationID: "listNamedPrompts",
-		Responses: map[string]rpc.OpenAPIResponse{
-			"200": jsonResponse(&rpc.OpenAPISchema{Type: "array", Items: &rpc.OpenAPISchema{
-				Type: "object", Required: []string{"name", "origin", "runId", "sessionId", "queuedAt"},
-				Properties: map[string]*rpc.OpenAPISchema{
-					"name": {Type: "string"}, "origin": {Type: "string"},
-					"runId": {Type: "string", Format: "uuid"}, "sessionId": {Type: "string", Format: "uuid"},
-					"queuedAt": {Type: "string", Format: "date-time"},
-				},
-			}}),
-			"500": {Description: "Database read failed"},
-			"503": {Description: "Selected database context is unavailable"},
-		},
+	spec.Paths["/api/v1/prompt/schema"] = rpc.OpenAPIPath{"get": {
+		Tags: []string{"Prompts"}, Summary: "Prompt authoring schemas and runtime options", OperationID: "getPromptSchema",
+		Responses: map[string]rpc.OpenAPIResponse{"200": jsonResponse(&rpc.OpenAPISchema{Type: "object"})},
 	}}
 	pathParameter := rpc.OpenAPIParameter{
 		Name: "runId", In: "path", Required: true,
@@ -35,7 +25,7 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	}
 	spec.Paths["/api/captain/prompt/runs/{runId}/stream"] = rpc.OpenAPIPath{
 		"get": promptRunOperation("streamPromptRun", "Stream prompt run events", pathParameter, nil, rpc.OpenAPIResponse{
-			Description: "SSE events: run, entry, state, done, and error",
+			Description: "SSE events: run, entry, state, verify, workspace, done, and error",
 			Content: map[string]rpc.OpenAPIMediaType{
 				"text/event-stream": {Schema: &rpc.OpenAPISchema{Type: "string"}},
 			},
@@ -50,6 +40,25 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 	spec.Paths["/api/captain/prompt/runs/{runId}/stop"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("stopPromptRun", "Stop the entire prompt run", pathParameter, nil, jsonResponse(statusSchema())),
 	}
+	spec.Paths["/api/captain/prompt/runs/{runId}/finish"] = rpc.OpenAPIPath{
+		"post": promptRunOperation("finishPromptRun", "End an idle chat run as successful", pathParameter, nil, jsonResponse(statusSchema())),
+	}
+	answer := promptRunOperation("answerPromptRunApproval", "Answer a tool the run is waiting for approval on", pathParameter,
+		approvalAnswerRequestBody(), jsonResponse(statusSchema()))
+	answer.Parameters = append(answer.Parameters, rpc.OpenAPIParameter{Name: "approvalId", In: "path", Required: true, Schema: &rpc.OpenAPISchema{Type: "string"}})
+	spec.Paths["/api/captain/prompt/runs/{runId}/approvals/{approvalId}"] = rpc.OpenAPIPath{"post": answer}
+	spec.Paths["/api/captain/prompt/runs/{runId}/git"] = rpc.OpenAPIPath{
+		"get": promptRunOperation("getPromptRunGit", "What the run changed in its working tree", pathParameter, nil, jsonResponse(&rpc.OpenAPISchema{Type: "object"})),
+	}
+	diff := promptRunOperation("getPromptRunGitDiff", "One patch of the run's changes: a changed path or a commit it made", pathParameter, nil, jsonResponse(&rpc.OpenAPISchema{
+		Type: "object", Required: []string{"diff"},
+		Properties: map[string]*rpc.OpenAPISchema{"diff": {Type: "string"}, "truncated": {Type: "boolean"}},
+	}))
+	for _, name := range []string{"path", "commit"} {
+		diff.Parameters = append(diff.Parameters, rpc.OpenAPIParameter{Name: name, In: "query", Schema: &rpc.OpenAPISchema{Type: "string"}})
+	}
+	diff.Responses["410"] = rpc.OpenAPIResponse{Description: "The run's worktree was removed when it ended"}
+	spec.Paths["/api/captain/prompt/runs/{runId}/git/diff"] = rpc.OpenAPIPath{"get": diff}
 	spec.Paths["/api/captain/prompt/runs/{runId}/permission-mode"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("setPromptRunPermissionMode", "Switch the live prompt run's permission mode", pathParameter,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
@@ -59,35 +68,69 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 }
 
 // addCaptainSessionChatPaths documents SessionHandler's chat routes as a host
-// mounts them at /api/captain/sessions.
+// mounts them at /api/v1/sessions.
 func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	session := rpc.OpenAPIParameter{
 		Name: "id", In: "path", Required: true, Description: "Captain session id or provider session id",
 		Schema: &rpc.OpenAPISchema{Type: "string"},
 	}
-	spec.Paths["/api/captain/sessions/{id}/message"] = rpc.OpenAPIPath{
-		"post": promptRunOperation("messageSession", "Continue a saved or active session", session, chatMessageRequestBody(), jsonResponse(chatMessageResponseSchema())),
+	message := promptRunOperation("messageSession", "Continue a saved or active session", session, chatMessageRequestBody(), jsonResponse(sessionMessageResponseSchema()))
+	view := rpc.OpenAPIParameter{Name: "view", In: "query", Description: "Select the embedded chat session queue.", Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"chat"}}}
+	message.Parameters = append(message.Parameters, view)
+	message.Responses["409"] = worktreeUnavailableResponse()
+	message.Responses["502"] = rpc.OpenAPIResponse{Description: "Live session delivery failed"}
+	spec.Paths["/api/v1/sessions/{id}/message"] = rpc.OpenAPIPath{"post": message}
+	spec.Paths["/api/v1/sessions/{id}/messages"] = rpc.OpenAPIPath{
+		"get": promptRunOperation("listSessionMessages", "List the session's captain inbox with each message's delivery state", session, nil, jsonResponse(sessionMessagesSchema())),
 	}
-	spec.Paths["/api/captain/sessions/{id}/chat"] = rpc.OpenAPIPath{
-		"get": promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema())),
-	}
-	spec.Paths["/api/captain/sessions/{id}/interrupt"] = rpc.OpenAPIPath{
+	metadata := promptRunOperation("putSessionMetadata", "Store a host's JSON metadata on the session under its owner name", session, &rpc.OpenAPIRequestBody{
+		Required: true, Content: map[string]rpc.OpenAPIMediaType{"application/json": {Schema: &rpc.OpenAPISchema{Type: "object"}}},
+	}, rpc.OpenAPIResponse{Description: "Stored"})
+	delete(metadata.Responses, "200")
+	delete(metadata.Responses, "202")
+	metadata.Responses["204"] = rpc.OpenAPIResponse{Description: "Stored"}
+	metadata.Parameters = append(metadata.Parameters, rpc.OpenAPIParameter{
+		Name: "owner", In: "path", Required: true, Description: "Metadata namespace: lowercase letters, digits and dashes, e.g. gavel",
+		Schema: &rpc.OpenAPISchema{Type: "string"},
+	})
+	spec.Paths["/api/v1/sessions/{id}/metadata/{owner}"] = rpc.OpenAPIPath{"put": metadata}
+	state := promptRunOperation("getSessionChat", "Get the session's live chat run in this process", session, nil, jsonResponse(sessionChatSchema()))
+	state.Parameters = append(state.Parameters, view)
+	spec.Paths["/api/v1/sessions/{id}/chat"] = rpc.OpenAPIPath{"get": state}
+	spec.Paths["/api/v1/sessions/{id}/interrupt"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("interruptSessionChat", "Pause the session's live chat turn", session, nil, jsonResponse(statusSchema())),
 	}
-	spec.Paths["/api/captain/sessions/{id}/permission-mode"] = rpc.OpenAPIPath{
+	spec.Paths["/api/v1/sessions/{id}/permission-mode"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("setSessionChatPermissionMode", "Switch the session's live chat permission mode", session,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
 	}
+}
+
+// ProviderConfigurationPaths describes the handlers mounted by RegisterProviderConfiguration.
+func ProviderConfigurationPaths() map[string]rpc.OpenAPIPath {
+	spec := &rpc.OpenAPISpec{}
+	addCaptainProviderTokenPaths(spec)
+	addCaptainProviderDefaultsPaths(spec)
+	return spec.Paths
+}
+
+func providerParameter(token bool) rpc.OpenAPIParameter {
+	var names []any
+	for _, p := range api.Providers() {
+		if token && p.VaultMode() == "" {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return rpc.OpenAPIParameter{Name: "provider", In: "path", Required: true,
+		Schema: &rpc.OpenAPISchema{Type: "string", Enum: names}}
 }
 
 func addCaptainProviderTokenPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(true)
 	tokenSchema := &rpc.OpenAPISchema{Type: "string", Format: "password", Extensions: map[string]any{"writeOnly": true}}
 	request := func(required bool) *rpc.OpenAPIRequestBody {
 		schema := &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{"token": tokenSchema}}
@@ -129,21 +172,18 @@ func addCaptainProviderDefaultsPaths(spec *rpc.OpenAPISpec) {
 	if spec.Paths == nil {
 		spec.Paths = map[string]rpc.OpenAPIPath{}
 	}
-	provider := rpc.OpenAPIParameter{
-		Name: "provider", In: "path", Required: true,
-		Schema: &rpc.OpenAPISchema{Type: "string", Enum: []any{"anthropic", "openai", "gemini", "deepseek", "jev"}},
-	}
+	provider := providerParameter(false)
 	stringField := func() *rpc.OpenAPISchema { return &rpc.OpenAPISchema{Type: "string"} }
 	defaultsRequest := &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
 		"application/json": {Schema: &rpc.OpenAPISchema{
-			Type: "object", Required: []string{"agent", "model", "effort"},
-			Properties: map[string]*rpc.OpenAPISchema{"agent": stringField(), "model": stringField(), "effort": stringField()},
+			Type: "object", Required: []string{"mode", "model", "effort"},
+			Properties: map[string]*rpc.OpenAPISchema{"mode": stringField(), "model": stringField(), "effort": stringField(), "makeDefault": {Type: "boolean"}},
 		}},
 	}}
 	defaultsResponse := &rpc.OpenAPISchema{
-		Type: "object", Required: []string{"provider", "agent", "model", "effort", "active"},
+		Type: "object", Required: []string{"provider", "mode", "model", "effort", "active"},
 		Properties: map[string]*rpc.OpenAPISchema{
-			"provider": stringField(), "agent": stringField(), "model": stringField(),
+			"provider": stringField(), "mode": stringField(), "model": stringField(),
 			"effort": stringField(), "active": {Type: "boolean"},
 		},
 	}
@@ -265,6 +305,19 @@ func chatMessageRequestBody() *rpc.OpenAPIRequestBody {
 	}}
 }
 
+// approvalAnswerRequestBody is a RunApprovalAnswer.
+func approvalAnswerRequestBody() *rpc.OpenAPIRequestBody {
+	return &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
+		"application/json": {Schema: &rpc.OpenAPISchema{
+			Type: "object", Required: []string{"approved"},
+			Properties: map[string]*rpc.OpenAPISchema{
+				"approved": {Type: "boolean"}, "reason": {Type: "string"}, "updatedInput": {Type: "object"},
+				"interrupt": {Type: "boolean"}, "scope": {Type: "string"}, "grants": {Type: "object"},
+			},
+		}},
+	}}
+}
+
 // permissionModeRequestBody is a ChatPermissionModeRequest.
 func permissionModeRequestBody() *rpc.OpenAPIRequestBody {
 	return &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
@@ -291,7 +344,13 @@ func sessionChatSchema() *rpc.OpenAPISchema {
 		Type: "object", Required: []string{"runId", "capabilities", "state"},
 		Properties: map[string]*rpc.OpenAPISchema{
 			"runId": {Type: "string"}, "capabilities": chatCapabilitiesSchema(),
-			"state":           {Type: "object", Description: "ChatStateFrame: the live chat's state frame"},
+			"state": {Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+				"status": {Type: "string"}, "turnId": {Type: "string"}, "revision": {Type: "string"}, "error": {Type: "string"},
+				"unresolved": {Type: "array", Description: "Message IDs awaiting confirmation of provider receipt. These are excluded from automatic retries.", Items: &rpc.OpenAPISchema{Type: "string"}},
+				"queued": {Type: "array", Items: &rpc.OpenAPISchema{Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+					"messageId": {Type: "string"}, "text": {Type: "string"}, "expiresAt": {Type: "string", Format: "date-time"},
+				}}},
+			}},
 			"permissionMode":  permissionModeSchema(),
 			"permissionModes": {Type: "array", Items: permissionModeSchema()},
 		},
@@ -300,12 +359,53 @@ func sessionChatSchema() *rpc.OpenAPISchema {
 
 func chatMessageRequestSchema() *rpc.OpenAPISchema {
 	return &rpc.OpenAPISchema{
-		Type: "object", Required: []string{"text"},
+		Type: "object", Description: "Supply text for new messages. Steer and cancel reference an existing queued message by messageId.",
 		Properties: map[string]*rpc.OpenAPISchema{
 			"text": {Type: "string"}, "messageId": {Type: "string"},
-			"model": {Type: "string"}, "mode": {Type: "string"},
-			"permissionMode": permissionModeSchema(),
+			"delivery":       {Type: "string", Enum: []any{"queue", "steer", "cancel"}, Description: "Omit to steer a running turn when available and otherwise queue the follow-up."},
+			"expectedTurnId": {Type: "string", Description: "Required for explicit steering. Automatic delivery queues if this turn has ended."},
+			"expiresAt":      {Type: "string", Format: "date-time"},
+			"model":          {Type: "string", Description: liveSettingDescription("model")}, "mode": {Type: "string"},
+			"permissionMode": liveSettingSchema(permissionModeSchema(), "permission mode"),
+			"worktree":       worktreeRecoverySchema(),
 		},
+	}
+}
+
+// liveSettingDescription documents a setting no live delivery channel can
+// switch.
+func liveSettingDescription(setting string) string {
+	return "Applied to a resumed or attached chat run. A message delivered to a live external process runs under that process's current " +
+		setting + "; naming any other " + setting + " is refused with a 409 before anything is sent"
+}
+
+func liveSettingSchema(schema *rpc.OpenAPISchema, setting string) *rpc.OpenAPISchema {
+	schema.Description = liveSettingDescription(setting)
+	return schema
+}
+
+func worktreeRecoverySchema() *rpc.OpenAPISchema {
+	return &rpc.OpenAPISchema{Type: "string", Enum: []any{string(WorktreeRecoveryNew), string(WorktreeRecoveryHead)}}
+}
+
+// worktreeUnavailableResponse is the 409 a resume answers when its worktree and
+// branch are both gone: the refusal and the WorktreeUnavailable offer.
+func worktreeUnavailableResponse() rpc.OpenAPIResponse {
+	return rpc.OpenAPIResponse{
+		Description: "Session state conflict. Most conflicts (run not ready for a message, run terminal, ambiguous session id) answer text/plain; a resume whose worktree and branch are gone answers JSON carrying the recoveries it may retry with",
+		Content: map[string]rpc.OpenAPIMediaType{"text/plain": {Schema: &rpc.OpenAPISchema{Type: "string"}}, "application/json": {Schema: &rpc.OpenAPISchema{
+			Type: "object", Required: []string{"error"},
+			Properties: map[string]*rpc.OpenAPISchema{
+				"error": {Type: "string"},
+				"worktree": {
+					Type: "object", Required: []string{"path", "branch", "recoveries"},
+					Properties: map[string]*rpc.OpenAPISchema{
+						"path": {Type: "string"}, "branch": {Type: "string"}, "head": {Type: "string"},
+						"recoveries": {Type: "array", Items: worktreeRecoverySchema()},
+					},
+				},
+			},
+		}}},
 	}
 }
 
@@ -322,9 +422,49 @@ func chatMessageResponseSchema() *rpc.OpenAPISchema {
 		Type: "object", Required: []string{"runId", "messageId", "status", "capabilities"},
 		Properties: map[string]*rpc.OpenAPISchema{
 			"runId": {Type: "string"}, "messageId": {Type: "string"},
-			"status":       {Type: "string", Enum: []any{"steered", "queued", "started"}},
+			"status":       {Type: "string", Enum: []any{"steered", "queued", "started", "cancelled"}},
 			"capabilities": chatCapabilitiesSchema(),
 		},
+	}
+}
+
+func sessionMessageResponseSchema() *rpc.OpenAPISchema {
+	return &rpc.OpenAPISchema{OneOf: []*rpc.OpenAPISchema{
+		chatMessageResponseSchema(),
+		{
+			Type: "object", Required: []string{"channel", "messageId", "status", "capabilities"},
+			Properties: map[string]*rpc.OpenAPISchema{
+				"channel":      {Type: "string", Enum: []any{string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage), string(deliver.ChannelInbox), string(deliver.ChannelHookContext), string(deliver.ChannelAmpThread)}},
+				"messageId":    {Type: "string"},
+				"status":       {Type: "string", Enum: []any{string(deliver.StatusSent), string(deliver.StatusDelivered), string(deliver.StatusQueued)}},
+				"capabilities": chatCapabilitiesSchema(),
+			},
+		},
+	}}
+}
+
+func sessionMessagesSchema() *rpc.OpenAPISchema {
+	channels := []any{string(deliver.ChannelClaudeSocket), string(deliver.ChannelWaiter), string(deliver.ChannelHookContext),
+		string(deliver.ChannelControl), string(deliver.ChannelCodexSteer), string(deliver.ChannelCodexQueue), string(deliver.ChannelCmuxMessage)}
+	message := &rpc.OpenAPISchema{
+		Type: "object", Required: []string{"id", "from", "text", "createdAt", "state"},
+		Properties: map[string]*rpc.OpenAPISchema{
+			"id":        {Type: "string"},
+			"from":      {Type: "string"},
+			"text":      {Type: "string"},
+			"replyTo":   {Type: "string"},
+			"createdAt": {Type: "string", Format: "date-time"},
+			"state":     {Type: "string", Enum: []any{"queued", "delivered", "read"}},
+			"delivery": {Type: "object", Properties: map[string]*rpc.OpenAPISchema{
+				"channel": {Type: "string", Enum: channels},
+				"at":      {Type: "string", Format: "date-time"},
+			}},
+			"readAt": {Type: "string", Format: "date-time"},
+		},
+	}
+	return &rpc.OpenAPISchema{
+		Type: "object", Required: []string{"messages"},
+		Properties: map[string]*rpc.OpenAPISchema{"messages": {Type: "array", Items: message}},
 	}
 }
 
@@ -350,12 +490,13 @@ func promptRunSnapshotSchema() *rpc.OpenAPISchema {
 	return &rpc.OpenAPISchema{
 		Type: "object", Required: []string{"run", "entries", "done"},
 		Properties: map[string]*rpc.OpenAPISchema{
-			"run":     {Type: "object"},
-			"entries": {Type: "array", Items: &rpc.OpenAPISchema{Type: "object"}},
-			"state":   {Type: "object", Nullable: true},
-			"done":    {Type: "boolean"},
-			"summary": {Type: "object", Nullable: true},
-			"error":   {Type: "string"},
+			"run":       {Type: "object"},
+			"entries":   {Type: "array", Items: &rpc.OpenAPISchema{Type: "object"}},
+			"workspace": {Type: "object", Nullable: true},
+			"state":     {Type: "object", Nullable: true},
+			"done":      {Type: "boolean"},
+			"summary":   {Type: "object", Nullable: true},
+			"error":     {Type: "string"},
 		},
 	}
 }

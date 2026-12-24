@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/flanksource/commons/logger"
 )
 
@@ -180,7 +182,7 @@ func parsePrice(s string) float64 {
 }
 
 func getCachePath() (string, error) {
-	cacheDir, err := os.UserCacheDir()
+	cacheDir, err := xdg.CacheDir()
 	if err != nil {
 		return "", err
 	}

@@ -39,7 +39,7 @@ describe("fetchWhoamiCatalog", () => {
     await expect(fetchWhoamiCatalog()).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       WHOAMI_CATALOG_URL,
-      expect.objectContaining({ method: "POST", body: "{}" }),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 

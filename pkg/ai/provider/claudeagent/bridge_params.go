@@ -14,7 +14,8 @@ import (
 // subagent tool notifications. Version 4 made the git add/commit guard
 // conditional on initialize's guardGitCommits. Version 5 stamps each prompt's
 // uuid and reports the prompts a result consumed (user_message_uuids).
-const bridgeProtocolVersion = 5
+// Version 6 starts Claude Code with initialize's env on top of the bridge's.
+const bridgeProtocolVersion = 6
 
 // initializeReply is agent.ts's answer to initialize.
 type initializeReply struct {
@@ -47,15 +48,17 @@ type initializeParams struct {
 	// AdditionalDirs are paths outside Cwd the SDK's own tools may reach. Without
 	// them a run in a worktree raises a permission request for every read of its
 	// parent checkout, and a headless run has nobody to answer one.
-	AdditionalDirs     []string                    `json:"additionalDirectories,omitempty"`
-	MaxTurns           int                         `json:"maxTurns,omitempty"`
-	MaxBudgetUsd       float64                     `json:"maxBudgetUsd,omitempty"`
-	PermissionMode     string                      `json:"permissionMode,omitempty"`
-	Sandbox            map[string]any              `json:"sandbox,omitempty"`
-	Resume             string                      `json:"resume,omitempty"`
-	ApprovalMode       string                      `json:"approvalMode,omitempty"`
-	OutputSchema       json.RawMessage             `json:"outputSchema,omitempty"`
-	MonitorURL         string                      `json:"monitorUrl,omitempty"`
+	AdditionalDirs []string        `json:"additionalDirectories,omitempty"`
+	MaxTurns       int             `json:"maxTurns,omitempty"`
+	MaxBudgetUsd   float64         `json:"maxBudgetUsd,omitempty"`
+	PermissionMode string          `json:"permissionMode,omitempty"`
+	Sandbox        map[string]any  `json:"sandbox,omitempty"`
+	Resume         string          `json:"resume,omitempty"`
+	ApprovalMode   string          `json:"approvalMode,omitempty"`
+	OutputSchema   json.RawMessage `json:"outputSchema,omitempty"`
+	MonitorURL     string          `json:"monitorUrl,omitempty"`
+	// MonitorEvents are the hook catalog's Claude events, set with MonitorURL.
+	MonitorEvents      []string                    `json:"monitorEvents,omitempty"`
 	MCPServers         map[string]callerToolServer `json:"mcpServers,omitempty"`
 	CallerToolUseIDKey string                      `json:"callerToolUseIDKey,omitempty"`
 	// StrictMCPConfig limits the SDK to MCPServers. Without it every ambient
@@ -66,4 +69,7 @@ type initializeParams struct {
 	// is also the declaration a host owning commits (promptrun CallerOwnsCommits)
 	// keeps on the request. Otherwise git falls through to the permission rules.
 	GuardGitCommits bool `json:"guardGitCommits"`
+	// Env holds variables Claude Code starts with on top of the bridge's own
+	// environment: API_TIMEOUT_MS from budget.requestTimeout.
+	Env map[string]string `json:"env,omitempty"`
 }

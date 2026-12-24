@@ -186,6 +186,23 @@ var _ = Describe("PromptRun", func() {
 		Expect(string(raw)).To(ContainSubstring(`"promptRunMetadata":{"specTrace":[{"name":"request"}]}`))
 	})
 
+	It("lists where a whole run's environment ran among the session's events", func() {
+		started := queued.Add(time.Second)
+		ranElsewhere := run
+		ranElsewhere.StartedAt = &started
+		ranElsewhere.Metadata = map[string]any{"sandbox": map[string]any{
+			"kind": "substrate", "backend": "remote-substrate", "environment": "captain-run-1", "worker": "worker-a",
+		}}
+
+		result, failures := load.Load(context.Background(), load.PromptRun(ranElsewhere))
+
+		Expect(failures).To(BeEmpty())
+		Expect(result.Session.Events).To(ContainElement(session.Event{
+			Type: "sandbox", Scope: "prompt_run", Timestamp: &started, UUID: run.RunID,
+			Data: map[string]any{"kind": "substrate", "backend": "remote-substrate", "environment": "captain-run-1", "worker": "worker-a"},
+		}))
+	})
+
 	It("omits prompt-run metadata the run never recorded", func() {
 		bare := run
 		bare.Metadata = map[string]any{}

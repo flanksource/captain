@@ -6,6 +6,7 @@ import {
   type MutableRefObject,
 } from "react";
 import type {
+  SessionPendingTool,
   SessionUIMessage,
   SpecPermissionMode,
 } from "@flanksource/clicky-ui/ai";
@@ -72,9 +73,10 @@ export interface ChatQueuedMessage {
 }
 
 export interface ChatMessageResponse {
-  runId: string;
+  runId?: string;
+  channel?: "captain-control" | "codex-steer" | "claude-socket" | "codex-queue" | "cmux-message" | "waiter" | "captain-inbox" | "hook-context" | "amp-thread";
   messageId: string;
-  status: "steered" | "queued" | "started";
+  status: "steered" | "queued" | "started" | "sent" | "delivered" | "cancelled";
   capabilities: ChatCapabilities;
 }
 
@@ -93,6 +95,26 @@ export interface ChatStateFrame {
 
 export interface PromptRunFrame extends PromptRunHandle {
   sessionId?: string;
+  name?: string;
+  prompt?: string;
+  startedAt?: string;
+}
+
+/** Where the run works; sent only by a server that tracks git (`prompt run --ui`). */
+export interface RunWorkspaceFrame {
+  directory?: string;
+  branch?: string;
+  base?: string;
+  baseBranch?: string;
+  worktree?: { path: string; kept: boolean };
+  gitUnavailable?: string;
+  sandbox?: string;
+}
+
+/** A tool waiting for an answer; sent only under `prompt run --ui`. */
+export interface RunApprovalFrame {
+  id: string;
+  request: NonNullable<SessionPendingTool["request"]>;
 }
 
 /** Terminal payload delivered on the SSE `done` or `error` event. */
@@ -125,6 +147,8 @@ export interface PromptRunStreamState {
   run?: PromptRunFrame;
   chatState?: ChatStateFrame;
   verify: VerifyFrame | null;
+  workspace?: RunWorkspaceFrame;
+  approvals?: RunApprovalFrame[];
 }
 
 const PROMPT_RUN_BASE = "/api/captain/prompt/runs";
@@ -137,6 +161,8 @@ type PromptRunStreamAction =
   | { type: "reset"; runID?: string }
   | { type: "message"; messages: SessionUIMessage[] }
   | { type: "run"; run: PromptRunFrame }
+  | { type: "workspace"; workspace: RunWorkspaceFrame }
+  | { type: "approvals"; approvals: RunApprovalFrame[] }
   | {
       type: "chat-state";
       chatState: ChatStateFrame;
@@ -171,9 +197,15 @@ function streamReducer(
         run: undefined,
         chatState: undefined,
         verify: null,
+        workspace: undefined,
+        approvals: undefined,
       };
     case "run":
       return { ...state, run: action.run };
+    case "workspace":
+      return { ...state, workspace: action.workspace };
+    case "approvals":
+      return { ...state, approvals: action.approvals };
     case "verify":
       return { ...state, verify: action.verify };
     case "verify-error":
@@ -269,6 +301,16 @@ export function usePromptRunStream(
       if (run) update({ type: "run", run });
       return;
     }
+    if (event === "workspace") {
+      const workspace = parse<RunWorkspaceFrame>(data);
+      if (workspace) update({ type: "workspace", workspace });
+      return;
+    }
+    if (event === "approvals") {
+      const approvals = parse<RunApprovalFrame[]>(data);
+      if (approvals) update({ type: "approvals", approvals });
+      return;
+    }
     if (event === "state") {
       const chatState = parse<ChatStateFrame>(data);
       if (!chatState) return;
@@ -331,7 +373,7 @@ export function usePromptRunStream(
 
   useEventSource(url, {
     enabled: Boolean(url) && !state.done,
-    events: ["run", "entry", "state", "done", "error", "verify"],
+    events: ["run", "entry", "state", "done", "error", "verify", "workspace", "approvals"],
     onEvent,
     onError,
   });
@@ -344,6 +386,8 @@ export function usePromptRunStream(
     run: state.run,
     chatState: state.chatState,
     verify: state.verify,
+    ...(state.workspace ? { workspace: state.workspace } : {}),
+    ...(state.approvals ? { approvals: state.approvals } : {}),
   };
 }
 

@@ -62,7 +62,7 @@ type OverviewProjectionStore interface {
 // branches, so a run suspended on an approval reported none whenever either of
 // the other two served the request.
 func SessionRequests(ctx context.Context, db RequestStore, sessionID uuid.UUID) ([]session.Request, error) {
-	rows, err := db.ListTurnRequests(ctx, database.TurnRequestFilter{SessionID: sessionID})
+	rows, err := db.ListTurnRequests(ctx, database.TurnRequestFilter{SessionID: sessionID, ExcludePrompts: true})
 	if err != nil {
 		return nil, err
 	}

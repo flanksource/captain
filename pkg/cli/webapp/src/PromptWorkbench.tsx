@@ -33,7 +33,7 @@ import {
 } from "./PromptWriteModal";
 import { PromptDeleteDialog } from "./PromptDeleteDialog";
 import { PromptWorkbenchActions } from "./PromptWorkbenchActions";
-import { PromptHeader, PromptSidebar } from "./PromptSidebar";
+import { PromptHeader, PromptPicker } from "./PromptPicker";
 import { PromptDetailPane, type DetailTab } from "./PromptDetailPane";
 import { PromptCatalogView } from "./PromptCatalogView";
 import { ExecutedPromptView } from "./ExecutedPromptView";
@@ -45,6 +45,7 @@ import {
 } from "./promptNames";
 import {
   SCRATCH_PROMPT,
+  SCRATCH_PROMPT_ID,
   anyPromptDirty,
   isPromptDirty,
   isScratchPrompt,
@@ -249,6 +250,12 @@ function usePromptWorkbenchView({
     if (activePromptId && !executedName) await detailQuery.refetch();
   }
 
+  function selectPrompt(id: string) {
+    setQuery("");
+    setTab("runner");
+    onNavigate(id === SCRATCH_PROMPT_ID ? "/prompts" : `/prompts/${encodeURIComponent(id)}`);
+  }
+
   function selectRun(id: string | undefined) {
     dispatchDetailState({ type: "run-notice", detail });
     dispatchDetailState({ type: "active-batch", detail, value: undefined });
@@ -392,6 +399,22 @@ function usePromptWorkbenchView({
     }
   }
 
+  const promptPicker = (
+    <PromptPicker
+      source={source}
+      onSourceChange={setSource}
+      onQueryChange={setQuery}
+      prompts={prompts}
+      executedPrompts={visibleNamedPrompts}
+      selected={selected}
+      loading={listQuery.isLoading || namedQuery.isLoading || operationsLoading}
+      error={listQuery.error ?? namedQuery.error ?? operationsError}
+      onSelect={selectPrompt}
+      onRefresh={() => void refreshAll()}
+      onCreate={promptOps.create ? () => setWriteMode("create") : undefined}
+    />
+  );
+
   return (
     <>
       <AppShell
@@ -401,21 +424,6 @@ function usePromptWorkbenchView({
         collapsedStorageKey={CAPTAIN_SIDEBAR_COLLAPSE_KEY}
         actions={actions}
         search={search}
-        bodySidebar={
-          <PromptSidebar
-            source={source}
-            onSourceChange={setSource}
-            onQueryChange={setQuery}
-            prompts={prompts}
-            executedPrompts={visibleNamedPrompts}
-            selected={selected}
-            loading={listQuery.isLoading || namedQuery.isLoading || operationsLoading}
-            error={listQuery.error ?? namedQuery.error ?? operationsError}
-            onSelect={(id) => onNavigate(`/prompts/${encodeURIComponent(id)}`)}
-            onRefresh={() => void refreshAll()}
-            onCreate={() => setWriteMode("create")}
-          />
-        }
         bodyHeader={
           <PromptHeader
             prompt={selected}
@@ -439,29 +447,31 @@ function usePromptWorkbenchView({
             onDelete={() => setDeleteOpen(true)}
             onSave={() => void saveDraft()}
             onSaveAs={() => setWriteMode("save-as")}
-            onRefresh={() => void refreshAll()}
           />
         )}
-        bodySplit={30}
         contentClassName="p-0 overflow-hidden"
       >
         {executedName ? (
-          <ExecutedPromptView
-            name={executedName}
-            prompt={selectedNamedPrompt}
-            loading={namedQuery.isLoading}
-            error={namedQuery.error}
-          />
+          <div className="h-full overflow-auto">
+            <div className="p-density-4">{promptPicker}</div>
+            <ExecutedPromptView
+              name={executedName}
+              prompt={selectedNamedPrompt}
+              loading={namedQuery.isLoading}
+              error={namedQuery.error}
+            />
+          </div>
         ) : (
         <PromptDetailPane
           detail={detail}
           hasSelection={hasSelection}
+          promptPicker={promptPicker}
           emptyState={
             <PromptCatalogView
               prompts={prompts}
               loading={listQuery.isLoading || operationsLoading}
               error={listQuery.error ?? operationsError}
-              onSelect={(id) => onNavigate(`/prompts/${encodeURIComponent(id)}`)}
+              onSelect={selectPrompt}
             />
           }
           loading={Boolean(activePromptId && detailQuery.isLoading)}

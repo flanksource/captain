@@ -167,11 +167,11 @@ Hello {{name}}
 	for _, layer := range rendered.Resolution.Trace {
 		sources = append(sources, layer.Source)
 	}
-	if !reflect.DeepEqual(sources, []api.SpecLayerSource{api.SpecLayerSourcePrompt, api.SpecLayerSourceRequest}) {
-		t.Fatalf("trace sources = %v, want [prompt request]", sources)
+	if !reflect.DeepEqual(sources, []api.SpecLayerSource{api.SpecLayerSourcePrompt, api.SpecLayerSourceRequest, api.SpecLayerSourceRequest}) {
+		t.Fatalf("trace sources = %v, want [prompt request request]", sources)
 	}
-	if rendered.Resolution.Trace[0].Name != created.RelPath || rendered.Resolution.Trace[1].Name != "render request" {
-		t.Fatalf("trace names = %q %q, want the prompt path and the render request", rendered.Resolution.Trace[0].Name, rendered.Resolution.Trace[1].Name)
+	if rendered.Resolution.Trace[0].Name != created.RelPath || rendered.Resolution.Trace[1].Name != "render request" || rendered.Resolution.Trace[2].Name != requestVariablesLayer {
+		t.Fatalf("trace names = %q %q %q, want the prompt path, the render request and its variables", rendered.Resolution.Trace[0].Name, rendered.Resolution.Trace[1].Name, rendered.Resolution.Trace[2].Name)
 	}
 	if !reflect.DeepEqual(rendered.Resolution.Spec, rendered.Input) {
 		t.Fatalf("resolution spec = %+v, want the final input after defaults", rendered.Resolution.Spec)

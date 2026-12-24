@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/timeexpr"
 	"github.com/google/uuid"
-	"github.com/timberio/go-datemath"
 )
 
 // RuleMatch selects requests by host dimensions and resolved model identity.
@@ -96,13 +96,14 @@ func cleanList(values []string) []string {
 }
 
 // WindowStart is where a budget window that ends at now starts: raw is datemath relative to now,
-// such as now/M or now-30d, evaluated in UTC. An absolute or future start is refused.
+// such as now/M or now-30d, evaluated in UTC with weeks from Monday. An absolute or future start is
+// refused.
 func WindowStart(raw string, now time.Time) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "now") {
 		return time.Time{}, fmt.Errorf("budget window %q must be relative to now", raw)
 	}
-	start, err := datemath.ParseAndEvaluate(raw, datemath.WithNow(now.UTC()), datemath.WithLocation(time.UTC))
+	start, err := timeexpr.Evaluate(raw, now.UTC())
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid budget window %q: %w", raw, err)
 	}

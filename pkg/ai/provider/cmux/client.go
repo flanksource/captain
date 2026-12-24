@@ -3,6 +3,7 @@ package cmux
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -15,8 +16,25 @@ import (
 
 const defaultCommandTimeout = 30 * time.Second
 
+// maxEchoedArgLen caps how much of one argument a failed-command error echoes, so
+// a pasted payload doesn't bury cmux's own stderr at the end of the message.
+const maxEchoedArgLen = 120
+
+// promptBusyMarker is the phrase cmux uses when it refuses a send because the
+// agent composer already holds unsent text.
+const promptBusyMarker = "holds text someone is typing"
+
+// ErrPromptBusy reports that cmux refused a send because the agent's prompt holds
+// unsent text. Retrying cannot help until someone clears or submits that text.
+var ErrPromptBusy = errors.New("agent prompt holds unsent text; clear or submit it, then retry")
+
+// ErrNotStarted reports that the cmux CLI never started (missing binary, start
+// failure), so cmux received nothing.
+var ErrNotStarted = errors.New("cmux command did not start")
+
 // Runner executes the cmux CLI. Tests inject this to assert command arguments
-// without requiring a live cmux.app instance.
+// without requiring a live cmux.app instance. A prompt refusal wraps ErrPromptBusy,
+// and a command that never started wraps ErrNotStarted.
 type Runner func(ctx context.Context, cwd, binary string, timeout time.Duration, args ...string) (stdout string, err error)
 
 type Client struct {
@@ -239,6 +257,20 @@ func (c *Client) SendSurface(ctx context.Context, workspaceRef, surfaceRef, text
 	return err
 }
 
+// AgentMessage hands text to cmux's inbox for the agent on surfaceRef. cmux
+// delivers it through that agent's hooks rather than typing into its terminal,
+// so it never lands in a half-typed prompt.
+func (c *Client) AgentMessage(ctx context.Context, surfaceRef, from, text string) error {
+	if strings.TrimSpace(surfaceRef) == "" {
+		return fmt.Errorf("surface reference is required")
+	}
+	if strings.TrimSpace(from) == "" {
+		return fmt.Errorf("sender name is required")
+	}
+	_, err := c.run(ctx, "", "agent", "message", surfaceRef, "--from", from, "--", text)
+	return err
+}
+
 func (c *Client) SendKeySurface(ctx context.Context, workspaceRef, surfaceRef, key string) error {
 	if strings.TrimSpace(workspaceRef) == "" {
 		return fmt.Errorf("workspace reference is required")
@@ -396,10 +428,27 @@ func defaultRunner(_ context.Context, cwd, binary string, timeout time.Duration,
 		if msg == "" {
 			msg = strings.TrimSpace(result.Stdout)
 		}
+		promptBusy := len(args) > 0 && args[0] == "send" && strings.Contains(msg, promptBusyMarker)
 		if msg == "" && result.Error != nil {
 			msg = result.Error.Error()
 		}
-		return result.Stdout, fmt.Errorf("%s %s failed (exit %d): %s", binary, strings.Join(args, " "), result.ExitCode, msg)
+		echoed := make([]string, len(args))
+		for i, arg := range args {
+			echoed[i] = arg
+			if len(arg) > maxEchoedArgLen {
+				echoed[i] = fmt.Sprintf("<%d bytes>", len(arg))
+			}
+		}
+		err := fmt.Errorf("%s %s failed (exit %d): %s", binary, strings.Join(echoed, " "), result.ExitCode, msg)
+		if promptBusy {
+			err = fmt.Errorf("%w: %w", ErrPromptBusy, err)
+		}
+		// clicky runs the command through a shell: no PID means the shell never
+		// started, and 126/127 are its "not executable"/"not found" exits.
+		if result.PID == 0 || result.ExitCode == 126 || result.ExitCode == 127 {
+			err = fmt.Errorf("%w: %w", ErrNotStarted, err)
+		}
+		return result.Stdout, err
 	}
 	return result.Stdout, nil
 }

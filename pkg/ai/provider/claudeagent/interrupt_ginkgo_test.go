@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/session/control"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -19,6 +20,8 @@ var _ = Describe("Claude Agent interruption", func() {
 		}
 		turn.interrupting.Store(true)
 		provider := &Provider{model: testModel}
+		provider.control = control.NewServer(provider)
+		DeferCleanup(provider.control.Close)
 		provider.setActive(turn)
 
 		provider.onNotification(notifyTurnDone, json.RawMessage(`{

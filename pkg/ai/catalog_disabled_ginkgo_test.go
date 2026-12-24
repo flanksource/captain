@@ -1,8 +1,6 @@
 package ai
 
 import (
-	"time"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -86,19 +84,14 @@ var _ = Describe("catalog opt-out filtering", func() {
 		Expect(efforts()).NotTo(ContainElement(api.EffortHigh))
 	})
 
-	// No registry row carries a defaultEffort today, so the degradation is only
-	// reachable through the live probe. Assert on the helper both projections
-	// share rather than on a catalog row that cannot exercise it.
-	It("degrades a default effort that the user disabled", func() {
+	It("shows the lower middle tier when Savant's default is disabled", func() {
 		disable(nil, nil, nil, nil, []string{string(api.EffortHigh)})
 
-		supported, defaultEffort := enabledEfforts(
-			[]api.Effort{api.EffortLow, api.EffortHigh, api.EffortMax},
-			api.EffortHigh,
-		)
+		supported, defaultEffort, known := ModelEfforts(SubQ, ModeCLI, "subq-savant-latest")
 
+		Expect(known).To(BeTrue())
 		Expect(supported).To(Equal([]api.Effort{api.EffortLow, api.EffortMax}))
-		Expect(defaultEffort).To(Equal(api.EffortNone))
+		Expect(defaultEffort).To(Equal(api.EffortLow))
 	})
 
 	It("hides a disabled model from the served menu", func() {
@@ -111,12 +104,12 @@ var _ = Describe("catalog opt-out filtering", func() {
 
 	It("retains disabled models with remediation in the live descriptive menu", func() {
 		previousProbe, previousAuthProbe := adapterProbe, adapterAuthProbe
-		previousCache, previousAt, previousFingerprint := adapterCache, adapterCacheAt, adapterCacheFingerprint
+		previousCache := adapterCache
 		DeferCleanup(func() {
 			adapterProbe, adapterAuthProbe = previousProbe, previousAuthProbe
-			adapterCache, adapterCacheAt, adapterCacheFingerprint = previousCache, previousAt, previousFingerprint
+			adapterCache = previousCache
 		})
-		adapterCache, adapterCacheAt, adapterCacheFingerprint = nil, time.Time{}, ""
+		adapterCache = testAdapterPool()
 		home := GinkgoT().TempDir()
 		adapterAuthProbe = func() AuthProbe { return fakeProbe(nil, nil, nil, home) }
 		adapterProbe = func(AuthProbe) ([]AdapterStatus, error) { return nil, nil }

@@ -91,6 +91,8 @@ type AIRuntimeOptions struct {
 	MaxTokens int    `flag:"max-tokens" help:"Maximum output tokens (unset = saved default, else the runtime's own default; 0 = runtime default)" category:"Model runtime"`
 	MaxTurns  int    `flag:"max-turns" help:"Max agent turns 0-100, 0 = provider default (agent mode)" category:"Model runtime"`
 	Resume    string `flag:"resume" help:"Resume an existing session by id (agent and cli modes)" category:"Model runtime"`
+	// ResumeFallback starts a new session on this model when Resume fails before the agent answers.
+	ResumeFallback string `flag:"resume-fallback" help:"Model to start a new session on when --resume fails before the agent answers, e.g. agent:opus" category:"Model runtime"`
 
 	Edit            bool     `flag:"edit" help:"Safe defaults: acceptEdits + Read/Edit/Write/Glob/Grep allowlist" category:"Model permissions"`
 	AllowedTools    []string `flag:"allowed-tools" help:"Override --edit's built-in allowlist (claude only)" category:"Model permissions"`
@@ -172,6 +174,10 @@ type AIPromptOptions struct {
 	// deferInputHooks renders the frontmatter without running its input hooks,
 	// for a render that only reads how to split the input files.
 	deferInputHooks bool
+	// inspectOnly renders the authored spec for inspection, never to run it, so
+	// variables are defaulted but not checked against the input schema: a
+	// posture report must not demand inputs only a run consumes.
+	inspectOnly bool
 }
 
 type AIPromptResult struct {

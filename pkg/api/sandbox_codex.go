@@ -66,12 +66,17 @@ func TranslateCodexSandbox(runtime Runtime, ref *SandboxRef, mode PermissionMode
 	}
 	switch ref.Mode {
 	case SandboxOff:
-		if mode == PermissionPlan {
+		// A run inside a substrate environment plans unenforced: the environment bounds what it
+		// reaches, and Codex's read-only sandbox can't run under its gVisor kernel.
+		if mode == PermissionPlan && ref.Within != SandboxSubstrate {
 			return CodexSandboxTranslation{}, fmt.Errorf("permissions.mode plan requires a read-only sandbox; %s sandbox mode %s disables it", runtime, ref.Mode)
 		}
 		posture.Sandbox = CodexSandboxDangerFull
 		return posture, nil
-	case SandboxDocker, SandboxGitAgent, SandboxSubstrate:
+	case SandboxSubstrate:
+		posture.Sandbox = CodexSandboxDangerFull
+		return posture, nil
+	case SandboxDocker, SandboxGitAgent:
 		if mode == PermissionPlan {
 			return CodexSandboxTranslation{}, fmt.Errorf("permissions.mode plan is not supported by %s with %s sandbox mode", runtime, ref.Mode)
 		}

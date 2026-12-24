@@ -271,6 +271,10 @@ func promptSourceInfos(ctx context.Context) ([]PromptSourceInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	return describePromptSources(sources), nil
+}
+
+func describePromptSources(sources []promptSource) []PromptSourceInfo {
 	infos := make([]PromptSourceInfo, 0, len(sources))
 	for _, source := range sources {
 		infos = append(infos, PromptSourceInfo{
@@ -278,7 +282,7 @@ func promptSourceInfos(ctx context.Context) ([]PromptSourceInfo, error) {
 			Writable: source.Writable, Implicit: source.Implicit,
 		})
 	}
-	return infos, nil
+	return infos
 }
 
 func hashPromptDir(dir string) string {

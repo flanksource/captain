@@ -1,0 +1,56 @@
+---
+import CaptainLogo from "./CaptainLogo.astro";
+import { LINKS } from "./content";
+
+const COLUMNS = [
+  {
+    label: "Docs",
+    links: [
+      { label: "Quick start", href: LINKS.quickStart },
+      { label: "Overview", href: LINKS.docs },
+      { label: "Prompts", href: LINKS.prompts },
+      { label: "Verification", href: LINKS.verification },
+      { label: "Sessions", href: LINKS.sessions },
+    ],
+  },
+  {
+    label: "Project",
+    links: [
+      { label: "GitHub", href: LINKS.github },
+      { label: "Releases", href: LINKS.releases },
+      { label: "Sandboxes", href: LINKS.sandboxes },
+      { label: "Configuration", href: LINKS.configuration },
+    ],
+  },
+];
+---
+
+<footer class="border-t border-night-edge">
+  <div class="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-[1.5fr_1fr_1fr]">
+    <div>
+      <a href="/" aria-label="captain home" class="inline-flex"><CaptainLogo /></a>
+      <p class="mt-4 mb-0 max-w-sm text-sm leading-relaxed text-night-subtle">
+        captain is an open-source Go CLI and embeddable runtime from <a
+          href={LINKS.flanksource}
+          class="text-night-muted underline-offset-4 hover:text-night-text hover:underline">Flanksource</a
+        >.
+      </p>
+    </div>
+    {
+      COLUMNS.map((column) => (
+        <nav aria-label={column.label}>
+          <div class="mb-3 font-mono text-eyebrow text-night-subtle uppercase">{column.label}</div>
+          <ul class="m-0 list-none space-y-1 p-0">
+            {column.links.map((link) => (
+              <li>
+                <a href={link.href} class="inline-flex min-h-8 items-center text-sm text-night-muted no-underline hover:text-night-text">
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))
+    }
+  </div>
+</footer>

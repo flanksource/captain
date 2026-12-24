@@ -84,6 +84,13 @@ type AgentResourceSource struct {
 	ID string
 }
 
+func harnessName(p *ModelProvider, mode RuntimeMode) string {
+	if caps, ok := p.Caps(mode); ok && caps.RunsThroughClaudeCode {
+		return Anthropic.AgentName
+	}
+	return p.AgentName
+}
+
 // AgentToolsFor returns the built-in tool vocabulary for a runtime, empty for
 // the API mode: it calls a model over HTTP and ships no agent tools at all, so
 // there is nothing for a per-tool policy to name.
@@ -91,7 +98,7 @@ func AgentToolsFor(p *ModelProvider, mode RuntimeMode) []AgentTool {
 	if p == nil || mode.Kind() != "cli" {
 		return nil
 	}
-	return agentTools[p.AgentName]
+	return agentTools[harnessName(p, mode)]
 }
 
 // AgentResourceSourcesFor returns the discovery sources for a runtime, in
@@ -101,7 +108,7 @@ func AgentResourceSourcesFor(p *ModelProvider, mode RuntimeMode) []AgentResource
 	if p == nil || mode.Kind() != "cli" {
 		return nil
 	}
-	sources := agentResourceSources[p.AgentName]
+	sources := agentResourceSources[harnessName(p, mode)]
 	out := make([]AgentResourceSource, 0, len(sources))
 	for _, kind := range AllResourceKinds() {
 		for _, source := range sources {

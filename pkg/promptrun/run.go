@@ -19,6 +19,7 @@ package promptrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -31,8 +32,26 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptcontext"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/commons-db/workspace"
 	"github.com/flanksource/commons/logger"
 )
+
+// Transcript is one of an agent's transcript files, whole: Source is the agent (claude, codex),
+// and Name the file's path under that agent's transcript directory.
+type Transcript struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Data   []byte `json:"data"`
+}
+
+// EnvironmentEvent is one thing that happened to a whole run's environment: Kind names it (such as
+// created, workspace, commits, exited, stopped, deleted), Message says it to a person, and Data
+// holds its details. Data never holds a secret.
+type EnvironmentEvent struct {
+	Kind    string
+	Message string
+	Data    map[string]any
+}
 
 // Input is everything one run needs.
 type Input struct {
@@ -76,12 +95,39 @@ type Input struct {
 	// program's own log, for a caller that shows it; nil leaves it to the
 	// sandbox, which keeps a log of its own.
 	EnvironmentOutput io.Writer
+	// BeforeEnvironment is called with the UID of the actor a whole run's environment is created as,
+	// once it exists and before it first runs, for a host that registers what the environment's
+	// external volumes serve. An error ends the run and deletes the environment. A kept environment
+	// that already exists doesn't call it.
+	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// TakeOver, when set, is the attachment a whole run's sandbox reported, in its attached
+	// environment event's data, for a run already running in its environment: the run is taken
+	// over there, its messages handed over from its start, instead of a run being started.
+	TakeOver json.RawMessage
+	// Seen is how many of a taken-over run's messages the caller that relayed it before handled, as
+	// OnRelaying numbered them. They are relayed again as replayed, and their calls are answered one
+	// at a time, in the order the run made them.
+	Seen int
+	// OnRelaying, when set, is told each of a whole run's messages' number, counted from the run's
+	// start, before the message is handled, and whether it is replayed (at most Seen).
+	OnRelaying func(n int, replayed bool)
+	// OnEnvironmentEvent receives what happens to a whole run's environment as it happens: created
+	// or opened, the workspace written into it, the commits brought back, the program's exit, and
+	// whether the environment was deleted or kept. nil drops them.
+	OnEnvironmentEvent func(EnvironmentEvent)
 	// OnTranscript receives a whole run's transcript files as its agent writes
 	// them in its environment, each whole as it is now: source is the agent
-	// (claude, codex) and name the file's path under that agent's transcript
+	// (claude, codex), or api for the API-mode calls captain transcribes there
+	// (TranscribeAPICalls), and name the file's path under that transcript
 	// directory. nil leaves them to the sandbox, which keeps them where the
 	// agent would here. A local run's transcripts are already here.
 	OnTranscript func(source, name string, data []byte)
+	// SeedTranscripts are the transcript files a whole run's environment
+	// needs to resume Resolved.Spec.SessionID, named as OnTranscript names
+	// them. A caller that sets OnTranscript keeps transcripts itself, so it
+	// must pass them to resume; one that doesn't may leave them out, and the
+	// sandbox reads the session's files where the agent keeps them here.
+	SeedTranscripts []Transcript
 	// HostCalls answer, by name, what the host's own program in a whole run's
 	// environment asks of the host: things only the caller can do, such as
 	// pushing to a PR with credentials the environment never holds. A call of a
@@ -100,10 +146,24 @@ type Input struct {
 	// run's provider when nil, and RunSpec from the resolved request; Progress
 	// receives in-flight snapshots.
 	Verify verify.Options
+	// TranscribeAPICalls has a run with no Record write the transcript of each
+	// API-mode model call no recorder transcribes, under captain's API transcript
+	// root (history.APITranscriptRoot), one session each: an agent or CLI run's
+	// API-mode fallback, and the verification prompts an API-mode model judges.
+	// A CLI that keeps no transcript an environment ships has the token counts
+	// its results report written the same way, as its model's calls.
+	// A whole API-mode run's own turns are left to the caller, whose recorder
+	// transcribes them from OnEvent. A whole run's environment sets it, and
+	// ships what it writes as its transcripts.
+	TranscribeAPICalls bool
 	// OnEvent taps the live event stream: the model's events and the hooks'. It
 	// takes the runner's own signature — a renderer needs the turn an event
 	// belongs to, and a single-turn caller ignores it.
 	OnEvent func(iter int, ev ai.Event)
+	// OnWorkspace is told, once setup has run and before the agent starts, the
+	// directory the run works in and the workspace setup prepared there, nil when
+	// setup has no checkout. It is not called for a run that executes elsewhere.
+	OnWorkspace func(ctx context.Context, cwd string, ws *workspace.Workspace)
 	// Timeout bounds the whole run when the spec's budget.timeout is empty. There
 	// is no default: a run nobody bounded is the host's configuration to fix, and
 	// inventing a ceiling here killed long runs with nothing to point at.
@@ -125,6 +185,12 @@ type Input struct {
 	// Resolved.Spec before admission, so what is recorded and every verify retry
 	// carry the enriched prompt. Empty leaves the prompt untouched.
 	ContextSources []promptcontext.Source
+	// Catalogs are the tool catalogs the calling host provides in-process, keyed by
+	// the name a spec selects them under (spec.MCP). Run lists each selected one
+	// under its own context, so the host must hand over a catalog whose handlers
+	// keep the values they need from that context or from the one they were
+	// built under. A selected catalog missing here fails the run.
+	Catalogs map[string]api.ToolProvider
 
 	// inlineTools is the workspace the spec's inline tools run in, bound by
 	// bindInlineTools; Hooks orders its refresh after setup.
@@ -132,6 +198,9 @@ type Input struct {
 	// recorder is the recorded run's own recorder, set once it is admitted, so a
 	// child prompt a hook starts is filed under it.
 	recorder *Recorder
+	// apiCalls transcribes the API-mode calls of a run that TranscribeAPICalls,
+	// set once its provider is built and shared with its child prompts.
+	apiCalls *apiCalls
 }
 
 type ApprovalOptions struct {
@@ -145,7 +214,8 @@ type ApprovalOptions struct {
 // With Input.Record set the run is filed as it happens: admitted before
 // anything else (a Link failure dispatches nothing), started by a hook that
 // trails setup, and finished with its outcome whether it passed, failed or was
-// stopped. Result.PromptRunID names the row; a store error fails the run.
+// stopped. A run its caller detached from is not finished: it stays running, for the caller that
+// takes it over to finish. Result.PromptRunID names the row; a store error fails the run.
 func Run(ctx context.Context, in Input) (Result, error) {
 	if err := validateApprovalOptions(in, true); err != nil {
 		return Result{}, err
@@ -154,6 +224,9 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	if err := bindInlineTools(&in); err != nil {
+		return Result{}, err
+	}
+	if err := bindMCPTools(ctx, &in); err != nil {
 		return Result{}, err
 	}
 	if in.Record == nil {
@@ -165,7 +238,13 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	rec := newRecorder(ctx, in.Record, run)
+	if len(in.TakeOver) > 0 {
+		rec.continueTakenOver(run)
+	}
 	result, stopped, runErr := execute(ctx, in, rec)
+	if errors.Is(runErr, ErrDetached) {
+		return rec.Detach(result, runErr)
+	}
 	return rec.Complete(in.Record.Outcome, result, runErr, stopped)
 }
 
@@ -212,6 +291,9 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 		return Result{}, false, err
 	}
 	defer release()
+	if in.TranscribeAPICalls && rec == nil && in.apiCalls == nil {
+		in.apiCalls = newAPICalls(in, executingRuntime(provider, admission.model))
+	}
 
 	hooks, err := runHooks(ctx, &in, provider, admission.model, rec)
 	if err != nil {
@@ -223,11 +305,13 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 	}
 
 	var identity runIdentity
+	conversation := in.apiCalls.conversation(provider)
 	runner := &agent.Runner[string]{
 		Provider: streamer, Request: in.Resolved.Spec, Hooks: hooks,
 		MaxIterations: maxIterations(in), Repo: repoOf(in), Cwd: in.Resolved.Spec.Cwd(), Scope: scopeOf(in),
 		OnEvent: func(iter int, ev ai.Event) {
 			identity.observe(ev)
+			conversation.observe(ev)
 			if rec != nil {
 				rec.Observe(iter, ev)
 			}
@@ -237,6 +321,7 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 		},
 	}
 	out, runErr := runner.Run(ctx)
+	conversation.close(runErr)
 	result, resultErr := newResult(out, identity, time.Since(start))
 	if ctx.Err() == nil && runErr == nil {
 		runErr = resultErr

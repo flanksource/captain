@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 
@@ -43,6 +42,14 @@ type chatControl func(r *http.Request, chat *chatSession) (any, error)
 // interruptChat pauses the chat's active turn: a ChatInterruptResponse.
 func interruptChat(r *http.Request, chat *chatSession) (any, error) {
 	return chat.interrupt(r.Context())
+}
+
+// finishChat ends an idle chat as successful.
+func finishChat(_ *http.Request, chat *chatSession) (any, error) {
+	if err := chat.finish(); err != nil {
+		return nil, err
+	}
+	return map[string]string{"status": "finishing"}, nil
 }
 
 // switchChatPermissionMode reads a ChatPermissionModeRequest and switches the
@@ -92,6 +99,10 @@ func handleSessionMessage(chats *chatBroker) http.HandlerFunc {
 		if !decodeChatRequest(w, r, &request) {
 			return
 		}
+		if err := validateWorktreeRecovery(request.Worktree); err != nil {
+			writeChatError(w, err)
+			return
+		}
 		item, err := resolveSessionItem(r.Context(), r.PathValue("id"))
 		if err != nil {
 			writeChatError(w, err)
@@ -106,13 +117,51 @@ func handleSessionMessage(chats *chatBroker) http.HandlerFunc {
 			writeChatJSON(w, http.StatusAccepted, response)
 			return
 		}
-		response, resumeErr := resumeSessionMessage(item, request)
+		if request.Delivery != "" {
+			writeChatError(w, newChatError(http.StatusConflict, "explicit delivery requires an attached chat"))
+			return
+		}
+		response, delivered, deliverErr := deliverLiveSessionMessage(r.Context(), item, request)
+		if deliverErr != nil {
+			writeChatError(w, deliverErr)
+			return
+		}
+		if delivered {
+			writeChatJSON(w, http.StatusAccepted, response)
+			return
+		}
+		response, resumeErr := resumeSessionMessage(r.Context(), item, request)
 		if resumeErr != nil {
 			writeChatError(w, resumeErr)
 			return
 		}
 		writeChatJSON(w, http.StatusAccepted, response)
 	}
+}
+
+// deliverLiveSessionMessage permits a resume only when the session has no live
+// process: a live process with no reachable channel is refused, since a second
+// process would write to the same transcript.
+func deliverLiveSessionMessage(ctx context.Context, item SessionGetItem, request ChatMessageRequest) (ChatMessageResponse, bool, error) {
+	text := strings.TrimSpace(request.Text)
+	if text == "" {
+		return ChatMessageResponse{}, false, newChatError(http.StatusBadRequest, "message text is required")
+	}
+	result, err := deliverLiveSession(ctx, item, liveMessage{Text: text, Model: request.Model, PermissionMode: request.PermissionMode})
+	if errors.Is(err, errSessionNotLive) {
+		return ChatMessageResponse{}, false, nil
+	}
+	if err != nil {
+		return ChatMessageResponse{}, false, err
+	}
+	messageID := strings.TrimSpace(request.MessageID)
+	if messageID == "" {
+		messageID = newMessageID()
+	}
+	return ChatMessageResponse{
+		MessageID: messageID, Status: string(result.Status), Channel: result.Channel,
+		Capabilities: ChatCapabilities{FollowUp: true},
+	}, true, nil
 }
 
 // resolveSessionItem resolves a captain session id or provider session id to
@@ -174,8 +223,8 @@ func resumeSessionScore(item SessionGetItem) int {
 // a session mid-thread.
 const resumeMode = api.ModeAgent
 
-func resumeSessionMessage(item SessionGetItem, request ChatMessageRequest) (ChatMessageResponse, error) {
-	rendered, err := resumeRenderResult(item, request)
+func resumeSessionMessage(ctx context.Context, item SessionGetItem, request ChatMessageRequest) (ChatMessageResponse, error) {
+	rendered, err := resumeRenderResult(ctx, item, request)
 	if err != nil {
 		return ChatMessageResponse{}, err
 	}
@@ -197,7 +246,7 @@ func resumeSessionMessage(item SessionGetItem, request ChatMessageRequest) (Chat
 
 // resumeRenderResult validates that a saved session can continue and renders
 // the run that continues it.
-func resumeRenderResult(item SessionGetItem, request ChatMessageRequest) (PromptRenderResult, error) {
+func resumeRenderResult(ctx context.Context, item SessionGetItem, request ChatMessageRequest) (PromptRenderResult, error) {
 	if strings.TrimSpace(request.Text) == "" {
 		return PromptRenderResult{}, newChatError(http.StatusBadRequest, "message text is required")
 	}
@@ -207,11 +256,6 @@ func resumeRenderResult(item SessionGetItem, request ChatMessageRequest) (Prompt
 	target := resumeTargetOf(item)
 	if strings.TrimSpace(target.CWD) == "" {
 		return PromptRenderResult{}, newChatError(http.StatusUnprocessableEntity, "session has no working directory")
-	}
-	info, err := os.Stat(target.CWD)
-	if err != nil || !info.IsDir() {
-		return PromptRenderResult{}, newChatError(http.StatusUnprocessableEntity,
-			fmt.Sprintf("session working directory %s is unavailable", target.CWD))
 	}
 	provider, err := resumeProvider(target.Source)
 	if err != nil {
@@ -232,14 +276,18 @@ func resumeRenderResult(item SessionGetItem, request ChatMessageRequest) (Prompt
 	if model == "" {
 		return PromptRenderResult{}, newChatError(http.StatusUnprocessableEntity, "session has no model")
 	}
+	setup, err := resumeSetup(ctx, item, resumeSetupOptions{CWD: target.CWD, Recovery: request.Worktree})
+	if err != nil {
+		return PromptRenderResult{}, err
+	}
 	modelSpec := api.Model{
 		Name: model, Provider: provider, Mode: resumeMode, Effort: api.Effort(item.Summary.ReasoningEffort),
 	}
 	req := api.Spec{
 		Model: modelSpec, Prompt: api.Prompt{User: strings.TrimSpace(request.Text)},
 		SessionID: item.ProviderSessionID, Permissions: api.Permissions{Mode: request.PermissionMode},
+		Setup: setup,
 	}
-	req.SetCwd(target.CWD)
 	return PromptRenderResult{
 		Name: "resume " + item.CaptainID, Model: model, Provider: provider.Name, Mode: string(resumeMode),
 		User: req.Prompt.User, Input: req,
@@ -318,11 +366,14 @@ func readChatRequest(r *http.Request, target any) error {
 
 func writeChatError(w http.ResponseWriter, err error) {
 	var target chatHTTPError
-	if errors.As(err, &target) {
+	switch {
+	case errors.As(err, &target) && target.fields != nil:
+		writeSessionError(w, target.status, target.Error(), target.fields)
+	case errors.As(err, &target):
 		http.Error(w, target.Error(), target.status)
-		return
+	default:
+		http.Error(w, err.Error(), sessionErrorStatus(err))
 	}
-	http.Error(w, err.Error(), sessionErrorStatus(err))
 }
 
 func writeChatJSON(w http.ResponseWriter, status int, value any) {

@@ -255,6 +255,15 @@ func findTranscriptPath(source, providerSessionID string) (string, error) {
 			return "", fmt.Errorf("%w: api session %s: %w", ErrTranscriptNotFound, providerSessionID, err)
 		}
 		return path, nil
+	case api.TranscriptSourceAmp:
+		path, err := history.AmpTranscriptPath(providerSessionID)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Stat(path); err != nil {
+			return "", fmt.Errorf("%w: amp thread %s: %w", ErrTranscriptNotFound, providerSessionID, err)
+		}
+		return path, nil
 	default:
 		return "", fmt.Errorf("resolve transcript: unknown transcript source %q", source)
 	}

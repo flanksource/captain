@@ -76,6 +76,9 @@ func BuildCodexFile(f string) (*Session, error) {
 	}
 	s := buildCodexSession(uses, info)
 	s.HistoryFile = f
+	if err := s.RefreshCodexTitle(); err != nil {
+		return nil, err
+	}
 	if s.Root != nil {
 		s.Root.HistoryFile = f
 	}
@@ -340,6 +343,9 @@ func (a *CodexAccumulator) Project(provisional []history.ToolUse) *Session {
 	s.Plan = plan.value()
 	s.Files = a.changedFiles(extraRead, extraWritten)
 	s.Turns = a.turns.takeDirty(provisional)
+	if err := s.RefreshCodexTitle(); err != nil {
+		codexLog.Warnf("refresh Codex title for %s: %v", s.ID, err)
+	}
 	return &s
 }
 
@@ -596,11 +602,12 @@ func codexUseToMessageBody(u history.ToolUse) Message {
 			State:      ToolStateInputAvailable,
 			Input:      marshalInput(u.Input),
 		}
-		if u.Response != "" {
-			if out, err := json.Marshal(u.Response); err == nil {
-				part.Output = out
-			}
+		// A single exec output settles all its invocations, but only one owns the text.
+		if u.Response != "" || (!u.Provisional && (u.RecordType == "response_item.custom_tool_call" || u.RecordType == "response_item.function_call")) {
 			part.State = ToolStateOutputAvailable
+		}
+		if u.Response != "" {
+			part.Output, _ = json.Marshal(u.Response)
 		}
 		return Message{ID: id, Role: "assistant", Parts: []Part{part}, TurnID: u.TurnID, Provenance: prov, AgentID: agentID}
 	}
@@ -644,9 +651,15 @@ func codexUseToEvent(u history.ToolUse) Event {
 	}
 }
 
+// codexMessageID keys an ID-less use on its source line: Codex stamps several
+// records with one instant (the developer briefing), and a record yields at
+// most one use per tool, so line+tool is unique and survives re-parses.
 func codexMessageID(u history.ToolUse) string {
 	if u.ToolUseID != "" {
 		return u.ToolUseID
+	}
+	if u.SourceLine > 0 {
+		return fmt.Sprintf("codex-%s-%s-L%d", u.TurnID, u.Tool, u.SourceLine)
 	}
 	if u.Timestamp != nil {
 		return fmt.Sprintf("codex-%s-%s-%d", u.TurnID, u.Tool, u.Timestamp.UnixNano())

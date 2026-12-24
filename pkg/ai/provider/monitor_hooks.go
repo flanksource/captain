@@ -4,55 +4,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 
-	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/captain/pkg/session/hook"
 )
 
-// monitorHookTimeout is the settings.json timeout for the injected hooks; the
-// receiver itself delivers-or-drops within 1s, this is only the safety bound.
-const monitorHookTimeout = 10
-
-// monitorHookEvents are the Claude Code lifecycle events captain subscribes to
-// for session monitoring (matching `captain hook monitor install`).
-var monitorHookEvents = []claude.HookEventType{
-	claude.HookEventSessionStart,
-	claude.HookEventUserPromptSubmit,
-	claude.HookEventStop,
-	claude.HookEventSubagentStop,
-	claude.HookEventSessionEnd,
-}
-
-// captainBinary resolves the binary the injected hooks invoke. This package is
-// also consumed as a library from other binaries (gavel, tests), where
-// os.Executable is not captain; fall back to PATH, and report false when no
-// captain exists — injection is then skipped and the user-level hook install
-// plus the monitor's recon cover those sessions.
-func captainBinary() (string, bool) {
-	path, err := os.Executable()
-	if err == nil && strings.HasPrefix(filepath.Base(path), "captain") {
-		return path, true
+// hookBinary resolves the captain-hook the injected hooks invoke. This package
+// is also linked into other binaries (gavel, tests), which may run where no
+// captain-hook is installed; injection is then skipped with a warning, and the
+// user-level `captain hook install` plus the monitor's recon cover the session.
+func hookBinary() (string, bool) {
+	binary, err := hook.ResolveBinary()
+	if err != nil {
+		log.Warnf("session monitoring hooks not injected: %v", err)
+		return "", false
 	}
-	if found, err := exec.LookPath("captain"); err == nil {
-		return found, true
-	}
-	return "", false
+	return binary, true
 }
 
 // claudeMonitorSettings is the --settings document injected into
-// captain-launched claude CLI sessions so they report lifecycle events even
-// without the user-level hook install.
+// captain-launched claude CLI sessions so they record state and report
+// lifecycle events even without the user-level hook install.
 func claudeMonitorSettings(binary string) ([]byte, error) {
-	command := fmt.Sprintf("%s hook monitor notify --provider claude", binary)
-	hooks := claude.HooksConfig{Hooks: map[claude.HookEventType][]claude.HookMatcher{}}
-	for _, event := range monitorHookEvents {
-		hooks.Hooks[event] = []claude.HookMatcher{{
-			Hooks: []claude.Hook{{Type: claude.HookTypeCommand, Command: command, Timeout: monitorHookTimeout}},
-		}}
-	}
-	data, err := json.Marshal(hooks)
+	data, err := json.Marshal(map[string]any{"hooks": hook.ClaudeSettings(binary, "")})
 	if err != nil {
 		return nil, fmt.Errorf("encode monitor hook settings: %w", err)
 	}
@@ -79,11 +52,10 @@ func writeClaudeSettings(data []byte) (string, func(), error) {
 	return path, func() { _ = os.Remove(path) }, nil
 }
 
-// codexNotifyOverride renders the -c override installing captain as codex's
-// notify program for one invocation. A JSON string array is valid TOML.
+// codexNotifyOverride renders the -c override installing captain-hook as
+// codex's notify program for one invocation. A JSON string array is valid TOML.
 func codexNotifyOverride(binary string) (string, error) {
-	argv := []string{binary, "hook", "monitor", "notify", "--provider", "codex"}
-	value, err := json.Marshal(argv)
+	value, err := json.Marshal(hook.CodexNotify(binary, ""))
 	if err != nil {
 		return "", fmt.Errorf("encode codex notify override: %w", err)
 	}

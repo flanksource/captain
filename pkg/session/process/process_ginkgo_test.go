@@ -18,6 +18,14 @@ var _ = Describe("agent process semantics", func() {
 		},
 		Entry("vendored Claude", vendoredClaudeCommand, "claude"),
 		Entry("Claude working in Captain", claudeInCaptain, "claude"),
+		Entry("Claude waiter", "/bin/captain-hook claude wait", ""),
+		Entry("Codex notification", "captain-hook codex notify", ""),
+		Entry("shell running the scan", "zsh -c captain sessions ps --source claude", ""),
+		Entry("non-agent subcommand", "some-tool codex --resume work", ""),
+		Entry("Codex launcher", "node /usr/local/lib/node_modules/@openai/codex/bin/codex.js", "codex"),
+		Entry("Claude launcher", "node /lib/node_modules/@anthropic-ai/claude-code/cli.js --resume task", "claude"),
+		Entry("unrelated script", "node /tmp/script.js claude", ""),
+		Entry("Codex daemon", "codex app-server --listen stdio://", ""),
 		Entry("Captain itself", captainServeCommand, ""),
 		Entry("cmux Claude hook spool forwarder", "/Applications/cmux.app/Contents/Resources/bin/cmux hooks claude spool-forwarder", ""),
 		Entry("cmux Claude hook inbox wait", "/Applications/cmux.app/Contents/Resources/bin/cmux hooks claude inbox-wait", ""),
@@ -37,24 +45,9 @@ var _ = Describe("agent process semantics", func() {
 		Entry("none", "codex app-server", ""),
 	)
 
-	It("reads agent identity and CMUX surface from the captured environment", func() {
-		environment := map[string]string{
-			"CLAUDE_CODE_SESSION_ID": "session-a",
-			"CMUX_SURFACE_ID":        "surface-a",
-			"CMUX_WORKSPACE_ID":      "workspace-a",
-			"CMUX_PORT":              "9150",
-			"CMUX_CLAUDE_PID":        "33088",
-		}
-
-		source, sessionID := IdentityFromEnvironment(environment)
+	It("reads agent identity from the captured environment", func() {
+		source, sessionID := IdentityFromEnvironment(map[string]string{"CLAUDE_CODE_SESSION_ID": "session-a"})
 		Expect(source).To(Equal("claude"))
 		Expect(sessionID).To(Equal("session-a"))
-		Expect(SurfaceFromEnvironment(environment)).To(Equal(&Surface{
-			SurfaceID: "surface-a", WorkspaceID: "workspace-a", Port: 9150, ClaudePID: 33088,
-		}))
-	})
-
-	It("returns no surface when CMUX markers are absent", func() {
-		Expect(SurfaceFromEnvironment(map[string]string{"PATH": "/usr/bin"})).To(BeNil())
 	})
 })

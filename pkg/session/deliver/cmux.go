@@ -2,19 +2,30 @@ package deliver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/flanksource/captain/pkg/ai/provider/cmux"
 )
 
-func (d Deliverer) submitCmux(ctx context.Context, target Target, text string) error {
+// messageSender is the --from name the agent sees on a cmux agent message and
+// the sender of inbox messages. It is fixed so delivery never depends on the
+// sender itself running in cmux.
+const messageSender = "captain"
+
+func (d Deliverer) messageCmux(ctx context.Context, surfaceID, text string) error {
 	client := d.Cmux
 	if client == nil {
 		client = cmux.NewClient("")
 	}
-	ref := cmux.WorkspaceRef{WorkspaceID: target.Surface.WorkspaceID, SurfaceID: target.Surface.SurfaceID}
-	if err := cmux.SubmitToSurface(ctx, client, ref, target.SessionFile, text); err != nil {
-		return fmt.Errorf("type into cmux surface %s: %w", target.Surface.SurfaceID, err)
+	err := client.AgentMessage(ctx, surfaceID, messageSender, text)
+	switch {
+	case errors.Is(err, cmux.ErrNotStarted):
+		// cmux received nothing; any other failure may follow cmux accepting the
+		// message, so only this one is ErrNoChannel.
+		return fmt.Errorf("%w: cmux agent message to surface %s: %w", ErrNoChannel, surfaceID, err)
+	case err != nil:
+		return fmt.Errorf("cmux agent message to surface %s: %w", surfaceID, err)
 	}
 	return nil
 }

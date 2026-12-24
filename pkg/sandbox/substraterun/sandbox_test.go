@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,6 +62,9 @@ func environment() error {
 	if err := json.Unmarshal(data, &task); err != nil {
 		return err
 	}
+	if task.Prepared != nil {
+		return reportPrepared(task)
+	}
 	fmt.Fprintln(os.Stderr, "checking out", task.Ref)
 	dir, err := os.Getwd()
 	if err != nil {
@@ -67,12 +73,30 @@ func environment() error {
 	if err := checkOutWorkspace(context.Background(), dir, filepath.Join(dir, "src"), task.Ref); err != nil {
 		return err
 	}
-	serve := remoterun.Stdio(os.Stdout, os.Stdin)
+	serve, err := remoterun.Outbox(filepath.Join(dir, OutboxDir), os.Stdout, os.Stdin)
+	if err != nil {
+		return err
+	}
 	spec := task.Job.Input(filepath.Join(RunDir, "src")).Resolved.Spec
-	if spec.Sandbox == nil || spec.Sandbox.Mode != api.SandboxOff || spec.Sandbox.Backend != "" {
-		return fmt.Errorf("the environment is the run's boundary, so the run in it is unsandboxed, but its sandbox is %+v", spec.Sandbox)
+	if spec.Sandbox == nil || *spec.Sandbox != (api.SandboxRef{Mode: api.SandboxOff}) {
+		return fmt.Errorf("the task must carry plain sandbox off on the wire, got %+v", spec.Sandbox)
 	}
 	switch spec.Prompt.User {
+	case "rotate Codex login":
+		if os.Getenv("CODEX_HOME") != "/tmp/captain-codex/.codex" {
+			return errors.New("missing isolated Codex home")
+		}
+		// The test guest maps absolute paths under its root, which RunDir is in.
+		login := filepath.Join(strings.TrimSuffix(dir, filepath.FromSlash(RunDir)), os.Getenv("CODEX_HOME"), "auth.json")
+		data, err := os.ReadFile(login)
+		if err != nil {
+			return err
+		}
+		next := strings.NewReplacer("previous", "rotated", "first", "second").Replace(string(data))
+		if err := os.WriteFile(login, []byte(next), 0600); err != nil {
+			return err
+		}
+		return serve.Send(remoterun.ResultMessage(promptrun.Result{Passed: true}, nil))
 	case "exit without a result":
 		fmt.Fprintln(os.Stderr, "the agent crashed")
 		os.Exit(3)
@@ -105,6 +129,20 @@ func environment() error {
 	if err != nil {
 		return err
 	}
+	if spec.Prompt.User == "fix the build after a pause" {
+		// The run goes on once its caller says so, whether or not a caller is relaying it then.
+		for {
+			if _, err := os.Stat("continue"); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		second, err := serve.Call(remoterun.ToolCallMessage("todo_search", map[string]any{"query": "after the pause"}))
+		if err != nil {
+			return err
+		}
+		reply.Output = append(append(reply.Output, " and "...), second.Output...)
+	}
 	dirty := []byte("no work in progress")
 	if spec.Prompt.User != "fix the build without the caller's work" {
 		if dirty, err = os.ReadFile("src/dirty.txt"); err != nil {
@@ -128,7 +166,16 @@ func environment() error {
 	if err := git("src", "bundle", "create", "-q", "../"+CommitsBundle, "HEAD", "^"+task.Ref); err != nil {
 		return err
 	}
-	if err := serve.Send(remoterun.TranscriptMessage("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))); err != nil {
+	// The agent's transcript, which the caller reads from the environment once it is listed.
+	home := os.Getenv("HOME")
+	transcript := filepath.Join(home, ".claude", "projects", "-tmp-captain-run-src", "session-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"), 0o644); err != nil {
+		return err
+	}
+	if err := (&transcriptWatcher{home: home, send: serve.Send}).sync(); err != nil {
 		return err
 	}
 	text := fmt.Sprintf("fixed after %s, with %s", reply.Output, strings.TrimSpace(string(dirty)))
@@ -144,6 +191,17 @@ func environment() error {
 		}}
 	}
 	return serve.Send(remoterun.ResultMessage(promptrun.Result{Response: response, Passed: true}, nil))
+}
+
+// reportPrepared answers a run in a prepared workspace with the checkout its task names and whether
+// a workspace bundle came along anyway.
+func reportPrepared(task Task) error {
+	_, err := os.Stat(WorkspaceBundle)
+	report, err := json.Marshal(map[string]any{"prepared": task.Prepared, "bundle": err == nil})
+	if err != nil {
+		return err
+	}
+	return remoterun.Stdio(os.Stdout, os.Stdin).Send(remoterun.ResultMessage(promptrun.Result{Response: &api.Response{Text: string(report)}, Passed: true}, nil))
 }
 
 func git(dir string, args ...string) error {
@@ -164,7 +222,7 @@ type fixture struct {
 	config api.SandboxConfig
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t testing.TB) fixture {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = caller\n\temail = caller@example.com\n"), 0o644))
@@ -260,8 +318,136 @@ func TestAWholeRunOnSubstrateComesBackAsABranch(t *testing.T) {
 	assert.Empty(t, f.git(t, "for-each-ref", "refs/captain"), "the ref the workspace went out on is gone")
 	assert.Len(t, f.server.Deleted(), 1, "the environment is deleted")
 	transcript, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-tmp-captain-run-src", "session-1.jsonl"))
-	require.NoError(t, err, "the run's transcript is kept where the agent would keep it here")
+	require.NoError(t, err, "the run's transcript, read from its environment, is kept where the agent would keep it here")
 	assert.Equal(t, `{"type":"user"}`+"\n", string(transcript))
+}
+
+func TestAWholeRunReportsWhatHappensToItsEnvironment(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	var events []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { events = append(events, event) }
+
+	result, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	kinds := make([]string, len(events))
+	for index, event := range events {
+		kinds[index] = event.Kind
+		assert.NotEmpty(t, event.Message, event.Kind)
+	}
+	require.Equal(t, []string{"created", "workspace", "attached", "commits", "deleted"}, kinds)
+	environment := events[0].Data["environment"]
+	assert.Regexp(t, `^captain-run-[0-9a-f]{12}$`, environment)
+	assert.Equal(t, "ate-env", events[0].Data["atespace"])
+	assert.Equal(t, "captain-runner", events[0].Data["template"])
+	worktree := result.Response.Workspace.Worktree
+	assert.Equal(t, worktree.Setup, events[1].Data["commit"], "the run starts from the snapshot of the caller's work")
+	assert.Greater(t, events[1].Data["bundleBytes"], int64(0))
+	attachment := events[2].Data
+	run := strings.TrimPrefix(environment.(string), "captain-run-")
+	assert.Equal(t, run, attachment["run"])
+	assert.Equal(t, environment, attachment["environment"])
+	assert.NotEmpty(t, attachment["process"], "the process a caller takes the run over through")
+	assert.Equal(t, f.repo, attachment["repository"])
+	assert.Equal(t, worktree.Base, attachment["base"])
+	assert.Equal(t, worktree.Setup, attachment["setup"])
+	assert.Equal(t, worktree.Branch, attachment["branch"])
+	assert.Equal(t, map[string]any{"branch": worktree.Branch, "head": worktree.Head}, events[3].Data)
+	assert.Equal(t, environment, events[4].Data["environment"])
+}
+
+func TestTheRunsAttachmentIsReportedBeforeAnyOfItsMessages(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	var order []string
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { order = append(order, event.Kind) }
+	in.OnEvent = func(int, ai.Event) { order = append(order, "message") }
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	attached, message := slices.Index(order, "attached"), slices.Index(order, "message")
+	require.GreaterOrEqual(t, attached, 0, "%v", order)
+	require.GreaterOrEqual(t, message, 0, "%v", order)
+	assert.Less(t, attached, message, "a caller keeps the attachment before it handles the run's first message")
+}
+
+func TestAWholeRunReportsWhereItsEnvironmentRuns(t *testing.T) {
+	f := newFixture(t)
+	f.server.Placement = substrate.Actor{
+		Worker: "worker-a", Pool: "gvisor-pool", Node: "node-a",
+		WorkerPod: "worker-a-pod", WorkerNamespace: "ate-system", SandboxRuntime: "gvisor",
+	}
+	in := f.input("fix the build")
+	var created promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "created" {
+			created = event
+		}
+	}
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	environment, _ := created.Data["environment"].(string)
+	assert.Equal(t, map[string]any{
+		"environment": environment, "atespace": "ate-env", "template": "captain-runner",
+		"spiffeID": substrate.SPIFFEID("ate-env", environment),
+		"worker":   "worker-a", "pool": "gvisor-pool", "node": "node-a",
+		"workerPod": "worker-a-pod", "workerNamespace": "ate-system", "sandboxRuntime": "gvisor",
+	}, created.Data)
+	assert.Equal(t, "created environment "+environment+" on worker worker-a, node node-a", created.Message)
+}
+
+// A host whose template mounts external volumes registers what they serve under the actor's UID,
+// which only exists once the run's environment is created.
+func TestAWholeRunCallsBeforeEnvironmentBeforeItsActorResumes(t *testing.T) {
+	f := newFixture(t)
+	client, err := substrate.Dial(f.server.Options())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	in := f.input("fix the build")
+	var uids []string
+	var seen []substrate.Actor
+	in.BeforeEnvironment = func(ctx context.Context, actorUID string) error {
+		uids = append(uids, actorUID)
+		actors, err := client.ListActors(ctx, "ate-env")
+		seen = append(seen, actors...)
+		return err
+	}
+
+	_, err = promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	require.Len(t, seen, 1)
+	assert.Equal(t, []string{seen[0].UID}, uids)
+	assert.Equal(t, "suspended", seen[0].State, "the actor hasn't run yet")
+}
+
+func TestARunWhoseBeforeEnvironmentFailsNeverRuns(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.BeforeEnvironment = func(context.Context, string) error { return errors.New("gavel-proxy refused the actor") }
+	var events []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { events = append(events, event) }
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.ErrorContains(t, err, "gavel-proxy refused the actor")
+	assert.Empty(t, events, "no environment was started")
+	assert.Len(t, f.server.Deleted(), 1, "the actor is deleted")
+}
+
+func TestARunThatEndsWithoutAResultReportsItsExit(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("exit without a result")
+	var exits []promptrun.EnvironmentEvent
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "exited" {
+			exits = append(exits, event)
+		}
+	}
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	require.Len(t, exits, 1)
+	assert.Equal(t, 3, exits[0].Data["code"])
 }
 
 func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
@@ -269,8 +455,12 @@ func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 	path, err := transcriptPath(home, "codex", "2026/11/04/rollout-1.jsonl")
 	require.NoError(t, err)
 	assert.Equal(t, "/home/me/.codex/sessions/2026/11/04/rollout-1.jsonl", path)
+	path, err = transcriptPath(home, "api", "0b4c4a8e-6a1b-4d0e-9a4c-2f3d0c1b2a3e.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, "/home/me/.captain/transcripts/api/0b4c4a8e-6a1b-4d0e-9a4c-2f3d0c1b2a3e.jsonl", path,
+		"an API-mode transcript the environment wrote is kept where captain writes its own")
 	for _, tc := range []struct{ source, name, want string }{
-		{"gemini", "a.jsonl", `transcript source "gemini" is not claude or codex`},
+		{"gemini", "a.jsonl", `transcript source "gemini" is not api, claude or codex`},
 		{"claude", "../../.ssh/authorized_keys.jsonl", `transcript name "../../.ssh/authorized_keys.jsonl" must be a relative .jsonl path inside claude's transcripts`},
 		{"claude", "/etc/passwd.jsonl", `transcript name "/etc/passwd.jsonl" must be a relative .jsonl path inside claude's transcripts`},
 		{"claude", "notes.txt", `transcript name "notes.txt" must be a relative .jsonl path inside claude's transcripts`},
@@ -278,6 +468,25 @@ func TestATranscriptIsKeptOnlyUnderItsAgentsDirectory(t *testing.T) {
 		_, err := transcriptPath(home, tc.source, tc.name)
 		assert.EqualError(t, err, tc.want)
 	}
+}
+
+func TestTheEnvironmentListsTheAPIModeTranscriptsItWrote(t *testing.T) {
+	home := t.TempDir()
+	written := filepath.Join(home, ".captain", "transcripts", "api", "judge-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(written), 0o755))
+	require.NoError(t, os.WriteFile(written, []byte("{}\n"), 0o600))
+	var listed []remoterun.TranscriptFiles
+	watcher := &transcriptWatcher{home: home, send: func(message remoterun.Message) error {
+		listed = append(listed, *message.Transcripts)
+		return nil
+	}}
+	require.NoError(t, watcher.sync())
+	require.Len(t, listed, 1)
+	assert.Equal(t, home, listed[0].Home)
+	require.Len(t, listed[0].Files, 1)
+	assert.Equal(t, "api", listed[0].Files[0].Source)
+	assert.Equal(t, "judge-1.jsonl", listed[0].Files[0].Name)
+	assert.Equal(t, int64(3), listed[0].Files[0].Size)
 }
 
 // environmentLog is the environment's output that err points at, for a failed run's message.
@@ -314,6 +523,132 @@ func TestAStoppedRunIsKilledAndItsEnvironmentDeleted(t *testing.T) {
 	assert.Contains(t, err.Error(), "context canceled")
 	assert.Less(t, time.Since(begun), 30*time.Second, "the run's process was killed, not waited out")
 	assert.Len(t, f.server.Deleted(), 1)
+}
+
+func TestADetachedRunIsLeftRunningInItsEnvironment(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("hang")
+	ctx, detach := context.WithCancelCause(t.Context())
+	var events []promptrun.EnvironmentEvent
+	var attachment map[string]any
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		events = append(events, event)
+		if event.Kind == "attached" {
+			attachment = event.Data
+			time.AfterFunc(time.Second, func() { detach(promptrun.ErrDetached) })
+		}
+	}
+
+	begun := time.Now()
+	_, err := promptrun.Run(ctx, in)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, promptrun.ErrDetached)
+	assert.Less(t, time.Since(begun), 30*time.Second, "detaching doesn't wait for the run")
+	assert.Empty(t, f.server.Deleted(), "the environment is left for a caller to take the run over in")
+	require.NotNil(t, attachment)
+	assert.Equal(t, "detached", events[len(events)-1].Kind)
+	assert.Equal(t, attachment["environment"], events[len(events)-1].Data["environment"])
+
+	env, err := f.client(t).Open(t.Context(), substrate.Environment{ID: attachment["environment"].(string)})
+	require.NoError(t, err)
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stopWaiting()
+	_, err = env.Process(attachment["process"].(string)).Wait(waitCtx)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the run's program still runs")
+}
+
+func TestARunStoppedForAnyOtherReasonIsStillKilledAndDeleted(t *testing.T) {
+	f := newFixture(t)
+	ctx, stop := context.WithCancelCause(t.Context())
+	in := f.input("hang")
+	in.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			time.AfterFunc(time.Second, func() { stop(errors.New("the user stopped it")) })
+		}
+	}
+
+	_, err := promptrun.Run(ctx, in)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, promptrun.ErrDetached)
+	assert.Contains(t, err.Error(), "the user stopped it")
+	assert.Len(t, f.server.Deleted(), 1)
+}
+
+func TestARunIsTakenOverFromItsAttachmentAndFinishes(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var queries []any
+	tools := []api.ToolDefinition{{Name: "todo_search", DefaultPermission: api.ToolPolicyAllow, Handler: func(_ context.Context, input map[string]any) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		queries = append(queries, input["query"])
+		return map[string]any{"found": input["query"]}, nil
+	}}}
+
+	// The caller that starts the run detaches once the run's first call is answered.
+	first := f.input("fix the build after a pause")
+	first.Config.Tools = slices.Clone(tools)
+	ctx, detach := context.WithCancelCause(t.Context())
+	var attachment json.RawMessage
+	first.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		if event.Kind == "attached" {
+			attachment, _ = json.Marshal(event.Data)
+		}
+	}
+	first.Config.Tools[0].Handler = func(ctx context.Context, input map[string]any) (any, error) {
+		time.AfterFunc(time.Second, func() { detach(promptrun.ErrDetached) })
+		return tools[0].Handler(ctx, input)
+	}
+	_, err := promptrun.Run(ctx, first)
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	require.NotEmpty(t, attachment)
+
+	// While no caller relays it, the run goes on and makes its second call.
+	var where Attachment
+	require.NoError(t, json.Unmarshal(attachment, &where))
+	env, err := f.client(t).Open(t.Context(), substrate.Environment{ID: where.Environment})
+	require.NoError(t, err)
+	require.NoError(t, env.WriteFile(t.Context(), path.Join(RunDir, "continue"), 0o644, strings.NewReader("")))
+
+	second := f.input("fix the build after a pause")
+	second.Config.Tools = tools
+	second.TakeOver = attachment
+	var kinds []string
+	second.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) { kinds = append(kinds, event.Kind) }
+	result, err := promptrun.Run(t.Context(), second)
+	require.NoError(t, err, environmentLog(err))
+	assert.Equal(t, `fixed after {"found":"build"} and {"found":"after the pause"}, with work in progress`, result.Response.Text)
+	assert.Equal(t, []string{"taken-over", "commits", "deleted"}, kinds)
+	worktree := result.Response.Workspace.Worktree
+	require.NotNil(t, worktree)
+	assert.Equal(t, where.Branch, worktree.Branch, "the run's commits come back where its first caller would have brought them")
+	assert.Equal(t, f.head, worktree.Base)
+	assert.Equal(t, "fixed", f.git(t, "show", worktree.Branch+":fixed.txt"))
+	assert.Equal(t, []string{"ate-env/" + where.Environment}, f.server.Deleted())
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []any{"build", "build", "after the pause"}, queries,
+		"the caller that takes the run over is handed the run's calls from its start, the call made while no caller relayed it among them")
+}
+
+func TestARunWhoseEnvironmentIsGoneCannotBeTakenOver(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.TakeOver = json.RawMessage(`{"run":"0123456789ab","environment":"captain-run-0123456789ab","process":"p-1","repository":"` + f.repo + `","base":"` + f.head + `","setup":"` + f.head + `","branch":"captain/substrate/0123456789ab"}`)
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "take over substrate run 0123456789ab: its environment captain-run-0123456789ab is gone")
+}
+
+func TestATakeOverWithoutAnAttachmentIsRefused(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build")
+	in.TakeOver = json.RawMessage(`{"run":"0123456789ab"}`)
+
+	_, err := promptrun.Run(t.Context(), in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "take over substrate run 0123456789ab: its attachment names no environment or process")
 }
 
 func TestACallersHooksWithoutTheirDataAreRefused(t *testing.T) {
@@ -369,6 +704,22 @@ func TestARunFromACommitStartsThereInARepositoryWithoutACheckout(t *testing.T) {
 	assert.Equal(t, "fixed.txt\n", string(show), "the run's commit is on the branch, in the bare repository")
 }
 
+// An environment whose template mounts a prepared workspace already holds the run's checkout, so
+// only the task goes in.
+func TestARunInAPreparedWorkspaceSendsTheTaskWithoutABundle(t *testing.T) {
+	f := newFixture(t)
+	in := f.input("fix the build without the caller's work")
+	options := in.Config.SandboxSelection.Options
+	options["ref"] = f.head
+	options["preparedWorkspace"] = "/workspace/src"
+	options["prepare"] = []any{"gavel", "runner", "prepare", "--dir", "/workspace/src"}
+
+	result, err := promptrun.Run(t.Context(), in)
+	require.NoError(t, err, environmentLog(err))
+	assert.JSONEq(t, fmt.Sprintf(`{"bundle": false, "prepared": {"dir": "/workspace/src", "commit": %q, "prepare": ["gavel", "runner", "prepare", "--dir", "/workspace/src"]}}`, f.head),
+		result.Response.Text)
+}
+
 func TestARunsOutputGoesWhereItsCallerSays(t *testing.T) {
 	f := newFixture(t)
 	in := f.input("exit without a result")
@@ -388,7 +739,15 @@ func TestAResumedSessionIsRefused(t *testing.T) {
 	in.Resolved.Spec.SessionID = "session-1"
 
 	_, err := promptrun.Run(t.Context(), in)
-	require.EqualError(t, err, `sandbox substrate can't resume session session-1: the run's environment starts without the agent's earlier sessions`)
+	require.ErrorContains(t, err, `sandbox substrate can't resume session session-1: no transcript of it is under `+os.Getenv("HOME"))
+
+	// A caller that keeps its own transcripts must pass the session's: this home isn't read for it.
+	transcript := filepath.Join(os.Getenv("HOME"), ".claude", "projects", "-elsewhere", "session-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
+	require.NoError(t, os.WriteFile(transcript, []byte(`{"type":"user"}`+"\n"), 0o644))
+	in.OnTranscript = func(string, string, []byte) {}
+	_, err = promptrun.Run(t.Context(), in)
+	require.EqualError(t, err, `sandbox substrate can't resume session session-1: its caller keeps the run's transcripts, so it must pass the session's as Input.SeedTranscripts`)
 	assert.Empty(t, f.server.Deleted(), "nothing was created")
 }
 
@@ -492,4 +851,31 @@ func TestARunsCommitsComeBackOnTheBranchItsCallerNames(t *testing.T) {
 	require.NoError(t, err, environmentLog(err))
 	assert.Equal(t, "gavel/todo1234-run56789", result.Response.Workspace.Worktree.Branch)
 	assert.Equal(t, "fix the build", f.git(t, "log", "-1", "--format=%s", "gavel/todo1234-run56789"))
+}
+
+func TestASeedTheRunLeavesAsItIsIsNeverListed(t *testing.T) {
+	home := t.TempDir()
+	seen, err := seedTranscripts(home, "", "session-1", []remoterun.Transcript{
+		{Source: "claude", Name: "project/session-1.jsonl", Data: []byte("earlier\n")},
+		{Source: "claude", Name: "project/session-1/subagents/agent-1.jsonl", Data: []byte("helper\n")},
+	})
+	require.NoError(t, err)
+	var listed []remoterun.TranscriptFile
+	watcher := &transcriptWatcher{home: home, seen: seen, send: func(message remoterun.Message) error {
+		listed = append(listed, message.Transcripts.Files...)
+		return nil
+	}}
+
+	require.NoError(t, watcher.sync())
+	assert.Empty(t, listed, "the seeds are as the caller sent them")
+	assert.Empty(t, watcher.all().Files)
+
+	session := filepath.Join(home, ".claude", "projects", "project", "session-1.jsonl")
+	require.NoError(t, os.WriteFile(session, []byte("earlier\nresumed\n"), 0o600))
+	require.NoError(t, watcher.sync())
+	require.Len(t, listed, 1)
+	assert.Equal(t, "project/session-1.jsonl", listed[0].Name)
+	all := watcher.all().Files
+	require.Len(t, all, 1, "only the seed the run went on with goes back")
+	assert.Equal(t, "project/session-1.jsonl", all[0].Name)
 }

@@ -89,14 +89,14 @@ var _ = Describe("Database context registry", Serial, func() {
 	})
 
 	It("reads the default context when nothing selects one", func(ctx SpecContext) {
-		result, err := RunSessionLive(ctx, SessionLiveOptions{Source: "all", All: true, Limit: 10})
+		result, err := RunSessionList(ctx, SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sessionProviderIDs(result)).To(ConsistOf("default-session"))
 	})
 
 	It("reads the context bound to the request context", func(ctx SpecContext) {
-		result, err := RunSessionLive(ContextWithDatabaseContext(ctx, secondaryContext), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+		result, err := RunSessionList(ContextWithDatabaseContext(ctx, secondaryContext), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sessionProviderIDs(result)).To(ConsistOf("secondary-session"))
@@ -123,12 +123,16 @@ var _ = Describe("Database context registry", Serial, func() {
 			{"", "default-prompt"},
 			{secondaryContext, "consumer-prompt"},
 		} {
-			req := httptest.NewRequest(http.MethodGet, "/api/captain/prompt/names", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/prompt?source=executed", nil)
 			if item.context != "" {
 				req.AddCookie(&http.Cookie{Name: databaseContextCookie, Value: item.context})
 			}
 			response := httptest.NewRecorder()
-			DatabaseContextMiddleware(http.HandlerFunc(handleNamedPrompts)).ServeHTTP(response, req)
+			DatabaseContextMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				names, err := listPrompts(r.Context(), PromptListOptions{Source: r.URL.Query().Get("source")})
+				Expect(err).NotTo(HaveOccurred())
+				writeServeJSON(w, http.StatusOK, names)
+			})).ServeHTTP(response, req)
 			Expect(response.Code).To(Equal(http.StatusOK))
 			var names []database.NamedPrompt
 			Expect(json.Unmarshal(response.Body.Bytes(), &names)).To(Succeed())
@@ -138,7 +142,7 @@ var _ = Describe("Database context registry", Serial, func() {
 	})
 
 	It("reports the active context's database identity, not the default's", func(ctx SpecContext) {
-		result, err := RunSessionLive(ContextWithDatabaseContext(ctx, secondaryContext), SessionLiveOptions{Source: "all", All: true, Limit: 10})
+		result, err := RunSessionList(ContextWithDatabaseContext(ctx, secondaryContext), SessionListOptions{Live: true, Source: "all", All: true, Limit: 10})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Database.Source).To(Equal("test secondary"))
@@ -189,7 +193,7 @@ var _ = Describe("Database context registry", Serial, func() {
 })
 
 // sessionProviderIDs identifies which database answered a read.
-func sessionProviderIDs(result SessionLiveResult) []string {
+func sessionProviderIDs(result SessionListResult) []string {
 	ids := make([]string, 0, len(result.Sessions))
 	for _, session := range result.Sessions {
 		ids = append(ids, session.ID)

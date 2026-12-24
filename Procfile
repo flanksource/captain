@@ -1,1 +1,1 @@
-dev: killport 9020; go run ./cmd/captain serve --dev --port 9020
+dev: make build install && killport 9020; captain serve --port 9020

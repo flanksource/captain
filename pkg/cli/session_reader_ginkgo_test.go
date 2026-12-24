@@ -45,13 +45,13 @@ var _ = Describe("SessionReader", Ordered, func() {
 		})).To(Succeed())
 
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionReader(hosts)))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionReader(hosts)))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
 
 	It("reads a session from the database it is given", func(ctx SpecContext) {
-		response := getSession(ctx, server.URL+"/api/captain/sessions/"+sessionID, "application/json")
+		response := getSession(ctx, server.URL+"/api/v1/sessions/"+sessionID, "application/json")
 		defer response.Body.Close()
 		body, err := io.ReadAll(response.Body)
 		Expect(err).NotTo(HaveOccurred())
@@ -65,7 +65,7 @@ var _ = Describe("SessionReader", Ordered, func() {
 	It("follows a session in the database it is given", func(ctx SpecContext) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		response := getSession(streamCtx, server.URL+"/api/captain/sessions/"+sessionID+"?follow=1", "")
+		response := getSession(streamCtx, server.URL+"/api/v1/sessions/"+sessionID+"?follow=1", "")
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusOK))
 		frames := readSSEFrames(response, 1)
@@ -76,7 +76,7 @@ var _ = Describe("SessionReader", Ordered, func() {
 	})
 
 	It("serves none of the session handler's other routes", func() {
-		response, err := http.Post(server.URL+"/api/captain/sessions/"+sessionID+"/tokens", "application/json", strings.NewReader(`{"method":"estimate"}`))
+		response, err := http.Post(server.URL+"/api/v1/sessions/"+sessionID+"/tokens", "application/json", strings.NewReader(`{"method":"estimate"}`))
 		Expect(err).NotTo(HaveOccurred())
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))

@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/workspace"
 	"github.com/google/uuid"
 )
 
@@ -30,7 +32,7 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 	defer cancel()
 	ctx = ai.ContextWithLogger(ctx, t)
 
-	rec, err := promptRecording(ctx, promptRecordingInput{Rendered: rendered, RunID: runID, Binding: binding})
+	rec, err := promptRecording(ctx, promptRecordingInput{Rendered: rendered, RunID: rendered.admissionKey(runID), Binding: binding})
 	if err != nil {
 		return failRun(t, stream, err)
 	}
@@ -62,14 +64,35 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 			stream.observer(iteration, event)
 		}
 	}
+	var answered atomic.Bool
+	observed := onEvent
+	onEvent = func(iteration int, event ai.Event) {
+		if isAnswer(event.Kind) {
+			answered.Store(true)
+		}
+		observed(iteration, event)
+	}
+	stream.trackSandbox(rendered.Config)
+	rendered.Config.OnApproval = stream.approvalFunc(rendered)
 	result, err := promptrun.Run(ctx, promptrun.Input{
 		Resolved: promptResolution(rendered, req),
 		Config:   rendered.Config,
+		Catalogs: rendered.catalogs,
 		OnEvent:  onEvent,
 		Timeout:  timeout,
 		NoStream: noStream,
 		Record:   rec,
+		OnWorkspace: func(ctx context.Context, cwd string, ws *workspace.Workspace) {
+			stream.trackWorkspace(ctx, preparedRun{Cwd: cwd, Workspace: ws, Checkout: checkoutOf(req)})
+		},
 	})
+	if rendered.replaceable(ctx, stream, answered.Load(), err) {
+		fallback, fallbackErr := startResumeFallback(t, stream, rendered, err)
+		if fallbackErr != nil {
+			return failRun(t, stream, fallbackErr)
+		}
+		return runPromptWorkflow(t, fallback, timeout, runID, stream, binding, noStream)
+	}
 	stream.setRunMetadata(result.SessionID, firstNonEmpty(result.Model, rendered.Model))
 	if result.Response != nil && result.Response.Context != nil {
 		stream.setSessionContext(*result.Response.Context)
@@ -121,7 +144,7 @@ func announceAdmittedSession(t *task.Task, stream *runStream, rec *promptrun.Rec
 
 // captainSessionsMount is where captain serve mounts SessionHandler, so a
 // session reference's href reads the session it names.
-const captainSessionsMount = "/api/captain/sessions"
+const captainSessionsMount = "/api/v1/sessions"
 
 // setTaskSession names the captain session on the run's task and, when the
 // task sits in the run's own group, on that group so run listings carry it; a

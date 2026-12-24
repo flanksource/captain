@@ -32,7 +32,7 @@ var _ = DescribeTable("model effort resolution",
 		Expect(effective).To(Equal(expected))
 	},
 	Entry("keeps a supported tier", OpenAI, ModeAPI, "gpt-5.6", api.EffortMax, api.EffortMax),
-	Entry("uses the highest known tier", OpenAI, ModeAgent, "gpt-5.5", api.EffortMax, api.EffortXHigh),
+	Entry("uses the lower middle of four tiers", OpenAI, ModeAgent, "gpt-5.5", api.EffortMax, api.EffortMedium),
 	Entry("keeps an uncataloged model permissive", OpenAI, ModeAgent, "gpt-future", api.EffortUltra, api.EffortUltra),
 	Entry("omits effort for a model without a reasoning knob", DeepSeek, ModeAPI, "deepseek-v4-pro", api.EffortHigh, api.EffortNone),
 )
@@ -55,10 +55,10 @@ var _ = Describe("model effort runtime validation", func() {
 		_, err := provider.Execute(context.Background(), Request{})
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(capture.request.Effort).To(Equal(api.EffortXHigh))
+		Expect(capture.request.Effort).To(Equal(api.EffortMedium))
 	})
 
-	It("degrades an unsupported effort to the highest supported tier at debug level", func() {
+	It("logs the middle tier chosen for an unsupported effort at debug level", func() {
 		capture := &effortCaptureProvider{runtime: RuntimeOf(Google, ModeAPI), model: "gemini-3.6-flash"}
 		provider := withEffortValidation(capture, api.EffortXHigh)
 		logs := logger.NewBufferedLogger(10)
@@ -67,13 +67,13 @@ var _ = Describe("model effort runtime validation", func() {
 		_, err := provider.Execute(ContextWithLogger(context.Background(), logs), Request{})
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(capture.request.Effort).To(Equal(api.EffortHigh))
+		Expect(capture.request.Effort).To(Equal(api.EffortMedium))
 		Expect(logs.GetLogsByLevel(logger.Warn)).To(BeEmpty())
 		Expect(logs.GetLogsByLevel(logger.Debug)).To(ConsistOf(
 			HaveField("Message", SatisfyAll(
 				// The agent is named in selector notation, not "model %q on %s".
 				ContainSubstring("api:gemini-3.6-flash:xhigh"),
-				ContainSubstring(`using highest supported effort "high"`),
+				ContainSubstring(`using middle effort "medium"`),
 			)),
 		))
 	})

@@ -243,6 +243,7 @@ func TestRunAIModels_HidesLegacyByDefault(t *testing.T) {
 					{"id": "gpt-6-astra"},
 					{"id": "gpt-6.2-sol"},
 					{"id": "gpt-6.2-astra"},
+					{"id": "gpt-6.3-astra"},
 					{"id": "gpt-5-mini"},
 					{"id": "gpt-5-codex"},
 					{"id": "gpt-5.5-pro"},
@@ -273,7 +274,7 @@ func TestRunAIModels_HidesLegacyByDefault(t *testing.T) {
 	res := got.(AIModelsResult)
 
 	// Suffixed IDs survive only while the catalog marks them preferred.
-	want := []string{"gpt-5", "gpt-5.1", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol"}
+	want := []string{"gpt-5", "gpt-5.1", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"}
 	if len(res.Rows) != len(want) {
 		t.Fatalf("rows = %d, want %d (%v)", len(res.Rows), len(want), res.Rows)
 	}

@@ -116,7 +116,7 @@ describe("SessionDetail typed approval decisions", () => {
 
     await vi.waitFor(() => expect(onRefresh).toHaveBeenCalled());
     expect(postedTo(fetcher)).toEqual({
-      url: "/api/chat/sessions/stored-session/approvals/approval-7",
+      url: "/api/v1/sessions/stored-session/approvals/approval-7",
       body: { approved: true, scope: "session", grants: { filesystem: { writableRoots: ["/repo/.git"] } } },
     });
     vi.unstubAllGlobals();

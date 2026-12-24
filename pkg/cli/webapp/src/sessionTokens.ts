@@ -1,7 +1,7 @@
 import type { SessionTokenSizer, SessionTokenSizingResult } from "@flanksource/clicky-ui/ai";
 
 export const sizeSessionTokens: SessionTokenSizer = async (request, signal) => {
-  const response = await fetch(`/api/captain/sessions/${encodeURIComponent(request.sessionId)}/tokens`, {
+  const response = await fetch(`/api/v1/sessions/${encodeURIComponent(request.sessionId)}/tokens`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ method: request.method, rowIds: request.rowIds, ...(request.revision !== undefined ? { revision: request.revision } : {}) }),

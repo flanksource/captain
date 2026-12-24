@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sessionprocess "github.com/flanksource/captain/pkg/session/process"
+	sessionstate "github.com/flanksource/captain/pkg/session/state"
 	clickyprocess "github.com/flanksource/clicky/process"
 )
 
@@ -74,7 +75,7 @@ type browserLinkRecord struct {
 // launched it. Each signal is tried in turn and the first that names a session
 // wins; an unattributable session reports BrowserLinkNone rather than a guess.
 func resolveBrowserLink(sidecar browserSidecar, inputs BrowserLinkInputs) BrowserLink {
-	link := BrowserLink{Surface: sessionprocess.SurfaceFromEnvironment(inputs.Env)}
+	link := BrowserLink{Surface: sessionstate.SurfaceFromEnvironment(inputs.Env)}
 	if source, sessionID := agentIdentityFromEnv(inputs.Env); sessionID != "" {
 		link.Source = BrowserLinkEnv
 		link.AgentSource = source

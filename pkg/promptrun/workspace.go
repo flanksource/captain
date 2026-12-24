@@ -3,7 +3,10 @@ package promptrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 
 	"github.com/flanksource/captain/pkg/ai/agent/setup"
 	"github.com/flanksource/captain/pkg/api"
@@ -25,6 +28,11 @@ func ReconcileWorkspace(ctx context.Context, db *database.DB, run *database.Prom
 		return fmt.Errorf("decode run %s spec: %w", run.ID, err)
 	}
 	if spec.Cwd() == "" {
+		return nil
+	}
+	// A workspace already removed (a torn-down or cleaned-up worktree) has
+	// nothing left to inspect, so there is nothing to record.
+	if _, err := os.Stat(spec.Cwd()); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	workspace, err := setup.InspectWorkspace(spec.Cwd())

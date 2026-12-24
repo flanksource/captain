@@ -24,10 +24,12 @@ jobs:
         with:
           restore: false
       - name: Lint with Gavel
-        uses: flanksource/gavel@fa6cc17dc723d13a354febfee843b3323a9a9251 # v0.0.79
+        uses: flanksource/gavel@4cd24bf5eedba3a70ecd9ee846a8d9943b027088 # v0.0.231
         with:
-          args: lint golangci-lint
-          version: v0.0.54
+          # A cold golangci-lint run (no Go cache restore) takes ~5m, the
+          # per-linter default, so give it headroom.
+          args: lint golangci-lint --timeout 15m
+          version: v0.0.114
           artifact-name: gavel-lint-results
           comment-header: captain-gavel-lint
           comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -50,27 +52,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/commons-db/bin
           key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}
-      # The gitagent e2e suite drives the compiled binary. Building it here
-      # rather than inside a test keeps the build out of that test's deadline:
-      # a dependency bump empties the build cache, and the build then takes
-      # minutes, timing out the package for reasons unrelated to the code.
-      - name: Build captain for the e2e suite
-        run: |
-          go build -o "${{ runner.temp }}/captain" ./cmd/captain
-          echo "CAPTAIN_TEST_BINARY=${{ runner.temp }}/captain" >> "$GITHUB_ENV"
       # dbtest shares one embedded PostgreSQL server while isolating each test
       # with a leased ephemeral database.
       # pkg/cli/webapp is ignored: its vitest suite needs a sibling clicky-ui
       # checkout (a link: dependency), which does not exist on CI runners.
       - name: Test with Gavel
-        uses: flanksource/gavel@fa6cc17dc723d13a354febfee843b3323a9a9251 # v0.0.79
+        uses: flanksource/gavel@4cd24bf5eedba3a70ecd9ee846a8d9943b027088 # v0.0.231
         with:
           # --test-timeout is the per-package deadline (gavel defaults to 5m).
           # pkg/ai/fixture drives real agent subprocesses and exceeded it on a
           # loaded runner, and a killed suite writes no ginkgo report, so one
           # slow package was reported as three failures.
           args: test --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
-          version: v0.0.54
+          version: v0.0.114
+          timeout-minutes: 50
           artifact-name: gavel-test-results
           comment-header: captain-gavel-test
           comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}

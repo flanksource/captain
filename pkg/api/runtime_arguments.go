@@ -107,6 +107,12 @@ var codexCLIArguments = []runtimeArgumentBinding{
 }
 
 var codexAgentArguments = []runtimeArgumentBinding{
+	mappedArgument("CODEX_HOME", "memory.skipUser|memory.bare"),
+	mappedArgument("project_doc_max_bytes", "memory.skipProject|memory.bare"),
+	mappedArgument("skills.include_instructions", "memory.skipSkills|memory.bare"),
+	mappedArgument("features.hooks", "memory.skipHooks|memory.bare"),
+	mappedArgument("memories.use_memories", "memory.skipMemory|memory.bare"),
+	mappedArgument("memories.generate_memories", "memory.skipMemory|memory.bare"),
 	mappedArgument("thread/start.cwd", "setup.cwd"),
 	mappedArgument("thread/start.model", "model"),
 	mappedArgument("thread/start.approvalPolicy", "permissions.mode"),
@@ -114,6 +120,7 @@ var codexAgentArguments = []runtimeArgumentBinding{
 	mappedArgument("thread/start.runtimeWorkspaceRoots", "permissions.directories"),
 	mappedArgument("thread/start.ephemeral", "memory.skipMemory|memory.bare|permissions.presets"),
 	mappedArgument("thread/resume.threadId", "sessionId"),
+	managedArgument("thread/resume.excludeTurns", "Captain requests thread metadata without replaying prior turns in the resume response."),
 	mappedArgument("thread/resume.cwd", "setup.cwd"),
 	mappedArgument("thread/resume.approvalPolicy", "permissions.mode"),
 	mappedArgument("thread/resume.approvalsReviewer", "permissions.mode"),
@@ -207,6 +214,7 @@ func RuntimeSchemaFor(p *ModelProvider, mode RuntimeMode) map[string]any {
 // transports bind arguments; the API mode has none.
 var runtimeArgumentMatrix = map[Runtime][]runtimeArgumentBinding{
 	RuntimeOf(Anthropic, ModeCLI):   claudeCLIArguments,
+	RuntimeOf(SubQ, ModeCLI):        claudeCLIArguments,
 	RuntimeOf(Anthropic, ModeAgent): claudeAgentArguments,
 	RuntimeOf(Anthropic, ModeCmux):  claudeCmuxArguments,
 	RuntimeOf(OpenAI, ModeCLI):      codexCLIArguments,
@@ -231,6 +239,9 @@ func runtimeCommonPaths(p *ModelProvider, mode RuntimeMode) []string {
 	}
 	if p != Jev {
 		paths = append(paths, "temperature")
+	}
+	if appliesRequestTimeout(RuntimeOf(p, mode)) {
+		paths = append(paths, "budget.requestTimeout")
 	}
 	if p != nil {
 		if caps, found := p.Caps(mode); found {

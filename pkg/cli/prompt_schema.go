@@ -113,7 +113,7 @@ func PromptSchemaDocument(ctx context.Context) (map[string]any, error) {
 // schemaAdapters sources the probed adapters through pkg/ai's cache. It is a
 // package var so tests can substitute a deterministic, network-free stub.
 var schemaAdapters = func() ([]AdapterStatus, error) {
-	adapters, err := ai.CachedAdapters(time.Now())
+	adapters, err := ai.ProviderCatalog(ai.WhoamiOptions{Models: true}, time.Now())
 	if errors.Is(err, ai.ErrAdapterProbeUnsettled) {
 		return adapters, nil
 	}

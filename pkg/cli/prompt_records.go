@@ -138,19 +138,25 @@ func resolvePromptRecordByName(sources []promptSource, name string) (promptRecor
 				matches = append(matches, record)
 			}
 		}
-		if len(matches) == 0 {
-			continue
+		if len(matches) != 0 {
+			return selectPromptRecord(name, matches)
 		}
-		if len(matches) == 1 {
-			return matches[0], nil
-		}
-		paths := make([]string, len(matches))
-		for i, match := range matches {
-			paths[i] = match.Source.Label + ":" + match.Rel
-		}
-		return promptRecord{}, fmt.Errorf("prompt name %q is ambiguous (%s); use a prompt id or path", name, strings.Join(paths, ", "))
 	}
-	return promptRecord{}, fmt.Errorf("prompt %q not found", name)
+	return selectPromptRecord(name, nil)
+}
+
+func selectPromptRecord(name string, matches []promptRecord) (promptRecord, error) {
+	switch len(matches) {
+	case 0:
+		return promptRecord{}, fmt.Errorf("prompt %q not found", name)
+	case 1:
+		return matches[0], nil
+	}
+	paths := make([]string, len(matches))
+	for i, match := range matches {
+		paths[i] = match.Source.Label + ":" + match.Rel
+	}
+	return promptRecord{}, fmt.Errorf("prompt name %q is ambiguous (%s); use a prompt id or path", name, strings.Join(paths, ", "))
 }
 
 func isBarePromptFilename(id string) bool {
@@ -182,17 +188,6 @@ func filePromptRecord(id string) (promptRecord, error) {
 	return record, nil
 }
 
-func promptSummary(record promptRecord) (PromptSummary, error) {
-	content, err := readPromptContent(record)
-	if err != nil {
-		if record.LinkError != nil || record.ReadPath != "" {
-			return promptLinkWarning(record, err), nil
-		}
-		return PromptSummary{}, err
-	}
-	return promptSummaryOrRepair(record, content), nil
-}
-
 // promptSummaryOrRepair keeps a prompt that no longer parses listable: the base
 // summary carries the parser message so the UI can offer the raw source for
 // repair instead of a dead row.
@@ -206,32 +201,18 @@ func promptSummaryOrRepair(record promptRecord, content string) PromptSummary {
 	return summary
 }
 
-func promptDetail(record promptRecord) (PromptDetail, error) {
-	content, err := readPromptContent(record)
-	if err != nil {
-		if record.LinkError != nil || record.ReadPath != "" {
-			return PromptDetail{PromptSummary: promptLinkWarning(record, err)}, nil
-		}
-		return PromptDetail{}, err
-	}
+func promptDetail(ctx context.Context, record promptRecord) (PromptDetail, error) {
 	if record.UpdatedAt == "" {
 		record.UpdatedAt = promptRecordModTime(record)
 	}
-	return promptDetailFromContent(record, content)
-}
-
-// promptDetailFromContent builds the editable view of a prompt. Content that no
-// longer parses is still returned — with ParseError set and no run seed — so the
-// editor can show the raw source for repair rather than refusing to open it.
-func promptDetailFromContent(record promptRecord, content string) (PromptDetail, error) {
-	detail, err := parsedPromptDetail(record, content)
-	if err == nil {
-		return detail, nil
+	doc, err := loadPromptDocument(ctx, record)
+	if err != nil {
+		return PromptDetail{}, err
 	}
-	summary := basePromptSummary(record)
-	summary.ParseError = err.Error()
-	summary.Version = promptVersion(content)
-	return PromptDetail{PromptSummary: summary, Content: content}, nil
+	if doc.Summary.ParseError != "" || len(doc.Summary.Diagnostics) > 0 {
+		return PromptDetail{PromptSummary: doc.Summary, Content: doc.Content}, nil
+	}
+	return editablePrompt(doc.Summary, doc.Content)
 }
 
 // parsedPromptDetail is the strict form: it fails on any content that cannot be
@@ -242,10 +223,16 @@ func parsedPromptDetail(record promptRecord, content string) (PromptDetail, erro
 	if err != nil {
 		return PromptDetail{}, err
 	}
+	return editablePrompt(summary, content)
+}
+
+func editablePrompt(summary PromptSummary, content string) (PromptDetail, error) {
 	inspection, err := inspectPrompt(content, nil)
 	if err != nil {
 		return PromptDetail{}, err
 	}
+	// Authored field presence is intentionally absent from the JSON list projection.
+	summary.Runtimes = inspection.Runtimes
 	_, fanOut := inspection.Metadata["fanout"]
 	summary.Version = promptVersion(content)
 	spec := &api.Spec{Model: api.Model{

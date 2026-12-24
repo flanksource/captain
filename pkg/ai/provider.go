@@ -21,6 +21,7 @@ var (
 	OpenAI    = api.OpenAI
 	Google    = api.Google
 	DeepSeek  = api.DeepSeek
+	SubQ      = api.SubQ
 	Jev       = api.Jev
 	Bash      = api.Bash
 )

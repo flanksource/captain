@@ -144,6 +144,9 @@ func legacyMergeBudget(b, o Budget) Budget {
 	if o.Timeout != "" {
 		b.Timeout = o.Timeout
 	}
+	if o.RequestTimeout != "" {
+		b.RequestTimeout = o.RequestTimeout
+	}
 	return b
 }
 
@@ -229,8 +232,10 @@ func neutralize(s Spec) Spec {
 	// each key is an independent setting.
 	s.ToolPreferences = nil
 	s.Tools = nil
+	s.MCP = nil
 	s.CLIArgs = nil
 	s.Labels = nil
+	s.Variables = nil
 	s.Prompt.Metadata = nil
 	s.Permissions.Plugins = nil
 	s.Permissions.Skills = nil

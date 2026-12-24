@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Select } from "@flanksource/clicky-ui/components";
 import {
@@ -19,6 +19,7 @@ import {
   batchChatTargetState,
   batchChatTargets,
   batchSessionCollection,
+  batchStreamRevision,
   promptBatchDisplay,
 } from "./sessionCollection";
 
@@ -32,11 +33,18 @@ export function PromptBatchInspector({
   const query = useQuery({
     queryKey: ["prompt-batch", handle.batchId],
     queryFn: () => fetchSession(handle.batchId),
-    refetchInterval: 2_000,
   });
   const [streams, setStreams] = useState<Record<string, PromptRunStreamState>>(
     {},
   );
+  const { refetch } = query;
+  const revision = batchStreamRevision(handle, streams);
+  const fetchedRevision = useRef(revision);
+  useEffect(() => {
+    if (fetchedRevision.current === revision) return;
+    fetchedRevision.current = revision;
+    void refetch();
+  }, [refetch, revision]);
   const updateStream = useCallback(
     (runID: string, state: PromptRunStreamState) =>
       setStreams((current) =>
@@ -84,6 +92,9 @@ export function PromptBatchInspector({
     onTerminal: async () => {
       await query.refetch();
     },
+    transcript: query.data?.sessions.find(
+      (item) => item.captainId === target?.sessionId,
+    )?.detail?.messages,
   });
 
   useEffect(() => {

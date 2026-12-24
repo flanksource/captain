@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// SandboxRef selects one of Captain's four sandbox modes. A scalar is shorthand
+// SandboxRef selects one of Captain's five sandbox modes. A scalar is shorthand
 // for a mode with no overrides; the object form carries the provider-neutral
 // native-isolation policy plus external-backend selection.
 //
@@ -21,18 +21,22 @@ type SandboxRef struct {
 	Mode SandboxKind `json:"mode,omitempty" yaml:"mode,omitempty"`
 	// Backend names a configured Docker or Git Agent backend.
 	Backend string `json:"backend,omitempty" yaml:"backend,omitempty"`
-	// Policy is translated into the active provider's native sandbox settings.
+	// Policy is translated into the active provider's native sandbox settings. Substrate takes only
+	// its network.allowedDomains: hosts the run asks to reach, which its backend must allow.
 	Policy *NativeSandboxPolicy `json:"policy,omitempty" yaml:"policy,omitempty"`
 	// Agent optionally pins one enrolled agent of a Git Agent backend.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`
 	// Dispatch bounds Git Agent submissions and retries.
 	Dispatch *SandboxDispatchPolicy `json:"dispatch,omitempty" yaml:"dispatch,omitempty"`
+	// Within names the sandbox environment an unsandboxed run is inside, whose boundary it relies
+	// on: captain hands a whole run to a substrate environment, where it runs with mode off.
+	Within SandboxKind `json:"within,omitempty" yaml:"within,omitempty"`
 }
 
 type sandboxRefAlias SandboxRef
 
 func (r SandboxRef) isScalar() bool {
-	return r.Backend == "" && r.Policy == nil && r.Agent == "" && r.Dispatch == nil
+	return r.Backend == "" && r.Policy == nil && r.Agent == "" && r.Dispatch == nil && r.Within == ""
 }
 
 func (r SandboxRef) MarshalJSON() ([]byte, error) {
@@ -126,7 +130,7 @@ func sandboxModeSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Type:        "string",
 		Enum:        enumValues(AllSandboxModes()),
-		Description: "Isolation boundary: off, provider-native, Docker, or Git Agent",
+		Description: "Isolation boundary: off, provider-native, Docker, Git Agent, or Substrate",
 	}
 }
 
@@ -144,7 +148,10 @@ func (r SandboxRef) ValidateStructure() error {
 			return err
 		}
 	}
-	if r.Policy != nil && r.Mode != SandboxNative {
+	if r.Policy != nil && r.Mode == SandboxSubstrate && !r.Policy.onlyAllowsDomains() {
+		return fmt.Errorf("sandbox mode substrate takes only network.allowedDomains from a policy")
+	}
+	if r.Policy != nil && r.Mode != SandboxNative && r.Mode != SandboxSubstrate {
 		return fmt.Errorf("native policy requires sandbox mode native, got %q", r.Mode)
 	}
 	if r.Backend != "" && r.Mode != "" && r.Mode != SandboxDocker && r.Mode != SandboxGitAgent && r.Mode != SandboxSubstrate {
@@ -152,6 +159,12 @@ func (r SandboxRef) ValidateStructure() error {
 	}
 	if (r.Agent != "" || r.Dispatch != nil) && r.Mode != "" && r.Mode != SandboxGitAgent {
 		return fmt.Errorf("sandbox agent/dispatch settings require git-agent mode, got %q", r.Mode)
+	}
+	if r.Within != "" && r.Mode != SandboxOff {
+		return fmt.Errorf("sandbox within names the environment an unsandboxed run is inside, so it requires mode off, got %q", r.Mode)
+	}
+	if r.Within != "" && r.Within != SandboxSubstrate {
+		return fmt.Errorf("sandbox within names a substrate environment, the only one a run is handed inside, got %q", r.Within)
 	}
 	if err := r.Policy.Validate(); err != nil {
 		return err

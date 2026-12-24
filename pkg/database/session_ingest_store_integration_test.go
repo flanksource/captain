@@ -381,7 +381,6 @@ func TestIngestTranscriptAndReadStores(t *testing.T) {
 		// A corrected observation can be rebound to another session. Its upsert
 		// must still close the impossible identity for the same OS PID.
 		input.SessionID = session.ID
-		require.NoError(t, db.EndOtherSessionProcesses(t.Context(), session.ID, input.PID, correctStart))
 		input.ProcessStartedAt = correctStart
 		require.NoError(t, db.UpsertSessionProcess(t.Context(), input))
 

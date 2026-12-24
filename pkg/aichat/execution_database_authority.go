@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/captain/pkg/budgets"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runowner"
 	"github.com/google/uuid"
 )
 
@@ -126,6 +127,9 @@ func (a *DatabaseExecutionAuthority) Begin(
 		if run.State != database.PromptRunStatePending {
 			return fmt.Errorf("chat request %q already has prompt run %s in state %s", request.RequestID, run.ID, run.State)
 		}
+		if run, createErr = runowner.Claim(ctx, tx, run.ID, runowner.ClaimOptions{}); createErr != nil {
+			return fmt.Errorf("claim chat prompt run: %w", createErr)
+		}
 		modelCallID, createErr := tx.CreateChatModelCall(ctx, database.CreateChatModelCallInput{
 			TurnID: turn.ID, PromptRunID: run.ID, Model: request.Spec.Name,
 			Provider: request.Spec.Provider.Name, Mode: string(request.Spec.Mode), Effort: string(request.Spec.Effort),
@@ -218,7 +222,7 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		return nil, fmt.Errorf("provider approval %s has no prompt run or turn", request.ID)
 	}
 	requests, err := a.db.ListTurnRequests(ctx, database.TurnRequestFilter{
-		SessionID: sessionID, PromptRunID: request.PromptRunID,
+		SessionID: sessionID, PromptRunID: request.PromptRunID, ExcludePrompts: true,
 	})
 	if err != nil {
 		return nil, err
@@ -290,6 +294,11 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The process resolving the approval runs the continuation, so it drives
+	// the run from here on, whichever process parked it.
+	if resumed, err = runowner.Claim(ctx, a.db, resumed.ID, runowner.ClaimOptions{TakeOver: true}); err != nil {
+		return nil, fmt.Errorf("claim resumed chat prompt run: %w", err)
 	}
 	modelCallID, err = a.db.CreateChatModelCall(ctx, database.CreateChatModelCallInput{
 		TurnID: turn.ID, PromptRunID: run.ID, Model: spec.Name,

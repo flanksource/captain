@@ -62,13 +62,13 @@ var _ = Describe("SessionHandler live chat controls", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		mux := http.NewServeMux()
-		mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", SessionHandler()))
+		mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", SessionHandler()))
 		server = httptest.NewServer(mux)
 		DeferCleanup(server.Close)
 	})
 
 	sessionURL := func(id, route string) string {
-		return server.URL + "/api/captain/sessions/" + id + "/" + route
+		return server.URL + "/api/v1/sessions/" + id + "/" + route
 	}
 
 	call := func(ctx context.Context, method, url, body string) (int, []byte) {

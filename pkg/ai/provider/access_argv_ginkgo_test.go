@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/codexhome"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -74,13 +75,13 @@ var _ = Describe("permissions.access read-only on the wire", func() {
 			readOnly := compiledReadOnly(api.RuntimeOf(api.OpenAI, api.ModeAgent))
 			home, err := codexRunHome(readOnly)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(home).To(Equal(filepath.Join(config, "captain", "codex-read-only")))
-			Expect(newCodexAppServerProcess(ai.Config{}, home).Env).To(HaveKeyWithValue("CODEX_HOME", home))
-			Expect(filepath.Join(home, "rules")).NotTo(BeAnExistingFile())
+			Expect(filepath.Dir(home.Path)).To(Equal(filepath.Join(config, "captain", "codex-homes")))
+			Expect(newCodexAppServerProcess(ai.Config{}, home).Env).To(HaveKeyWithValue("CODEX_HOME", home.Path))
+			Expect(filepath.Join(home.Path, "rules")).NotTo(BeAnExistingFile())
 
 			home, err = codexRunHome(ai.Request{Prompt: api.Prompt{User: "review"}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(home).To(BeEmpty())
+			Expect(home.Path).To(BeEmpty())
 			Expect(newCodexAppServerProcess(ai.Config{}, home).Env).NotTo(HaveKey("CODEX_HOME"))
 		})
 
@@ -98,8 +99,8 @@ var _ = Describe("permissions.access read-only on the wire", func() {
 		})
 
 		It("refuses a turn whose access differs from the running app-server's home", func() {
-			server := &CodexAppServer{codexHome: "/isolated", rpc: &jsonrpc.Client{}}
-			Expect(server.ensureStarted(context.Background(), "")).To(MatchError(ContainSubstring("CODEX_HOME")))
+			server := &CodexAppServer{codexHome: codexhome.Home{Path: "/isolated"}, rpc: &jsonrpc.Client{}}
+			Expect(server.ensureStarted(context.Background(), codexhome.Home{})).To(MatchError(ContainSubstring("CODEX_HOME")))
 		})
 	})
 

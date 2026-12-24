@@ -5,8 +5,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("GPT-6.2 Astra", func() {
-	const model = "gpt-6.2-astra"
+var _ = Describe("GPT-6.3 Astra", func() {
+	const model = "gpt-6.3-astra"
 
 	DescribeTable("resolves the exact ID and alias on every OpenAI runtime", func(mode RuntimeMode) {
 		for _, token := range []string{model, "astra", "openai/" + model} {

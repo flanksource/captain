@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @source "./**/*.{ts,tsx}";
-@source "../../../../../clicky-ui/packages/ui/src/**/*.{ts,tsx}";
+@source "../node_modules/@flanksource/clicky-ui/dist/**/*.js";
 
 html,
 body,
@@ -19,6 +19,20 @@ input,
 select,
 textarea {
   font: inherit;
+}
+
+/* An unscaled 4K screen renders the run page's 11-14px text too small to read. */
+@media (min-width: 2560px) {
+  html:has([data-run-page]) {
+    font-size: 125%;
+  }
+}
+
+/* Safari on iPhone zooms the page into any field with text under 16px. */
+@media (pointer: coarse) {
+  html:has([data-run-page]) :is(input, select, textarea) {
+    font-size: 1rem;
+  }
 }
 
 @media (min-width: 40rem) {

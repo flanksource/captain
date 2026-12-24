@@ -28,9 +28,10 @@ describe("session list requests", () => {
     });
 
     expect(executeCommand).toHaveBeenCalledWith(
-      "/api/captain/sessions/live",
+      "/api/v1/sessions",
       "GET",
       expect.objectContaining({
+        live: "true",
         project: "/repos/gavel",
         from: "2026-07-26T21:00:00.000Z",
         before: "2026-07-28T21:00:00.000Z",
@@ -51,6 +52,7 @@ describe("session list requests", () => {
       "/api/v1/sessions",
       "GET",
       {
+      view: "summary",
         source: "codex",
         project: "/repos/gavel",
         q: "file changes",

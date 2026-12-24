@@ -26,6 +26,7 @@ export async function fetchSessionListPage(params: {
     "/api/v1/sessions",
     "GET",
     {
+      view: "summary",
       source: params.source,
       ...projectScopeQuery(params.project),
       q: params.query ?? "",

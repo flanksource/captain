@@ -63,7 +63,7 @@ func RuntimeSandboxCapabilitiesFor(p *ModelProvider, mode RuntimeMode) RuntimeSa
 	}
 	if containsSandboxMode(capabilities.Modes, SandboxNative) {
 		switch p {
-		case Anthropic:
+		case Anthropic, SubQ:
 			capabilities.NativeFields = append([]string(nil), claudeNativeSandboxFields...)
 		case OpenAI:
 			capabilities.NativeFields = append([]string(nil), codexNativeSandboxFields...)
@@ -76,6 +76,9 @@ func RuntimeSandboxCapabilitiesFor(p *ModelProvider, mode RuntimeMode) RuntimeSa
 // translator. Only the local Claude and Codex transports do — the API mode has
 // no process to isolate.
 func runtimeSupportsSandboxKind(p *ModelProvider, mode RuntimeMode, kind SandboxKind) bool {
+	if p == SubQ {
+		return kind == SandboxOff || kind == SandboxNative
+	}
 	if kind != SandboxNative {
 		return true
 	}

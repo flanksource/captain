@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/flanksource/captain/pkg/claude"
@@ -26,9 +25,11 @@ type Process struct {
 	StartedAt     *time.Time
 	CWD           string
 	Command       string
-	// ProviderSessionID is the process's own session id read from its
-	// environment (see environmentSessionID); empty when it carries none.
-	ProviderSessionID string
+	Environment   map[string]string
+	home          string
+	liveSessionID string
+	evidence      string
+	transcript    string
 }
 
 // pollProcesses is one monitor tick: sample agent processes, bind each to a
@@ -36,6 +37,10 @@ type Process struct {
 // the live transcript locations to the watcher (nil in one-shot runs).
 func (m *Monitor) pollProcesses(ctx context.Context, watcher *transcriptWatcher) error {
 	processes, err := m.cfg.DiscoverProcesses()
+	if err != nil {
+		return err
+	}
+	processes, err = m.identifyProcesses(processes)
 	if err != nil {
 		return err
 	}
@@ -65,14 +70,21 @@ func (m *Monitor) pollProcesses(ctx context.Context, watcher *transcriptWatcher)
 			switch proc.Source {
 			case "claude":
 				if proc.CWD != "" {
-					dirs[filepath.Join(claude.GetProjectsDir(), claude.NormalizePath(proc.CWD))] = proc.Source
+					dirs[filepath.Join(proc.home, "projects", claude.NormalizePath(proc.CWD))] = proc.Source
 				}
 			case "codex":
+				if proc.home != "" {
+					dirs[filepath.Join(proc.home, "sessions", time.Now().Format("2006/01/02"))] = proc.Source
+					break
+				}
 				for _, dir := range codexDayDirs(time.Now()) {
 					dirs[dir] = proc.Source
 				}
 			}
-			path, err := m.sessionTranscriptPath(ctx, sessionID)
+			path := proc.transcript
+			if path == "" {
+				path, err = m.sessionTranscriptPath(ctx, sessionID)
+			}
 			if err != nil {
 				pollErr = errors.Join(pollErr, err)
 				continue
@@ -82,6 +94,9 @@ func (m *Monitor) pollProcesses(ctx context.Context, watcher *transcriptWatcher)
 			}
 		}
 	}
+	if pollErr != nil {
+		return pollErr
+	}
 	m.samples.retainPIDs(alive)
 	if m.samples.sweepDue(alive) {
 		if _, err := m.db.EndVanishedProcesses(ctx, m.cfg.HostID, alive); err != nil {
@@ -89,44 +104,37 @@ func (m *Monitor) pollProcesses(ctx context.Context, watcher *transcriptWatcher)
 		}
 		m.samples.markSwept(alive)
 	}
-	if pollErr != nil {
-		return pollErr
-	}
 	if watcher != nil {
 		return watcher.syncProcesses(paths, dirs)
 	}
 	return nil
 }
 
-// resolveProcessSession binds a process to a session, in precedence order: the
-// authoritative argv session id; the process's own environment session id; the
-// previously recorded binding (unless it still points at a provisional stub);
-// the newest ingested session in the same working directory; finally a
-// provisional session that later transcript ingest fills in.
+// A running agent can switch sessions without changing its launch arguments,
+// environment or PID. Its current identity supersedes any previous binding.
 func (m *Monitor) resolveProcessSession(ctx context.Context, proc Process) (uuid.UUID, error) {
-	providerSessionID := sessionprocess.SessionIDFromCommand(proc.Command)
-	if providerSessionID == "" {
-		providerSessionID = proc.ProviderSessionID
-	}
+	providerSessionID := proc.liveSessionID
 	if providerSessionID != "" {
 		return m.providerSessionID(ctx, database.CreateSessionInput{
 			ProviderSessionID: providerSessionID, Source: proc.Source, HostID: m.cfg.HostID, CWD: proc.CWD,
 		})
 	}
-	sticky, stickyProvisional, err := m.stickyProcessSession(ctx, proc)
+	key := processKey{pid: int64(proc.PID), startedAt: proc.StartedAt.UTC()}
+	if prior, ok := m.samples.lastWritten(key); ok && prior.binding.provisional && prior.binding.source == proc.Source {
+		return prior.binding.sessionID, nil
+	}
+	existing, err := m.db.FindProcessSessionID(ctx, m.cfg.HostID, bootID(), int64(proc.PID), *proc.StartedAt)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if sticky != uuid.Nil && !stickyProvisional {
-		return sticky, nil
-	}
-	if byCWD, err := m.db.FindSessionIDByCWD(ctx, proc.Source, proc.CWD); err != nil {
-		return uuid.Nil, err
-	} else if byCWD != uuid.Nil {
-		return byCWD, nil
-	}
-	if sticky != uuid.Nil {
-		return sticky, nil // keep the provisional stub until an ingest claims the cwd
+	if existing != uuid.Nil {
+		row, err := m.db.GetSession(ctx, existing)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if row.ProviderSessionID == "" && row.Path == "" && row.Source == proc.Source {
+			return existing, nil
+		}
 	}
 	session, err := m.db.CreateOrGetSession(ctx, database.CreateSessionInput{
 		Source: proc.Source, HostID: m.cfg.HostID, CWD: proc.CWD,
@@ -138,30 +146,15 @@ func (m *Monitor) resolveProcessSession(ctx context.Context, proc Process) (uuid
 	return session.ID, nil
 }
 
-// stickyProcessSession returns the process's previously recorded session and
-// whether that session is still a provisional stub (no provider identity, no
-// transcript) — stubs stay rebindable so a later ingest can claim the process.
-func (m *Monitor) stickyProcessSession(ctx context.Context, proc Process) (uuid.UUID, bool, error) {
-	existing, err := m.db.FindProcessSessionID(ctx, m.cfg.HostID, bootID(), int64(proc.PID), processStartOrNow(proc))
-	if err != nil || existing == uuid.Nil {
-		return uuid.Nil, false, err
-	}
-	session, err := m.db.GetSession(ctx, existing)
-	if err != nil {
-		return uuid.Nil, false, nil // stale binding to a deleted session: rebind
-	}
-	return existing, session.ProviderSessionID == "" && session.Path == "", nil
-}
-
 // persistProcess writes a process sample only when it says something new: the
 // binding changed, or the row's heartbeat is due. The heartbeat interval is the
 // idle poll cadence, so a row is never staler than an idle monitor would leave
 // it, and far inside staleProcessCutoff.
 func (m *Monitor) persistProcess(ctx context.Context, sessionID uuid.UUID, proc Process, sampledAt time.Time) error {
-	startedAt := processStartOrNow(proc)
+	startedAt := proc.StartedAt.UTC()
 	key := processKey{pid: int64(proc.PID), startedAt: startedAt}
 	binding := processBinding{
-		sessionID: sessionID, status: proc.Status, command: proc.Command, cwd: proc.CWD, source: proc.Source,
+		sessionID: sessionID, provisional: proc.liveSessionID == "", status: proc.Status, command: proc.Command, cwd: proc.CWD, source: proc.Source,
 	}
 	last, seen := m.samples.lastWritten(key)
 	if seen && last.binding == binding && sampledAt.Sub(last.writtenAt) < m.cfg.IdleProcessInterval {
@@ -177,17 +170,11 @@ func (m *Monitor) persistProcess(ctx context.Context, sessionID uuid.UUID, proc 
 		rss := proc.MemoryRSSKB * 1024
 		input.MemoryRSSBytes = &rss
 	}
-	// Close a superseded process identity before inserting the observation. This
-	// avoids using a predictable unique-key violation as control flow (and the
-	// corresponding ERROR log), and also drains legacy rows whose timezone bug
-	// left the same PID open under a different start timestamp. It runs on every
-	// write, not only on a new binding: another live process bound to the same
-	// session may have closed this row since, and the upsert reopens it.
-	if err := m.db.EndOtherSessionProcesses(ctx, sessionID, int64(proc.PID), startedAt); err != nil {
-		return err
-	}
 	if err := m.db.UpsertSessionProcess(ctx, input); err != nil {
 		return err
+	}
+	if !seen || last.binding.sessionID != sessionID {
+		log.Debugf("process %s pid=%d previous=%s session=%s evidence=%s", proc.Source, proc.PID, last.binding.sessionID, sessionID, proc.evidence)
 	}
 	m.samples.record(key, processSample{binding: binding, writtenAt: sampledAt})
 	return nil
@@ -226,13 +213,6 @@ func watchCodexDayDirs(watcher *transcriptWatcher, now time.Time) {
 	}
 }
 
-func processStartOrNow(proc Process) time.Time {
-	if proc.StartedAt != nil {
-		return proc.StartedAt.UTC()
-	}
-	return time.Now().UTC()
-}
-
 // bootID is a stable-enough boot discriminator for the process identity key.
 // PID + start time disambiguate across reboots in practice; a real boot id can
 // replace this without a schema change.
@@ -249,23 +229,8 @@ func discoverAgentProcesses() ([]Process, error) {
 			Source: agent.Source, PID: agent.PID, Status: agent.Status,
 			CPUPercent: agent.CPUPercent, MemoryPercent: agent.MemoryPercent,
 			MemoryRSSKB: int64(agent.RSSBytes / 1024), StartedAt: agent.StartedAt,
-			CWD: agent.CWD, Command: agent.Command, ProviderSessionID: environmentSessionID(agent),
+			CWD: agent.CWD, Command: agent.Command, Environment: agent.Environment,
 		}
 	}
 	return processes, nil
-}
-
-// environmentSessionID is the session id an agent process carries in its own
-// environment. Agents export their id to the commands they spawn, so a nested
-// agent inherits its parent's: an id for a different source, or one stamped
-// with another agent's CLAUDE_PID, belongs to an ancestor and is ignored.
-func environmentSessionID(agent sessionprocess.Agent) string {
-	source, sessionID := sessionprocess.IdentityFromEnvironment(agent.Environment)
-	if source != agent.Source {
-		return ""
-	}
-	if owner := agent.Environment["CLAUDE_PID"]; owner != "" && owner != strconv.Itoa(agent.PID) {
-		return ""
-	}
-	return sessionID
 }

@@ -122,12 +122,10 @@ func NewProvider(cfg Config) (Provider, error) {
 	return factory(cfg)
 }
 
-// ResolveAPIKey resolves a direct provider credential from Captain's vault,
-// then from the provider's supported environment variables. The vault is keyed
-// by provider: a local transport rides the CLI's own login and only consults the
-// environment.
+// ResolveAPIKey prefers saved provider credentials for vault-backed runtimes.
+// Other local transports use their own login or environment.
 func ResolveAPIKey(p *ModelProvider, mode RuntimeMode) (ResolvedAPIKey, error) {
-	if mode.Kind() != "api" {
+	if mode != p.VaultMode() || mode == "" {
 		for _, envVar := range AuthEnvVars(p, mode) {
 			if token := os.Getenv(envVar); token != "" {
 				return ResolvedAPIKey{Token: token, Source: credentials.SourceEnvironment, Detail: envVar}, nil

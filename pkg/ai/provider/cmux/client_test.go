@@ -2,6 +2,7 @@ package cmux
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -212,6 +213,39 @@ func TestFocusSessionErrorsWhenWorkspaceMissing(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no cmux workspace") {
 		t.Fatalf("error = %v, want 'no cmux workspace'", err)
+	}
+}
+
+func TestSendSurfaceDoesNotClassifyEchoedArgumentsAsPromptBusy(t *testing.T) {
+	client := NewClient("false")
+	err := client.SendSurface(context.Background(), "workspace:ws1", "surface:sf1", "Investigate: "+promptBusyMarker)
+	if err == nil || errors.Is(err, ErrPromptBusy) {
+		t.Fatalf("SendSurface() error = %v, want a command failure without ErrPromptBusy", err)
+	}
+}
+
+func TestDefaultRunnerClassifiesOnlyUnstartedCommandsAsNotStarted(t *testing.T) {
+	_, err := defaultRunner(context.Background(), "", "cmux-binary-that-does-not-exist", 5*time.Second, "ping")
+	if !errors.Is(err, ErrNotStarted) {
+		t.Fatalf("defaultRunner(missing binary) error = %v, want ErrNotStarted", err)
+	}
+	_, err = defaultRunner(context.Background(), "", "false", 5*time.Second, "ping")
+	if err == nil || errors.Is(err, ErrNotStarted) {
+		t.Fatalf("defaultRunner(false) error = %v, want an exit failure without ErrNotStarted", err)
+	}
+}
+
+func TestDefaultRunnerErrorElidesLongArguments(t *testing.T) {
+	payload := strings.Repeat("thread body ", 50)
+	_, err := defaultRunner(context.Background(), "", "false", 5*time.Second, "send", "--surface", "surface:sf1", "--", payload)
+	if err == nil {
+		t.Fatal("defaultRunner(false) error = nil, want exit failure")
+	}
+	if strings.Contains(err.Error(), payload) {
+		t.Fatalf("error embeds the %d-byte payload, want it elided: %v", len(payload), err)
+	}
+	if !strings.Contains(err.Error(), "send --surface surface:sf1 -- <600 bytes>") {
+		t.Fatalf("error = %v, want short args kept and the payload summarized by size", err)
 	}
 }
 

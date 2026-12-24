@@ -8,7 +8,7 @@ import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 // conditional on initialize's guardGitCommits. Version 5 stamps each prompt's
 // uuid on its SDK user message and reports the prompts a result consumed
 // (user_message_uuids), so the host settles prompts the SDK folded together.
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 export type JsonRpcId = number | string | null;
 

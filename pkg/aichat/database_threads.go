@@ -48,6 +48,11 @@ func (s *DatabaseThreadStore) Create(ctx context.Context, title string) (*Thread
 	if err != nil {
 		return nil, err
 	}
+	// The read-back goes through the overview, which a caller's open
+	// transaction would otherwise not see until commit.
+	if err := s.db.FlushOverview(ctx); err != nil {
+		return nil, err
+	}
 	return s.Get(ctx, record.ID.String())
 }
 
@@ -128,6 +133,7 @@ func (s *DatabaseThreadStore) getSession(ctx context.Context, overview database.
 	if err != nil {
 		return nil, err
 	}
+	result.Session.Title = overview.DisplayTitle()
 	return result.Session, nil
 }
 
@@ -249,6 +255,9 @@ func (s *DatabaseThreadStore) Fork(ctx context.Context, id string) (*Thread, err
 	}); err != nil {
 		return nil, err
 	}
+	if err := s.db.FlushOverview(ctx); err != nil {
+		return nil, err
+	}
 	return s.Get(ctx, forkID.String())
 }
 
@@ -322,7 +331,7 @@ func threadSummaryFromOverview(overview database.SessionOverview) (*Thread, erro
 	// Summaries intentionally carry no transcript. GET /sessions/{id} is the
 	// only hydration path, keeping the picker bounded as threads grow.
 	return &Thread{
-		ID: overview.ID.String(), Title: stringPointer(overview.Title), Revision: overview.StateVersion,
+		ID: overview.ID.String(), Title: overview.DisplayTitle(), Revision: overview.StateVersion,
 		CreatedAt: overview.CreatedAt, UpdatedAt: overview.UpdatedAt,
 		Runtime: runtime, ForkedFrom: forkedFrom,
 		Messages: nil, TotalInputTokens: int(overview.InputTokens), TotalOutputTokens: int(overview.OutputTokens),

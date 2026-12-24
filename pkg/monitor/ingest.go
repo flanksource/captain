@@ -21,7 +21,7 @@ import (
 
 // parserVersion invalidates every ingested transcript when the parsing or
 // mapping logic changes shape.
-const parserVersion = 8
+const parserVersion = 9
 
 type codexCheckpoint struct {
 	parser      *history.CodexParser
@@ -277,6 +277,8 @@ func (ing *ingestor) ingestFile(ctx context.Context, source, path string) error 
 		input, err = claudeIngestInput(ctx, ing.db, ing.monitor.cfg.HostID, path)
 	case api.TranscriptSourceAPI:
 		input, err = apiIngestInput(path)
+	case api.TranscriptSourceAmp:
+		input, err = ampIngestInput(path)
 	case "codex":
 		var ignored bool
 		input, codex, ignored, err = ing.incrementalCodexIngestInput(codexFile, path, info)
@@ -327,6 +329,7 @@ func (ing *ingestor) ingestFile(ctx context.Context, source, path string) error 
 		}
 		return err
 	}
+	ing.recordReceipts(persisted.ProviderSessionID, input.Messages)
 	modTime := input.Source.ObservedModTime
 	ing.recordSourceState(database.SessionSourceState{
 		SessionID: persisted.ID, SourceKind: source, Path: path, SourceIdentity: input.Source.SourceIdentity,
@@ -364,13 +367,15 @@ func BuildIngestInput(ctx context.Context, db *database.DB, hostID, source, path
 		input, err = claudeIngestInput(ctx, db, hostID, path)
 	case api.TranscriptSourceAPI:
 		input, err = apiIngestInput(path)
+	case api.TranscriptSourceAmp:
+		input, err = ampIngestInput(path)
 	case "codex":
 		var s *session.Session
 		if input, s, err = codexIngestInput(path); err == nil {
 			err = linkCodexFork(ctx, db, hostID, &input, s)
 		}
 	default:
-		return database.IngestTranscriptInput{}, fmt.Errorf("unknown transcript source %q for %s; want claude, codex or api", source, path)
+		return database.IngestTranscriptInput{}, fmt.Errorf("unknown transcript source %q for %s; want claude, codex, api or amp", source, path)
 	}
 	if err != nil {
 		return database.IngestTranscriptInput{}, fmt.Errorf("read %s transcript %s: %w", source, path, err)
@@ -413,6 +418,8 @@ func linkCodexFork(ctx context.Context, db *database.DB, hostID string, input *d
 }
 
 func claudeIngestInput(ctx context.Context, db *database.DB, hostID, path string) (database.IngestTranscriptInput, error) {
+	// Source lines are file-local. Read and persist each sub-agent transcript
+	// as its own child session so its sequences cannot collide with the root's.
 	s, info, err := session.BuildTranscriptFile(path)
 	if err != nil {
 		return database.IngestTranscriptInput{}, err
@@ -461,6 +468,28 @@ func apiIngestInput(path string) (database.IngestTranscriptInput, error) {
 			return database.IngestTranscriptInput{}, fmt.Errorf("api transcript %s turn %d: %w", path, input.Turns[i].Index, err)
 		}
 		call.Provider = provider.Name
+	}
+	return input, nil
+}
+
+// ampIngestInput reads the transcript Captain mirrored from an Amp thread. Amp
+// runs models from several providers, so each call's provider follows from its
+// model; a model Captain does not know leaves the provider unset.
+func ampIngestInput(path string) (database.IngestTranscriptInput, error) {
+	s, info, err := session.BuildTranscriptFile(path)
+	if err != nil {
+		return database.IngestTranscriptInput{}, err
+	}
+	input := unifiedIngestInput(s, api.TranscriptSourceAmp, transcriptSequence)
+	input.Session.ProviderSessionID = info.RootSessionID
+	input.Source.SourceIdentity = info.RootSessionID
+	for i := range input.Turns {
+		if call := input.Turns[i].Call; call != nil {
+			call.Mode = string(api.ModeAgent)
+			if provider, err := api.ProviderFor(call.Model); err == nil {
+				call.Provider = provider.Name
+			}
+		}
 	}
 	return input, nil
 }

@@ -37,6 +37,23 @@ var _ = Describe("SandboxRef", func() {
 		Entry("YAML", yaml.Marshal, yaml.Unmarshal),
 	)
 
+	DescribeTable("round-trips the environment an unsandboxed run is inside",
+		func(marshal func(any) ([]byte, error), decode func([]byte, any) error) {
+			within := SandboxRef{Mode: SandboxOff, Within: SandboxSubstrate}
+			var ref SandboxRef
+			Expect(decode(mustMarshal(marshal, within), &ref)).To(Succeed())
+			Expect(ref).To(Equal(within))
+		},
+		Entry("JSON", json.Marshal, json.Unmarshal),
+		Entry("YAML", yaml.Marshal, yaml.Unmarshal),
+	)
+
+	It("names a substrate environment an unsandboxed run is inside, and only for mode off", func() {
+		Expect(SandboxRef{Mode: SandboxOff, Within: SandboxSubstrate}.Validate()).To(Succeed())
+		Expect(SandboxRef{Mode: SandboxDocker, Within: SandboxSubstrate}.Validate()).To(MatchError(`sandbox within names the environment an unsandboxed run is inside, so it requires mode off, got "docker"`))
+		Expect(SandboxRef{Mode: SandboxOff, Within: SandboxDocker}.Validate()).To(MatchError(`sandbox within names a substrate environment, the only one a run is handed inside, got "docker"`))
+	})
+
 	It("decodes a bare YAML mode", func() {
 		var ref SandboxRef
 		Expect(yaml.Unmarshal([]byte(`git-agent`), &ref)).To(Succeed())

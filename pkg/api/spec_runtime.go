@@ -34,6 +34,9 @@ func ValidateRuntimeSpec(spec Spec) ([]string, error) {
 		if sandboxWarning != "" {
 			candidateWarnings = append(candidateWarnings, sandboxWarning)
 		}
+		if warning := requestTimeoutWarning(RuntimeOf(p, mode), spec.Budget.RequestTimeout); warning != "" {
+			candidateWarnings = append(candidateWarnings, warning)
+		}
 		for _, equivalence := range report.Equivalences {
 			candidateWarnings = append(candidateWarnings, "permissions.access read-only: "+equivalence)
 		}
@@ -45,4 +48,30 @@ func ValidateRuntimeSpec(spec Spec) ([]string, error) {
 		}
 	}
 	return warnings, nil
+}
+
+// requestTimeoutWarning says that runtime doesn't apply a declared
+// budget.requestTimeout. Claude's runtimes and captain's API mode apply it;
+// Codex's built-in OpenAI provider takes no per-request timeout from outside.
+func requestTimeoutWarning(runtime Runtime, timeout string) string {
+	if timeout == "" || appliesRequestTimeout(runtime) {
+		return ""
+	}
+	reason := "it takes no per-request timeout from captain"
+	if provider, _ := runtime.ModelProvider(); provider == OpenAI {
+		reason = "Codex takes no per-request timeout from captain, so its requests keep Codex's own"
+	}
+	return fmt.Sprintf("budget.requestTimeout %s is not applied by %s: %s", timeout, runtime, reason)
+}
+
+func appliesRequestTimeout(runtime Runtime) bool {
+	provider, _ := runtime.ModelProvider()
+	switch {
+	case provider == Anthropic:
+		return true
+	case runtime.Mode == ModeAPI:
+		return provider != Bash
+	default:
+		return false
+	}
 }

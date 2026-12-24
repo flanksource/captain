@@ -135,8 +135,12 @@ type Event struct {
 	Success   bool          // when Kind == EventResult; for EventToolResult, false = the tool errored
 	SessionID string        // when Kind == EventSystem
 	Model     string
-	Error     string // when Kind == EventError
-	Reason    string // when Kind == EventInterrupted or EventVerifyFailed
+	// Runtime is the runtime that served the event: a fallback can move a run
+	// from one runtime to another, and each keeps its own transcript. Zero when
+	// nothing stamped it.
+	Runtime Runtime
+	Error   string // when Kind == EventError
+	Reason  string // when Kind == EventInterrupted or EventVerifyFailed
 
 	// Duration is how long the reported work took, when the event reports a
 	// completed unit of work rather than a fragment of one (EventVerified /

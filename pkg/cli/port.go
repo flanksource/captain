@@ -1,17 +1,20 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
+
+	clickyprocess "github.com/flanksource/clicky/process"
+	gops "github.com/shirou/gopsutil/v4/process"
 )
 
 type PortKillOptions struct {
-	Port int `args:"true" help:"TCP port number to kill" required:"true"`
+	// Port is text because clicky fills a positional argument only into a string.
+	Port string `args:"true" help:"TCP port number to kill" required:"true"`
 }
 
 type PortKillResult struct {
@@ -21,45 +24,67 @@ type PortKillResult struct {
 	Killed  bool   `json:"killed"`
 }
 
-func RunPortKill(opts PortKillOptions) (any, error) {
-	pid, err := findPIDOnPort(opts.Port)
+var (
+	findListeners = clickyprocess.Listeners
+	killPID       = syscall.Kill
+)
+
+// portReleaseWait is how long a killed process has to give its port up.
+var portReleaseWait = 300 * time.Millisecond
+
+func RunPortKill(ctx context.Context, opts PortKillOptions) (any, error) {
+	port, err := strconv.Atoi(opts.Port)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("port %q is not a TCP port number from 1 to 65535", opts.Port)
+	}
+	listener, err := listenerOn(ctx, port)
 	if err != nil {
 		return nil, err
 	}
+	pid, command := listener.PID, processCommand(ctx, listener)
+	fmt.Fprintf(os.Stderr, "Port %d: PID %d (%s)\n", port, pid, command)
 
-	process := processInfo(pid)
-	fmt.Fprintf(os.Stderr, "Port %d: PID %d (%s)\n", opts.Port, pid, process)
-
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	if err := killPID(pid, syscall.SIGKILL); err != nil {
 		return nil, fmt.Errorf("failed to kill PID %d: %w", pid, err)
 	}
 
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(portReleaseWait)
 
-	if _, err := findPIDOnPort(opts.Port); err == nil {
-		return nil, fmt.Errorf("kill sent but port %d is still bound", opts.Port)
+	after, err := findListeners(ctx, port)
+	if err != nil {
+		return nil, fmt.Errorf("killed PID %d, but cannot tell whether port %d is free: %w", pid, port, err)
+	}
+	if len(after.Holders) > 0 {
+		return nil, fmt.Errorf("killed PID %d, but port %d is still bound by PID %d", pid, port, after.Holders[0].Process.PID)
 	}
 
-	fmt.Fprintf(os.Stderr, "Killed successfully — port %d is free\n", opts.Port)
-	return PortKillResult{Port: opts.Port, PID: pid, Process: process, Killed: true}, nil
+	fmt.Fprintf(os.Stderr, "Killed successfully — port %d is free\n", port)
+	return PortKillResult{Port: port, PID: pid, Process: command, Killed: true}, nil
 }
 
-func findPIDOnPort(port int) (int, error) {
-	out, err := exec.Command("lsof", "-ti", fmt.Sprintf("tcp:%d", port), "-sTCP:LISTEN").Output()
+// listenerOn is the process confirmed to be listening on a TCP port. When there
+// is none, the error says whether some process could not be inspected, since
+// one of those may be the listener.
+func listenerOn(ctx context.Context, port int) (clickyprocess.Process, error) {
+	found, err := findListeners(ctx, port)
 	if err != nil {
-		return 0, fmt.Errorf("no process found on port %d", port)
+		return clickyprocess.Process{}, fmt.Errorf("find the process on port %d: %w", port, err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || lines[0] == "" {
-		return 0, fmt.Errorf("no process found on port %d", port)
+	if len(found.Holders) > 0 {
+		return found.Holders[0].Process, nil
 	}
-	return strconv.Atoi(lines[0])
+	if hidden := len(found.Unreadable); hidden > 0 {
+		return clickyprocess.Process{}, fmt.Errorf("none of your processes listens on port %d; %d processes of other users could not be checked: retry with sudo to include them", port, hidden)
+	}
+	return clickyprocess.Process{}, fmt.Errorf("no process found on port %d", port)
 }
 
-func processInfo(pid int) string {
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "args=").Output()
-	if err != nil {
-		return "unknown"
+// processCommand is the command line item runs, or its short name when that
+// cannot be read.
+func processCommand(ctx context.Context, item clickyprocess.Process) string {
+	command, err := (&gops.Process{Pid: int32(item.PID)}).CmdlineWithContext(ctx)
+	if err != nil || command == "" {
+		return item.Name
 	}
-	return strings.TrimSpace(string(out))
+	return command
 }

@@ -83,10 +83,6 @@ func PreparePrompt(ctx context.Context, options PreparePromptOptions) (*Prepared
 		return nil, errors.New(detail.ParseError)
 	}
 	request := options.Request
-	request.Variables, err = validatePromptVariables(detail, request.Variables)
-	if err != nil {
-		return nil, err
-	}
 	request.Content, request.Directory = detail.Content, options.Directory
 	rendered, err := renderPrompt(ctx, detail.ID, request)
 	if err != nil {

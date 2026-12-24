@@ -9,15 +9,26 @@ const bash = (command: string) => ({
   tool_input: { command },
 });
 
-async function decide(guard: boolean, command: string) {
+async function decide(guard: boolean, command: string, allowedTools: string[] = []) {
   const outputs = [];
-  for (const matcher of preToolUseGuards(guard)) {
+  for (const matcher of preToolUseGuards(guard, allowedTools)) {
     for (const hook of matcher.hooks) {
       outputs.push(await hook(bash(command)));
     }
   }
   return outputs;
 }
+
+test("explicit staging permission leaves git add to SDK policy and keeps commits blocked", async () => {
+  const allowed = ["Bash(git add:*)"];
+  assert.deepEqual(await decide(true, "git add -- main.go", allowed), [{}]);
+  for (const command of ["git commit", "git add main.go && git commit -m fix"]) {
+    const [output] = await decide(true, command, allowed);
+    assert.equal(output.decision, "block", command);
+  }
+  const [output] = await decide(true, "git add main.go", ["Bash"]);
+  assert.equal(output.decision, "block");
+});
 
 test("a guarded run blocks git add and git commit", async () => {
   for (const command of ["git add main.go", "cd repo && git commit -m fix"]) {

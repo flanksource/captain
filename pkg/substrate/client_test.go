@@ -80,6 +80,49 @@ func TestCreateDeletesTheEnvironmentWhenItsPolicyIsRefused(t *testing.T) {
 	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted(), "an environment without its policy is never left behind")
 }
 
+// A caller whose template mounts external volumes registers what they serve under the actor's UID
+// before the first resume, which is when Substrate creates them.
+func TestCreateCallsBeforeResumeWithTheSuspendedActorsUID(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server)
+	var seen substrate.Actor
+	var hasPolicy bool
+
+	_, err := client.Create(ctx, substrate.Environment{
+		ID: "run-1",
+		BeforeResume: func(ctx context.Context, actorUID string) error {
+			actor, err := client.GetActor(ctx, "run-1")
+			seen = actor
+			_, hasPolicy = server.Policy("ate-env", "run-1")
+			assert.Equal(t, actor.UID, actorUID)
+			return err
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "suspended", seen.State, "the hook runs before the actor first resumes")
+	assert.NotEmpty(t, seen.UID)
+	assert.True(t, hasPolicy, "the actor has its egress policy before it ever runs")
+	after, err := client.GetActor(ctx, "run-1")
+	require.NoError(t, err)
+	assert.Equal(t, "running", after.State, "Create resumes the actor once the hook returns")
+	assert.Equal(t, seen.UID, after.UID)
+}
+
+func TestCreateDeletesTheActorWhenBeforeResumeFails(t *testing.T) {
+	server := substratetest.Start(t)
+
+	_, err := dial(t, server).Create(testContext(t), substrate.Environment{
+		ID:           "run-1",
+		BeforeResume: func(context.Context, string) error { return errors.New("the workspace controller is down") },
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the workspace controller is down")
+	assert.Contains(t, err.Error(), "ate-env/run-1")
+	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted(), "an actor whose hook failed is never resumed or left behind")
+}
+
 func TestFilesGoInAndOutAndTheProcessRunsOnThem(t *testing.T) {
 	server := substratetest.Start(t)
 	ctx := testContext(t)
@@ -132,8 +175,30 @@ func TestOutputReconnectsWhenTheRouterEndsTheStream(t *testing.T) {
 	assert.Equal(t, "line 1\nline 2\nline 3\nline 4\nline 5\n", readAll(t, proc.Output(ctx)), "each line exactly once, across reconnections")
 }
 
+func TestOutputFailsWhenSubstrateCannotDeliverTheBacklog(t *testing.T) {
+	server := substratetest.Start(t)
+	server.MessageLimit = 64
+	ctx := testContext(t)
+	env, err := dial(t, server).Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c", "head -c 1024 /dev/zero | tr '\\0' x"}})
+	require.NoError(t, err)
+	_, err = proc.Wait(ctx)
+	require.NoError(t, err)
+
+	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stdout := proc.Stdout(quick)
+	defer stdout.Close()
+	_, err = io.ReadAll(stdout)
+	require.Error(t, err)
+	assert.Equal(t, codes.ResourceExhausted, status.Code(errors.Unwrap(err)), "the reader gets substrate's refusal instead of waiting for a reconnect that fails the same way: %v", err)
+	assert.Contains(t, err.Error(), "follow the output of "+proc.ID()+" in substrate environment")
+}
+
 func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 	server := substratetest.Start(t)
+	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
 	ctx := testContext(t)
 	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
 	env, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
@@ -145,6 +210,53 @@ func TestTheProcessHoldsOnlyPlaceholdersForInjectedCredentials(t *testing.T) {
 
 	_, err = env.Start(ctx, substrate.Process{Command: []string{"true"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api-real"}})
 	require.EqualError(t, err, "ANTHROPIC_API_KEY would enter substrate environment ate-env/run-1; the egress gateway injects api.anthropic.com's credential, so the process gets a placeholder")
+}
+
+func TestTheProcessTrustsTheGatewaysCAAlongsideTheImagesOwn(t *testing.T) {
+	server := substratetest.Start(t)
+	server.ImageFiles = map[string]string{
+		"/etc/pki/tls/certs/ca-bundle.crt":              "the image's CAs\n",
+		"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n",
+	}
+	ctx := testContext(t)
+	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
+	env, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.NoError(t, err)
+
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c",
+		`echo "$SSL_CERT_FILE $GIT_SSL_CAINFO $CURL_CA_BUNDLE $REQUESTS_CA_BUNDLE"`}})
+	require.NoError(t, err)
+	bundle := substrate.TrustedCABundle
+	assert.Equal(t, bundle+" "+bundle+" "+bundle+" "+bundle+"\n", readAll(t, proc.Output(ctx)),
+		"Go, git, curl and Python trust the gateway, which decrypts the hosts it puts credentials into")
+	// This substrate's processes run outside the environment's root, so the bundle is read as
+	// the environment holds it.
+	trusted, err := env.ReadFile(ctx, bundle)
+	require.NoError(t, err)
+	assert.Equal(t, "the image's CAs\nthe gateway's CA\n", readAll(t, trusted), "and every host the image trusts")
+
+	server.ImageFiles = map[string]string{"/run/ate/egress-trust-bundle/trust-bundle.pem": "the gateway's CA\n"}
+	bare, err := client.Create(ctx, substrate.Environment{ID: "run-2", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.NoError(t, err)
+	trusted, err = bare.ReadFile(ctx, bundle)
+	require.NoError(t, err)
+	assert.Equal(t, "the gateway's CA\n", readAll(t, trusted), "an image with no CAs of its own trusts the gateway alone")
+
+	keyless, err := client.Create(ctx, substrate.Environment{ID: "run-3"})
+	require.NoError(t, err)
+	proc, err = keyless.Start(ctx, substrate.Process{Command: []string{"sh", "-c", `echo "[$SSL_CERT_FILE]"`}})
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", readAll(t, proc.Output(ctx)), "without credentials nothing is decrypted, so the image's CAs are left as they are")
+}
+
+func TestCreateDeletesTheEnvironmentWhoseGatewayCAIsMissing(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	client := dial(t, server, func(o *substrate.Options) { o.TrustBundle = "/run/ate/egress-trust-bundle/trust-bundle.pem" })
+	_, err := client.Create(ctx, substrate.Environment{ID: "run-1", Egress: substrate.Egress{Credentials: []substrate.Credential{anthropic}}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trust the egress gateway in substrate environment ate-env/run-1: read /run/ate/egress-trust-bundle/trust-bundle.pem")
+	assert.Equal(t, []string{"ate-env/run-1"}, server.Deleted())
 }
 
 func TestKillStopsTheProcessAndToleratesOneThatExited(t *testing.T) {
@@ -208,6 +320,28 @@ func TestInputReachesAProcessStartedWithStdin(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, input.Close())
 	assert.Equal(t, "got first\ngot second\nclosed\n", readAll(t, proc.Stdout(ctx)))
+}
+
+func TestAProcessIsTakenOverByAnotherClientFromItsID(t *testing.T) {
+	server := substratetest.Start(t)
+	ctx := testContext(t)
+	env, err := dial(t, server).Create(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	proc, err := env.Start(ctx, substrate.Process{Command: []string{"sh", "-c", "echo before; read line; echo got $line; exit 3"}, Stdin: true})
+	require.NoError(t, err)
+
+	// A caller that started nothing, as a restarted one, opens the environment and takes the
+	// process over: it reads the process's output from its start and answers it.
+	reopened, err := dial(t, server).Open(ctx, substrate.Environment{ID: "run-1"})
+	require.NoError(t, err)
+	taken := reopened.Process(proc.ID())
+	assert.Equal(t, proc.ID(), taken.ID())
+	_, err = io.WriteString(taken.Input(ctx), "after\n")
+	require.NoError(t, err)
+	assert.Equal(t, "before\ngot after\n", readAll(t, taken.Stdout(ctx)))
+	code, err := taken.Wait(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, code)
 }
 
 func TestInputIsRefusedForAProcessWithoutStdin(t *testing.T) {

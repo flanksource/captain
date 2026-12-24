@@ -27,6 +27,7 @@ var (
 	OpenAI    = registry.OpenAI
 	Google    = registry.Google
 	DeepSeek  = registry.DeepSeek
+	SubQ      = registry.SubQ
 	Jev       = registry.Jev
 	Bash      = registry.Bash
 )

@@ -32,9 +32,9 @@ export function namedPromptSummary(prompt: NamedPrompt): PromptSelectionSummary 
 
 export async function fetchNamedPrompts(): Promise<NamedPrompt[]> {
   const response = await apiClient.executeCommand(
-    "/api/captain/prompt/names",
+    "/api/v1/prompt",
     "GET",
-    {},
+    { source: "executed" },
     { Accept: "application/json" },
   );
   if (!response.success) {

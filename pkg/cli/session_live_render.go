@@ -77,7 +77,7 @@ func (sessionLiveRow) Columns() []api.ColumnDef {
 
 func (r sessionLiveRow) Row() map[string]any {
 	title := strings.TrimSpace(r.Title)
-	if prompt := strings.TrimSpace(r.InitialPrompt); prompt != "" && (r.Source == "codex" || title == "") {
+	if prompt := strings.TrimSpace(r.InitialPrompt); prompt != "" && title == "" {
 		title, _, _ = strings.Cut(prompt, "\n")
 		title = strings.TrimSpace(title)
 	}

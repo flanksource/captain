@@ -22,9 +22,39 @@ captain sessions get SESSION_ID --json --limit 0
 
 ## Transcript availability
 
-`GET /api/captain/sessions/{id}` returns the unified session with `detailAvailable` and a `detailSource` map naming the sources for messages, prompt, turns, usage and approvals. An existing session without transcript or prompt content returns HTTP 200 with its metadata and `detailAvailable: false`; an unknown session returns HTTP 404. The inspector displays **Transcript unavailable** while keeping metadata and other facets accessible.
+The server supplies the same title for list, search and detail views. Send `PATCH /api/v1/sessions/{id}` with the Captain UUID and a body such as `{"title":"Review dashboard UX"}`. The response contains the ID and normalized title. This local rename takes precedence over provider names, generated titles and the opening prompt. It does not modify provider files. Clients following `GET /api/v1/sessions/changes` can apply `data.title` by session key and refresh filtered results.
+
+`GET /api/v1/sessions/{id}` returns the unified session with `detailAvailable` and a `detailSource` map naming the sources for messages, prompt, turns, usage and approvals. An existing session without transcript or prompt content returns HTTP 200 with its metadata and `detailAvailable: false`; an unknown session returns HTTP 404. The inspector displays **Transcript unavailable** while keeping metadata and other facets accessible.
 
 Gavel hides inactive empty records from the Sessions list before pagination. Active processes and sessions awaiting input or approval remain visible, as do sessions with a transcript path, stored messages, an initial prompt or an associated prompt run. Existing direct links still load independently of the recent list.
+
+## Page and follow transcripts
+
+`GET /api/v1/sessions/{id}` defaults to the newest 100 messages in conversation order. Use `before=MESSAGE_ID&limit=100` to load an older page, or `tail=N` to choose a different recent window. Page sizes range from 1 to 256. A partial response includes `window` with the complete message, event and tool-call counts. Use `captain sessions get SESSION_ID --json --limit 0` to export the full transcript.
+
+Send `X-Change-Checkpoint: 1` with the initial GET. The response's `X-Change-Cursor` records where to start following changes. Open `GET /api/v1/sessions/{id}?follow=1&cursor=CURSOR` for a stream of `entry`, `state` and terminal `error` events. Each `entry` updates the message with that ID, including revisions to earlier messages. On reconnect, `Last-Event-ID` takes precedence over `cursor`. If the cursor has expired, the stream emits an error with code `session_stream_reset`. Fetch a new snapshot and reconnect with its cursor. A stream with revoked access emits `session_access_revoked`. Clients that resume by message position can still use `after=MESSAGE_ID`.
+
+Captain normally reads provider transcript files and PostgreSQL. Set `CAPTAIN_TRANSCRIPT_SOURCE` to `sqlite` or `ndjson` and `CAPTAIN_TRANSCRIPT_PATH` to the configured SQLite path or NDJSON root directory to use an existing recordstore for server pages and `captain sessions get --limit 0` exports. The stream name must be the canonical Captain session UUID, and the record kind must be `session_transcript`. Use a replacement key on `id` for SQLite or append message revisions under the same ID for NDJSON. Each row carries the canonical message fields `id`, `role`, `parts`, `turnId`, `provenance`, `sourceLine` and `placeholder`. `CAPTAIN_TRANSCRIPT_LOOKBACK` defaults to 100 records and accepts values from 1 through 256.
+
+For NDJSON, the `window.messages` count on a partial page is an upper bound until the entire history has been read. Earlier pages skip superseded revisions of messages already seen in later pages. A full export reads the complete history and includes the latest revision of each message ID in transcript order.
+
+## Queue a chat follow-up
+
+During an active chat, Enter queues a message. Captain sends queued messages in order after a successful turn. Stop, a failure or a pending approval pauses delivery. **Send now** steers the running provider when it supports steering. Stop remains a separate action.
+
+For a chat session, read `GET /api/v1/sessions/{id}/chat?view=chat` for `state.queued`, `state.turnId` and `capabilities.steer`. Embedded chat hosts use `/api/chat/sessions/{id}/chat`. Post to the corresponding `/message` endpoint with the same query parameters.
+
+```sh
+curl -X POST "$BASE/api/v1/sessions/$SESSION/message?view=chat" -H 'Content-Type: application/json' -d '{"delivery":"queue","messageId":"review-1","text":"Check the tests"}'
+```
+
+Use a unique `messageId` per message. Omit `delivery` to steer when available and otherwise queue the follow-up. To remove a queued message, send `{"delivery":"cancel","messageId":"review-1"}`. To steer it explicitly, send `delivery: "steer"` with the same ID and the current `expectedTurnId`. An optional RFC 3339 `expiresAt` sets the queue deadline, which defaults to 30 minutes. Steering expires after at most 60 seconds or when the turn ends.
+
+Retries with the same ID, text, files and context keep the original settings and deadline while the prompt is pending. If setup fails or the provider rejects startup before returning a stream, the prompt remains queued for the next successful turn. After provider output or a successful steering acknowledgment, Captain records acceptance before updating the transcript. A later turn can finish that write without sending the prompt again.
+
+During dispatch, `state.unresolved` lists message IDs awaiting confirmation. If the worker exits, the stream stops before output, or steering loses its acknowledgment, Captain keeps those IDs out of automatic delivery. Check the provider's turn history before submitting a replacement with a new ID. The migration also flags pre-release steering claims and deliveries that lack reliable receipts for this review.
+
+For database-backed chat, migrate each database before enabling queue endpoints. Stop older queue writers before migration. The migration moves queued payloads into `captain_queued_prompts`, separate from approvals and ordinary session requests. Chat-state polling only reads the queue. Expiry limits delivery and does not delete stored content. A rollback to a server without queue support leaves these prompts stored until a compatible server resumes delivery.
 
 ## Estimated tool cost
 
@@ -65,7 +95,7 @@ captain sessions tokens SESSION_ID --row-id MESSAGE_ID-0 --method provider --jso
 
 The Go entry point is `ai.SizeTokens(ctx, ai.TokenSizeOptions{Request: spec, Config: cfg, Method: "estimate"})`. Use `Direction: "output"` or `"reasoning"` when pricing isolated output; a complete preflight request uses the default input direction. Optional `api.TokenCountingProvider` implementations expose counting through provider wrappers.
 
-The session HTTP endpoint is `POST /api/captain/sessions/{id}/tokens` with `{"method":"estimate","rowIds":["MESSAGE_ID-0"],"revision":3}`. Omit `rowIds` for the complete canonical transcript; an optional `revision` rejects stale requests. Results contain `sessionId`, `revision` and `rows`, each with either a `size` footprint or an explicit `error`. The server reads the canonical row content; clients cannot submit replacement text. The generated command HTTP endpoint also exposes `ai tokens` under `/api/v1`.
+The session HTTP endpoint is `POST /api/v1/sessions/{id}/tokens` with `{"method":"estimate","rowIds":["MESSAGE_ID-0"],"revision":3}`. Omit `rowIds` for the complete canonical transcript; an optional `revision` rejects stale requests. Results contain `sessionId`, `revision` and `rows`, each with either a `size` footprint or an explicit `error`. The server reads the canonical row content; clients cannot submit replacement text. The generated command HTTP endpoint also exposes `ai tokens` under `/api/v1`.
 
 ## Browser sessions
 
@@ -82,4 +112,14 @@ Browser rows sum CPU/memory over the agent-browser daemon's process tree; age co
 
 ## Monitoring and client estimates
 
-`captain hook monitor install` configures lifecycle monitoring. `--capture-cost` also composes with Claude's custom status line to capture its client-side session estimate. That value is recorded separately from provider-reported billing and token-based list-price estimates. Installation refuses a project status line that would override the user-level integration; without the flag, the status line remains unchanged.
+`captain hook install` (alias `captain hook monitor install`) configures lifecycle monitoring for Claude Code and codex (`--claude=false` or `--codex=false` skips one) and prints a status row per agent: installed, updated, unchanged, skipped or conflict, with the file it wrote. Codex has one `notify` slot, so an existing notifier that is not captain's is left in place and reported as a conflict while Claude still installs. `captain hook install` and `captain hook status` both end with where the hooks write: the `captain-hook` binary, the state and inbox directory (`$XDG_CACHE_HOME/captain/session`, else the OS cache directory) and the serve URL events are posted to, with whether serve answers there. `captain hook status` reads the binary and `--url` back from the installed entries and flags partial installs and codex conflicts. Session detail (`captain sessions get`, and the Metadata tab in the UI) merges the session's state file in as `hook` when one exists: liveness by PID and start time, whether the messaging socket is known (never the token), the armed waiter, the cmux pane, turns, lineage, the launch reference, owner metadata and inbox counts. A session with no sampled process row is shown live only when that liveness check passes. `captain hook uninstall` (same flags) removes only what an install wrote: captain-hook's Claude hooks and earlier `captain hook monitor notify` entries, the cost status line (restoring one it wrapped), and codex's notify when it is captain's. It works through `captain-hook`, preferring the one next to the running `captain` (so a build installs its own) and falling back to `PATH`. Hooks are written with that absolute path; entries an earlier install wrote for `captain hook monitor notify` are replaced in place. Every hook writes the session's state file at `$XDG_CACHE_HOME/captain/session/<session-id>.json` (mode 0600, since it holds the agent's messaging token) with the agent PID and start time, messaging socket, cmux pane and turn count. The same hooks drain the session's inbox at `<session-id>.inbox/`:
+
+- UserPromptSubmit and SessionStart hand queued messages to the model as `additionalContext`.
+- An `asyncRewake` waiter armed on Stop, StopFailure and SessionStart wakes an idle session when a message arrives.
+- `captain sessions deliver`, `POST /api/v1/sessions/{id}/deliver` and live Gavel comments try the Captain control socket or the Codex daemon’s active turn first. When steering is unavailable, Captain tries the recorded messaging socket, an armed waiter, the Codex queue, cmux or the hook inbox. The result reports the channel and status. If a send may already have succeeded, Captain reports the error and stops delivery.
+- A live listing with `--full` checks the processes running on this host. It includes sessions Captain launched or hasn't ingested yet, and drops ones whose process has exited. Delivery uses the same check.
+- In Go, `cli.DeliverOrResume` sends a message into a live session, or resumes it with a prompt whose `ResumeFallback` applies. `cli.ErrDeliveryUnconfirmed` marks a send the session may have received. With any other error, no message was sent. `cli.GetPromptRunStatus` reads a launched run from any process.
+- `GET /api/v1/sessions/{id}/messages` reports each message as queued, delivered or read. Read is recorded when a hook hands the message to the model, or when transcript ingest finds its `<captain-message id="…">` frame.
+- `PUT /api/v1/sessions/{id}/metadata/{owner}` lets a host such as gavel keep its links on the session.
+
+Daily maintenance removes the state of sessions whose process has been gone for a week. `captain hook matrix` prints what each agent gets. `--capture-cost` also composes with Claude's custom status line to capture its client-side session estimate. That value is recorded separately from provider-reported billing and token-based list-price estimates. Installation refuses a project status line that would override the user-level integration; without the flag, the status line remains unchanged.

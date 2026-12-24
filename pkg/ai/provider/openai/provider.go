@@ -55,9 +55,16 @@ func New(cfg ai.Config) (*Provider, error) {
 		return nil, fmt.Errorf("%w: openai provider has no API key (set OPENAI_API_KEY)", ai.ErrNoAPIKey)
 	}
 
+	requestTimeout, err := cfg.Budget.ParseRequestTimeout()
+	if err != nil {
+		return nil, err
+	}
 	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
 	if cfg.APIURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.APIURL))
+	}
+	if requestTimeout > 0 {
+		opts = append(opts, option.WithHTTPClient(ai.RequestTimeoutClient(requestTimeout)))
 	}
 	return &Provider{cfg: cfg, client: openaisdk.NewClient(opts...), model: cfg.Model.Name}, nil
 }

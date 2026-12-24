@@ -57,7 +57,7 @@ describe("SessionIdentity", () => {
 
   it.each([
     ["the user-assigned name", { name: NAME, title: NAME, initialPrompt: PROMPT }, NAME],
-    ["the collapsed prompt over a derived title", { title: AI_TITLE, initialPrompt: PROMPT }, "Fix the session name detection in the session listing"],
+    ["the server title over the prompt", { title: AI_TITLE, initialPrompt: PROMPT }, AI_TITLE],
     ["the derived title without a prompt", { title: AI_TITLE }, AI_TITLE],
   ])("titles the row with %s", (_, fields, expected) => {
     render(<SessionIdentity session={{ ...SESSION, ...fields }} />);

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"sync"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -45,11 +44,11 @@ func (q *sessionRunQueue) enqueue(launch promptLaunch, stream *runStream) *runSt
 	return previous
 }
 
+// continuePromptSession waits for the earlier turns and continues the provider
+// session the latest of them reached. When none reached one, this turn starts
+// the conversation, or its own explicit resume: one turn that failed to start
+// must not fail every turn queued behind it.
 func continuePromptSession(ctx context.Context, previous *runStream, rendered *PromptRenderResult) error {
-	if previous == nil {
-		return nil
-	}
-	var cause string
 	for previous != nil {
 		select {
 		case <-ctx.Done():
@@ -58,7 +57,6 @@ func continuePromptSession(ctx context.Context, previous *runStream, rendered *P
 		}
 		previous.mu.Lock()
 		id := previous.resumeSession
-		cause = previous.errMsg
 		previous.mu.Unlock()
 		if id != "" {
 			rendered.Input.SessionID, rendered.Config.SessionID = id, id
@@ -66,7 +64,7 @@ func continuePromptSession(ctx context.Context, previous *runStream, rendered *P
 		}
 		previous = previous.previous
 	}
-	return fmt.Errorf("shared session did not start: %s", cause)
+	return nil
 }
 
 // observeSession also registers the provider identity, so an explicit resume

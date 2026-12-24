@@ -22,20 +22,23 @@ import {
   type ApprovalResolveAction,
 } from "./sessionApprovals";
 import { sizeSessionTokens } from "./sessionTokens";
+import type { SessionHistoryProps } from "./hooks/useSessionHistory";
 import {
   mergeSessionMessages,
   useSessionChat,
 } from "./hooks/useSessionChat";
 
-const SESSIONS_API = "/api/chat/sessions";
+const SESSIONS_API = "/api/v1/sessions";
 
 export function SessionDetail({
+  history,
   result,
   loading,
   error,
   onRefresh,
 }: {
   result?: SessionGetResult;
+  history?: SessionHistoryProps;
   loading: boolean;
   error: unknown;
   onRefresh: () => Promise<unknown>;
@@ -70,7 +73,7 @@ export function SessionDetail({
         <div className="min-h-80 flex-1">
           <SessionInspector
             session={collection}
-            transcriptProps={{ defaultExpanded: false, sizeTokens: sizeSessionTokens }}
+            transcriptProps={{ ...history, defaultExpanded: false, sizeTokens: sizeSessionTokens }}
             onResolveApproval={onResolveApproval}
           />
         </div>
@@ -83,6 +86,7 @@ export function SessionDetail({
         <SessionGetItemDetail
           key={item.captainId}
           item={item}
+          history={history}
           single={result.sessions.length === 1}
           onRefresh={onRefresh}
           onResolveApproval={onResolveApproval}
@@ -93,12 +97,14 @@ export function SessionDetail({
 }
 
 function SessionGetItemDetail({
+  history,
   item,
   single,
   onRefresh,
   onResolveApproval,
 }: {
   item: SessionGetItem;
+  history: SessionHistoryProps | undefined;
   single: boolean;
   onRefresh: () => Promise<unknown>;
   onResolveApproval: (
@@ -115,6 +121,7 @@ function SessionGetItemDetail({
     initialState: item.chatState,
     clearOnTerminal: true,
     onTerminal: onRefresh,
+    transcript: item.detail?.messages,
     initialPermissionMode: item.detail?.permissionMode,
     permissionModes: item.permissionModes,
   });
@@ -147,17 +154,19 @@ function SessionGetItemDetail({
   const { send } = chat;
   const transcriptProps = useMemo(
     () => ({
+      ...history,
       defaultExpanded: false,
       sizeTokens: sizeSessionTokens,
       ...(awaitingInput
         ? {
             pendingTools: askAnswerTools(awaitingInput),
-            onPendingToolDecision: (decision: SessionToolDecision) =>
-              send(formatAskAnswer(awaitingInput, decision)),
+            onPendingToolDecision: async (decision: SessionToolDecision) => {
+              await send(formatAskAnswer(awaitingInput, decision));
+            },
           }
         : {}),
     }),
-    [awaitingInput, send],
+    [awaitingInput, history, send],
   );
   const composerToolbar = useMemo(() => {
     const metadata = detail ? getSessionMetadata(detail) : undefined;
@@ -235,7 +244,7 @@ function SessionGetItemDetail({
  *  `sessions` owns it — the Approvals tab keys off `session.requests[]`
  *  directly, so this is the only place a sessionId needs recovering before
  *  hitting the existing `POST .../approvals/{approvalId}` endpoint. */
-function useResolveApproval(
+export function useResolveApproval(
   sessions: SessionGetItem[] | undefined,
   onRefresh: () => Promise<unknown>,
 ) {

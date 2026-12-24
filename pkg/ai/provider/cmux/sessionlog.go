@@ -12,6 +12,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/history"
+	"github.com/flanksource/captain/pkg/claude"
 )
 
 const (
@@ -45,7 +46,7 @@ func SessionLogPath(workDir, sessionID string) (string, error) {
 	if projects == "" {
 		return "", fmt.Errorf("could not resolve claude projects directory")
 	}
-	return filepath.Join(projects, history.NormalizePath(abs), sessionID+".jsonl"), nil
+	return filepath.Join(projects, claude.NormalizePath(abs), sessionID+".jsonl"), nil
 }
 
 // fileSize returns the size of path in bytes, or 0 when it cannot be stat-ed (a

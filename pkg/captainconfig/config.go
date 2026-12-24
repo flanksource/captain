@@ -184,13 +184,16 @@ type AIDefaults struct {
 	MaxTokens   int     `yaml:"maxTokens,omitempty"`
 	Temperature float64 `yaml:"temperature,omitempty"`
 	Timeout     string  `yaml:"timeout,omitempty"`
-	NoCache     bool    `yaml:"noCache,omitempty"`
-	NoMCP       bool    `yaml:"noMCP,omitempty"`
-	NoHooks     bool    `yaml:"noHooks,omitempty"`
-	NoSkills    bool    `yaml:"noSkills,omitempty"`
-	NoUser      bool    `yaml:"noUser,omitempty"`
-	NoProject   bool    `yaml:"noProject,omitempty"`
-	NoMemory    bool    `yaml:"noMemory,omitempty"`
+	// PermissionMode is the permission posture applied when neither the flag, the
+	// prompt nor the request names one. Empty leaves the runtime's own default.
+	PermissionMode string `yaml:"permissionMode,omitempty"`
+	NoCache        bool   `yaml:"noCache,omitempty"`
+	NoMCP          bool   `yaml:"noMCP,omitempty"`
+	NoHooks        bool   `yaml:"noHooks,omitempty"`
+	NoSkills       bool   `yaml:"noSkills,omitempty"`
+	NoUser         bool   `yaml:"noUser,omitempty"`
+	NoProject      bool   `yaml:"noProject,omitempty"`
+	NoMemory       bool   `yaml:"noMemory,omitempty"`
 }
 
 type ProviderDefaults struct {
@@ -420,7 +423,7 @@ func write(path string, cfg Config) error {
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := tmp.Write(append([]byte(schemaModeline), data...)); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("write temp file: %w", err)

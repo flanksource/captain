@@ -1,0 +1,85 @@
+---
+import { AnimatedGridPattern } from "../magicui/animated-grid-pattern";
+import { AnimatedShinyText } from "../magicui/animated-shiny-text";
+import { BorderBeam } from "../magicui/border-beam";
+import { ShimmerButton } from "../magicui/shimmer-button";
+import InstallCommand from "./InstallCommand";
+import { LINKS, PROMPT_FILE, TERMINAL, type TerminalLine } from "./content";
+
+const fileLineClass = (line: string) =>
+  line.startsWith("---") ? "text-night-subtle" : line.includes(":") ? "text-night-text" : "text-night-muted";
+const lineClass = (kind: TerminalLine["kind"]) => (kind === "comment" ? "text-night-subtle" : "text-night-text");
+---
+
+<section aria-labelledby="hero-title" class="relative overflow-hidden border-b border-night-edge">
+  <AnimatedGridPattern
+    client:idle
+    className="text-night-rail/40 [mask-image:radial-gradient(900px_circle_at_center,white,transparent)]"
+  />
+  <div
+    aria-hidden="true"
+    class="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[880px] -translate-x-1/2 rounded-full bg-night-rail/20 blur-[120px]"
+  >
+  </div>
+
+  <div class="relative mx-auto max-w-6xl px-6 pt-10 pb-20 md:pt-20">
+    <div class="mx-auto flex max-w-3xl flex-col items-center text-center">
+      <div class="mb-6 inline-flex rounded-full border border-night-edge bg-night-card/80 px-3 py-1.5 text-[13px] sm:px-4 sm:text-sm">
+        <AnimatedShinyText className="mx-0">Open source · Go CLI and embeddable runtime</AnimatedShinyText>
+      </div>
+      <h1 id="hero-title" class="m-0 text-display text-balance text-night-text">
+        Run, record and <span class="bg-linear-to-r from-night-rail to-night-rail-end bg-clip-text text-transparent">verify</span> AI agent
+        prompts.
+      </h1>
+      <p class="mt-6 mb-0 max-w-xl text-lead text-night-muted">
+        captain runs <code class="font-mono text-[0.9em] text-night-text">.prompt</code> files against API models and local agents like
+        Claude, Codex and cmux, checks the output with verifiers, and records history and cost.
+      </p>
+      <div class="mt-9 flex flex-wrap items-center justify-center gap-3">
+        <ShimmerButton
+          href={LINKS.quickStart}
+          background="linear-gradient(135deg,var(--color-night-cta),var(--color-night-cta-end))"
+          className="text-base font-semibold"
+        >
+          Run your first prompt
+        </ShimmerButton>
+        <a
+          href={LINKS.docs}
+          class="flex min-h-12 items-center rounded-control border border-night-control px-6 text-base font-medium text-night-text no-underline transition-colors hover:border-night-purple hover:bg-night-card"
+        >
+          Read the docs
+        </a>
+      </div>
+      <div class="mt-8 flex w-full justify-center text-left">
+        <InstallCommand client:load />
+      </div>
+    </div>
+
+    <figure
+      class="relative mx-auto mt-16 mb-0 max-w-5xl overflow-hidden rounded-card border border-night-edge bg-night-card shadow-2xl shadow-night-rail/10"
+    >
+      <figcaption class="flex items-center gap-2 border-b border-night-edge px-4 py-3">
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-night-edge"></span>
+        <span class="ml-2 font-mono text-xs text-night-muted">A prompt file and the commands that run it</span>
+      </figcaption>
+      <div class="grid md:grid-cols-[0.8fr_1.2fr]">
+        <div class="min-w-0 border-b border-night-edge bg-night/40 md:border-r md:border-b-0">
+          <div class="px-5 pt-4 font-mono text-eyebrow text-night-subtle uppercase">review.prompt</div>
+          <div class="overflow-x-auto px-5 pt-2 pb-5 font-mono text-[13px] leading-6">
+            {PROMPT_FILE.map((line) => <div class:list={["whitespace-pre", fileLineClass(line)]}>{line}</div>)}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <div class="px-5 pt-4 font-mono text-eyebrow text-night-subtle uppercase">shell</div>
+          <div class="overflow-x-auto px-5 pt-2 pb-5 font-mono text-[13px] leading-7">
+            {/* One line of markup per terminal line: whitespace-pre would render template newlines. */}
+            {TERMINAL.map((line) => <div class:list={["whitespace-pre", lineClass(line.kind)]}>{line.kind === "command" && <span class="mr-2 text-night-green select-none" aria-hidden="true">$</span>}{line.text}</div>)}
+          </div>
+        </div>
+      </div>
+      <BorderBeam client:idle size={120} duration={10} colorFrom="#c45125" colorTo="#f2a477" borderWidth={1.5} />
+    </figure>
+  </div>
+</section>
