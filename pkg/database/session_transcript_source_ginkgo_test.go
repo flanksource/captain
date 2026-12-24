@@ -129,6 +129,34 @@ var _ = Describe("transcript session resolution", func() {
 		Expect(err).To(MatchError(ErrSessionNotFound))
 	})
 
+	It("prefers the ingested log over the mirror a remote runner recorded for the same run", func(ctx SpecContext) {
+		db := openTranscriptSourceDB(ctx)
+		providerSessionID := "0199d0bb-0000-7000-8000-000000000008"
+		admission, err := db.CreateOrGetSession(ctx, CreateSessionInput{
+			ProviderSessionID: providerSessionID, Source: "gavel", Provider: "claude", HostID: "transcript-test",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		mirror, err := db.CreateOrGetSession(ctx, CreateSessionInput{
+			ProviderSessionID: providerSessionID, Source: "claude", Provider: "anthropic", HostID: "runner",
+			ParentSessionID: &admission.ID, ParentRelation: SessionParentRelationTranscript,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.gorm.Exec(`UPDATE captain_session_overview_rows SET message_count = 6 WHERE id = ?`, mirror.ID).Error).To(Succeed())
+
+		resolved, err := db.GetTranscriptSessionByIdentity(ctx, providerSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.ID).To(Equal(mirror.ID), "the mirror is the transcript until a log is ingested")
+
+		logged, err := db.CreateOrGetSession(ctx, CreateSessionInput{
+			ProviderSessionID: providerSessionID, Source: "claude", Provider: "anthropic", HostID: "transcript-test",
+			Path: "/Users/dev/.claude/projects/worktree/" + providerSessionID + ".jsonl",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		resolved, err = db.GetTranscriptSessionByIdentity(ctx, providerSessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved.ID).To(Equal(logged.ID))
+	})
+
 	It("refuses to guess when a provider id has several transcript-bearing sessions", func(ctx SpecContext) {
 		db := openTranscriptSourceDB(ctx)
 		providerSessionID := "0199d0bb-0000-7000-8000-000000000004"
