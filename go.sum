@@ -320,8 +320,8 @@ github.com/fergusstrange/embedded-postgres v1.34.0 h1:c6RKhPKFsLVU+Tdxsx8q0UxCHs
 github.com/fergusstrange/embedded-postgres v1.34.0/go.mod h1:w0YvnCgf19o6tskInrOOACtnqfVlOvluz3hlNLY7tRk=
 github.com/firebase/genkit/go v1.13.1 h1:6fgQ0ogxG+SIgtYQD/yf8T0+39lacioB5voFdFYk1tI=
 github.com/firebase/genkit/go v1.13.1/go.mod h1:nWewix7d2O+oikJ035XPmY4mrO2phXwmk6NekKmaDLU=
-github.com/flanksource/clicky v1.21.135 h1:zAJjsYaRk+wdNiNYCutedN6Ne9Lwf+vB4kptOLxBel4=
-github.com/flanksource/clicky v1.21.135/go.mod h1:nYP4eBXEr0a3RGQzqLC8QZJHx3bU98Kk72qHjbFPquA=
+github.com/flanksource/clicky v1.21.139-0.20261224063640-2a2d4c80327b h1:V0dBl2goWlD7JndKqOV+1c2qSrAGE7xqi5AkK3bhhXQ=
+github.com/flanksource/clicky v1.21.139-0.20261224063640-2a2d4c80327b/go.mod h1:nYP4eBXEr0a3RGQzqLC8QZJHx3bU98Kk72qHjbFPquA=
 github.com/flanksource/clicky/aichat v1.21.135 h1:socdBdFzLWeWDCMXzCHpud9go8+WH1AVdi6o8vD3HEs=
 github.com/flanksource/clicky/aichat v1.21.135/go.mod h1:n7QbMgp5nz+x1OIXl8aet3OTBCwWn9AjSv+7wufpspg=
 github.com/flanksource/clicky/cache/swr v1.21.135 h1:29WSCwEv6/ej+fHpuWYnCemYeFjULPu30pPrTP0tS5Q=
