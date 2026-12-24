@@ -163,7 +163,7 @@ require (
 	github.com/flanksource/gomplate/v4 v4.0.15 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 // indirect
-	github.com/flanksource/sqlglot-go v1.7.33-0.20261224122842-13eb5dd0907c // indirect
+	github.com/flanksource/sqlglot-go v1.7.33 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/ghodss/yaml v1.0.0 // indirect
