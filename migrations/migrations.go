@@ -43,6 +43,11 @@ const (
 //go:embed *.hcl *.sql
 var schemaFS embed.FS
 
+// overviewSearchIndex exists only where an operator installed pg_trgm, so
+// 88_session_overview_rows.sql creates it and the HCL cannot declare it. Hiding
+// it keeps the planner from dropping it as undeclared.
+const overviewSearchIndex = "captain_session_overview_rows.captain_session_overview_rows_search_idx"
+
 type migrationLockHandle interface {
 	Close() error
 }
@@ -80,7 +85,7 @@ var defaultApplyDependencies = applyDependencies{
 		return commonsmigrate.Apply(ctx, request.Connection, filesystem,
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
-			commonsmigrate.WithExclude("todo_*"),
+			commonsmigrate.WithExclude("todo_*", overviewSearchIndex),
 		)
 	},
 	verify: verifyToolApprovalIdentity,

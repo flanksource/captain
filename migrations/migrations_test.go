@@ -3,8 +3,10 @@ package migrations
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -28,15 +30,6 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"50_constraints.sql",
 		"51_state_triggers.sql",
 		"52_session_activity_triggers.sql",
-		"60_view_session_overview.sql",
-		"61_view_session_transcript.sql",
-		"62_view_session_turns.sql",
-		"63_view_session_agents.sql",
-		"65_view_session_plans.sql",
-		"66_view_session_approvals.sql",
-		"67_view_session_costs.sql",
-		"68_view_session_events.sql",
-		"69_view_prompt_run_overview.sql",
 		"70_prompt_run_runtime.sql",
 		"71_session_storage_params.sql",
 		"72_ingest_storage_params.sql",
@@ -45,6 +38,23 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"75_model_call_provider_cost.sql",
 		"76_model_call_cost_backfill.sql",
 		"77_drop_session_files_view.sql",
+		"51_state_triggers.pg.hcl",
+		"52_session_activity_triggers.pg.hcl",
+		"61_view_session_transcript.pg.hcl",
+		"62_view_session_turns.pg.hcl",
+		"63_view_session_agents.pg.hcl",
+		"65_view_session_plans.pg.hcl",
+		"66_view_session_approvals.pg.hcl",
+		"67_view_session_costs.pg.hcl",
+		"68_view_session_events.pg.hcl",
+		"83_session_change_notify.pg.hcl",
+		"84_prompt_run_session_lifecycle.pg.hcl",
+		"85_row_change_notify.pg.hcl",
+		"86_delete_guards.pg.hcl",
+		"88_session_overview_rows.pg.hcl",
+		"89_prompt_run_overview_rows.pg.hcl",
+		"90_row_hooks.pg.hcl",
+		"91_overview_queue.pg.hcl",
 	}
 	for _, name := range expectedFiles {
 		if _, err := fs.Stat(schemaFS, name); err != nil {
@@ -154,19 +164,26 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	)
 	assertContainsAll(t, "51_state_triggers.sql",
 		"-- phase: post",
-		"CREATE OR REPLACE FUNCTION public.captain_set_session_state()",
 		"CREATE TRIGGER captain_sessions_state_before",
 		"CREATE TRIGGER captain_sessions_updated_at_before",
 		"REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;",
+	)
+	assertContainsAll(t, "51_state_triggers.pg.hcl",
+		`function "captain_set_session_state"`,
+		`function "captain_set_prompt_run_state"`,
+		"NEW.runtime",
 	)
 	assertContainsAll(t, "52_session_activity_triggers.sql",
 		"-- phase: post",
 		"DROP TABLE IF EXISTS public.captain_outbox;",
 		"DROP FUNCTION IF EXISTS public.captain_emit_session_change();",
 		"DROP FUNCTION IF EXISTS public.captain_notify_outbox();",
-		"CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()",
 		"CREATE TRIGGER captain_messages_activity_after",
 		"REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;",
+	)
+	assertContainsAll(t, "52_session_activity_triggers.pg.hcl",
+		`function "captain_touch_session_activity"`,
+		"PERFORM pg_notify('captain_session_change', session_id_value::text);",
 		// last_activity_at is agent-work only, and the write is monotonic. An
 		// allowlist keeps a table that lacks an activity column (whose activity_at
 		// falls through to updated_at = now) from permanently poisoning it.
@@ -219,33 +236,66 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		)
 	}
 	for file, view := range map[string]string{
-		"60_view_session_overview.sql":    "captain_session_overview",
-		"61_view_session_transcript.sql":  "captain_session_transcript",
-		"62_view_session_turns.sql":       "captain_session_turns",
-		"63_view_session_agents.sql":      "captain_session_agents",
-		"65_view_session_plans.sql":       "captain_session_plans",
-		"66_view_session_approvals.sql":   "captain_session_approvals",
-		"67_view_session_costs.sql":       "captain_session_costs",
-		"68_view_session_events.sql":      "captain_session_events",
-		"69_view_prompt_run_overview.sql": "captain_prompt_run_overview",
+		"61_view_session_transcript.pg.hcl":  "captain_session_transcript",
+		"62_view_session_turns.pg.hcl":       "captain_session_turns",
+		"63_view_session_agents.pg.hcl":      "captain_session_agents",
+		"65_view_session_plans.pg.hcl":       "captain_session_plans",
+		"66_view_session_approvals.pg.hcl":   "captain_session_approvals",
+		"67_view_session_costs.pg.hcl":       "captain_session_costs",
+		"68_view_session_events.pg.hcl":      "captain_session_events",
+		"88_session_overview_rows.pg.hcl":    "captain_session_overview",
+		"89_prompt_run_overview_rows.pg.hcl": "captain_prompt_run_overview",
 	} {
-		assertContainsAll(t, file,
-			"-- phase: post",
-			"CREATE OR REPLACE VIEW public."+view,
-			"COMMENT ON VIEW public."+view,
-		)
+		assertContainsAll(t, file, fmt.Sprintf("view %q {", view), "comment = ")
 	}
 	assertContainsAll(t, "70_prompt_run_runtime.sql",
 		"-- phase: post",
 		"UPDATE public.captain_prompt_runs",
-		"NEW.runtime",
 		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
 	)
 }
 
-// Hash-gated run-once scripts keep steady-state applies free of DDL; views are
-// restored via commons-db view-dependency invalidation, so no script may opt
-// back into re-running on every apply.
+// The HCL is the only place that defines a function or view. A script that
+// created one too would fight the planner, which restores the declared version.
+func TestScriptsLeaveFunctionsAndViewsToHCL(t *testing.T) {
+	t.Parallel()
+
+	declaration := regexp.MustCompile(`(?m)^(function|view|table) "(\w+)"`)
+	declared := map[string]string{}
+	hclFiles, err := fs.Glob(schemaFS, "*.hcl")
+	if err != nil {
+		t.Fatalf("glob embedded HCL: %v", err)
+	}
+	for _, name := range hclFiles {
+		data, err := fs.ReadFile(schemaFS, name)
+		if err != nil {
+			t.Fatalf("read embedded migration %s: %v", name, err)
+		}
+		for _, match := range declaration.FindAllStringSubmatch(string(data), -1) {
+			declared[match[2]] = name
+		}
+	}
+	scripts, err := fs.Glob(schemaFS, "*.sql")
+	if err != nil {
+		t.Fatalf("glob embedded SQL: %v", err)
+	}
+	creation := regexp.MustCompile(`(?i)CREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?(?:FUNCTION|VIEW|TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?public\.(\w+)`)
+	for _, name := range scripts {
+		data, err := fs.ReadFile(schemaFS, name)
+		if err != nil {
+			t.Fatalf("read embedded migration %s: %v", name, err)
+		}
+		for _, match := range creation.FindAllStringSubmatch(string(data), -1) {
+			if file, ok := declared[match[1]]; ok {
+				t.Errorf("%s creates %s, which %s declares", name, match[1], file)
+			}
+		}
+	}
+}
+
+// Hash-gated run-once scripts keep steady-state applies free of DDL; the HCL
+// planner maintains functions and views, so no script may opt back into
+// re-running on every apply.
 func TestSchemaBundleHasNoAlwaysRunScripts(t *testing.T) {
 	t.Parallel()
 

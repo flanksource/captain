@@ -360,6 +360,8 @@ github.com/flanksource/sandbox-runtime v1.0.2 h1:dEaVyUpeaCAn3GOiWcNDrPguaey1Gx9
 github.com/flanksource/sandbox-runtime v1.0.2/go.mod h1:x5Ywc1MrP3lTgmj0VUCeFJzrDZ3mBhBV4Gdc/ioV76M=
 github.com/flanksource/sqlglot-go v1.7.15 h1:ynvFMpBGK6bwlQAqAdFooVdDnGuH7AlI4rcdwFm4NA0=
 github.com/flanksource/sqlglot-go v1.7.15/go.mod h1:hQ7vj6/BAIwwlF8KPW4dWPHmgH4vPshpVnkzBHs2U3w=
+github.com/flanksource/sqlglot-go v1.7.33-0.20261224122842-13eb5dd0907c h1:5DzfP5SLsiITdyk5YHs/3/LRRYhzbAju+tlqrh/y3OM=
+github.com/flanksource/sqlglot-go v1.7.33-0.20261224122842-13eb5dd0907c/go.mod h1:gJKWuoUg3mZ2vGu6E0k/W6a7OG1hZHoToFfihdn2pLQ=
 github.com/flanksource/uir v1.17.2 h1:9xJbHDFIeEmZcDx/LIC+lfKRviHTEqLg/KGtMsvJ+Z8=
 github.com/flanksource/uir v1.17.2/go.mod h1:uL426878WTX0PlwjLXJAgGNY8Nzwf6DpXUMFsLq7zuA=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
