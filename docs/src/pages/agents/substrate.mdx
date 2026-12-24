@@ -118,7 +118,7 @@ captain sandbox substrate configure --backend-name beta-substrate \
 ## A run, step by step
 
 1. Captain snapshots your checkout, uncommitted work included, and bundles it.
-2. It creates environment `captain-run-<run>` from the backend's `template`, with egress denied except to the backend's `egress` hosts and the model hosts of its `credentials`.
+2. It creates environment `captain-run-<run>` from the backend's `template`, with egress denied except to the backend's `egress` hosts, the model hosts of its `credentials`, and the hosts [the run asks for](#hosts-a-run-asks-for).
 3. It writes the run's task and the bundle to `/var/tmp/captain-run` (on the environment's disk, as `/tmp` may be a tmpfs that takes the environment's memory) and starts the backend's `command` there, by default `captain sandbox substrate run-task`.
 4. The run's events, verification progress, tool calls and approvals go to an outbox in the run's directory, in segments captain reads as the process's stdout notes each one; substrate keeps only 10 MiB of a process's output, so a long run's messages couldn't go there. The caller's answers go in on its stdin. Its stderr goes to `~/.captain/sandbox/substrate/<run>/agent.log`, or to `Input.EnvironmentOutput` when an embedding host sets it. The agent's transcripts come back every 10 seconds while they change, and are kept under your `~/.claude/projects` or `~/.codex/sessions`, as a local run's are, unless the host takes them with `Input.OnTranscript`. The calls those transcripts miss come back as captain's API transcripts, under `~/.captain/transcripts/api`: an agent's API-mode fallback, the verification prompts an API-mode model judges, and the token counts the Gemini CLI, which keeps no transcript the environment sends, reports.
 5. What the run committed, plus anything it left uncommitted, comes back as branch `captain/substrate/<run>`. A spec whose setup makes a worktree gets it in the environment, and the worktree's branch is what comes back. The result's `Workspace.Worktree` names it: `Base` is your `HEAD`, `Setup` the snapshot of your uncommitted work, `Head` the branch's tip. Your checkout is left as it was.
@@ -176,6 +176,7 @@ sandbox:
 | `template` | Required. The image template environments are created from, which sets the image they run: one an operator registered with `ate-env manifest template --rootfs-image`. |
 | `trustBundle` | The path, in the environment, of the egress gateway's CA, which the run's clients trust when there are credentials: Node through `NODE_EXTRA_CA_CERTS`, and Go, git, curl and Python through `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE`, which name `/tmp/captain-egress-ca-bundle.pem`: the image's own CAs with the gateway's. |
 | `egress` | What the run may reach besides the model hosts: `host` over TLS on 443, `host:port` over TLS on that port, passed through untouched, or `http://host[:port]` in cleartext. |
+| `runEgress` | Hosts a run reaches only when it asks for them, spelled as in `egress`. See [Hosts a run asks for](#hosts-a-run-asks-for). |
 | `credentials` | Model keys the egress gateway injects: `provider` and `auth` (`anthropic api-key`, `anthropic oauth-token`, `openai api-key`), or in full: the `host`, the `header` it goes in, a `prefix`, and the `env` variable the run's client reads, which a client that sends the header itself needs none of; and the `uri` the cluster's credential provider resolves the key from. The run's process holds a placeholder in the key's variable. A host a credential is put into is decrypted rather than passed through, even when `egress` names it. |
 | `command` | The program the environment runs, from the run's directory. It must speak captain's run protocol; `captain sandbox substrate run-task` does. |
 | `maxLifetime` | The longest a run may last, `24h` when empty. A run whose timeout is longer is refused, and an environment of the backend's older than this is swept as left behind. |
@@ -187,6 +188,31 @@ sandbox:
 Paths are taken as written. Keys must match exactly; an unknown key, a missing required one, or a credential without a `uri` fails with the backend's name and the key.
 
 The substrate sandbox serves the `api`, `cli` and `agent` modes. A spec can select a backend by name, `sandbox: beta-substrate`, or with `sandbox: {mode: substrate, backend: beta-substrate}`.
+
+## Hosts a run asks for
+
+`egress` is what every run of the backend reaches. Hosts only some work needs go in the backend's `runEgress`, and a runtime preset, a prompt or a request asks for them with `sandbox.policy.network.allowedDomains`:
+
+```yaml
+# ~/.captain.yaml, under the backend
+egress: [registry.npmjs.org]
+runEgress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+```
+
+```yaml
+# ~/.config/captain/presets/substrate-go.yaml
+name: substrate-go
+scope: surface
+spec:
+  sandbox:
+    mode: substrate
+    backend: beta-substrate
+    policy:
+      network:
+        allowedDomains: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+```
+
+A prompt in a repository can ask too, so a host that neither `egress` nor `runEgress` lists refuses the run before its environment is created. Hosts match exactly, port and cleartext included. `allowedDomains` is the only policy setting substrate takes; any other fails validation. A kept environment's egress was set when it was created, so a run in one can't add to it.
 
 ## What a cluster needs
 

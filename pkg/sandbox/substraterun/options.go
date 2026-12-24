@@ -36,6 +36,8 @@ type backendOptions struct {
 	Egress           []string            `json:"egress"`
 	Credentials      []credentialOptions `json:"credentials"`
 	Command          *[]string           `json:"command"`
+	// RunEgress are hosts a run reaches only when its sandbox policy's allowedDomains asks for them.
+	RunEgress []string `json:"runEgress"`
 	// MaxLifetime is the longest a run may last. An environment of the backend's older than that
 	// was left behind by a caller that died, and is swept.
 	MaxLifetime string `json:"maxLifetime"`
@@ -94,10 +96,12 @@ func (c credentialOptions) credential() (substrate.Credential, error) {
 
 // options is a decoded substrate backend.
 type options struct {
-	codex   *codexSecret
-	client  substrate.Options
-	egress  substrate.Egress
-	command []string
+	codex  *codexSecret
+	client substrate.Options
+	egress substrate.Egress
+	// runEgress is what a run's own policy may add to egress.
+	runEgress substrate.Egress
+	command   []string
 	// environment is the run's environment ID; empty names it after the run.
 	environment string
 	// keep runs in environment as the caller keeps it, opening it and leaving it running.
@@ -115,6 +119,52 @@ type options struct {
 	prepared string
 	// prepare runs in the prepared checkout before the run.
 	prepare []string
+}
+
+// egressFor is what the environment of a run in ref reaches: the backend's egress, and the hosts
+// ref's policy asks for that the backend's runEgress lets runs ask for. Anyone who writes a preset
+// or a prompt can ask, so any other host refuses the run.
+func (o options) egressFor(ref *api.SandboxRef) (substrate.Egress, error) {
+	if ref == nil || ref.Policy == nil || ref.Policy.Network == nil {
+		return o.egress, nil
+	}
+	const field = "sandbox.policy.network.allowedDomains"
+	egress := o.egress
+	egress.Passthrough, egress.HTTP = slices.Clone(egress.Passthrough), slices.Clone(egress.HTTP)
+	for _, domain := range ref.Policy.Network.AllowedDomains {
+		var asked substrate.Egress
+		if err := addEgress(&asked, domain); err != nil {
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q: %w", field, domain, err)
+		}
+		switch {
+		case reaches(egress, asked):
+		case o.keep:
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q can't be added to kept environment %s, whose egress was set when it was created", field, domain, o.environment)
+		case !reaches(o.runEgress, asked):
+			return substrate.Egress{}, fmt.Errorf("the run's %s asks for %q, which neither the backend's egress nor its runEgress lists", field, domain)
+		default:
+			egress.Passthrough = append(egress.Passthrough, asked.Passthrough...)
+			egress.HTTP = append(egress.HTTP, asked.HTTP...)
+		}
+	}
+	return egress, nil
+}
+
+// reaches reports whether egress lets an environment reach all that asked does. A host a
+// credential is put into is reached over TLS on 443.
+func reaches(egress, asked substrate.Egress) bool {
+	for _, host := range asked.Passthrough {
+		if !slices.Contains(egress.Passthrough, host) && !(host.Port == 443 &&
+			slices.ContainsFunc(egress.Credentials, func(c substrate.Credential) bool { return c.Host == host.Host })) {
+			return false
+		}
+	}
+	for _, host := range asked.HTTP {
+		if !slices.Contains(egress.HTTP, host) {
+			return false
+		}
+	}
+	return true
 }
 
 // defaultMaxLifetime is a backend's maxLifetime when it sets none.
@@ -216,6 +266,11 @@ func decode(raw map[string]any) (options, error) {
 	for _, entry := range in.Egress {
 		if err := addEgress(&out.egress, entry); err != nil {
 			return options{}, fmt.Errorf("egress %q: %w", entry, err)
+		}
+	}
+	for _, entry := range in.RunEgress {
+		if err := addEgress(&out.runEgress, entry); err != nil {
+			return options{}, fmt.Errorf("runEgress %q: %w", entry, err)
 		}
 	}
 	for i, named := range in.Credentials {

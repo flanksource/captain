@@ -85,6 +85,24 @@ var _ = Describe("Unified sandbox settings", func() {
 		}.Validate()
 		Expect(err).To(MatchError(ContainSubstring("native policy requires sandbox mode native")))
 	})
+
+	It("takes the allowed domains of a policy in substrate mode", func() {
+		Expect(SandboxRef{
+			Mode: SandboxSubstrate, Backend: "beta-substrate",
+			Policy: &NativeSandboxPolicy{Network: &SandboxNetworkPolicy{AllowedDomains: []string{"proxy.golang.org"}}},
+		}.Validate()).To(Succeed())
+	})
+
+	DescribeTable("rejects what substrate can't enforce of a policy",
+		func(policy NativeSandboxPolicy) {
+			Expect(SandboxRef{Mode: SandboxSubstrate, Policy: &policy}.Validate()).To(
+				MatchError("sandbox mode substrate takes only network.allowedDomains from a policy"))
+		},
+		Entry("network access", NativeSandboxPolicy{Network: &SandboxNetworkPolicy{
+			Access: SandboxNetworkUnrestricted, AllowedDomains: []string{"proxy.golang.org"}}}),
+		Entry("denied domains", NativeSandboxPolicy{Network: &SandboxNetworkPolicy{DeniedDomains: []string{"example.com"}}}),
+		Entry("filesystem", NativeSandboxPolicy{Filesystem: &SandboxFilesystemPolicy{Access: SandboxFilesystemReadOnly}}),
+	)
 })
 
 func marshalName(marshal func(any) ([]byte, error)) string {
