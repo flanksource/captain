@@ -6,9 +6,9 @@ import (
 	"fmt"
 
 	"github.com/flanksource/captain/pkg/ai"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/clicky/jsonrpc"
 )
 
 // codexPosture is the approval-relevant slice of a run's resolved permissions,

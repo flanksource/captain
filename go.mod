@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/coder/websocket v1.8.14
 	github.com/firebase/genkit/go v1.13.1
-	github.com/flanksource/clicky v1.21.135
+	github.com/flanksource/clicky v1.21.139-0.20261224063640-2a2d4c80327b
 	github.com/flanksource/clicky/aichat v1.21.135
 	github.com/flanksource/clicky/cache/swr v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135

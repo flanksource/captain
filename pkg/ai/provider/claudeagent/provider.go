@@ -26,11 +26,11 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/callertools"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/exec"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -426,10 +426,10 @@ func (p *Provider) onChildStarted(child *exec.Process, req ai.Request) {
 		return
 	}
 
-	rpc := jsonrpc.New(stdin, stdout, false, jsonrpc.Handlers{
+	rpc := jsonrpc.New(jsonrpc.Options{Out: stdin, In: stdout, Handlers: jsonrpc.Handlers{
 		OnNotification: p.onNotification,
 		OnRequest:      p.onRequest,
-	})
+	}})
 	p.rpc = rpc
 	go func() { _ = rpc.Run(p.baseCtx) }()
 
