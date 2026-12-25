@@ -13,12 +13,12 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/observation"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/clicky/exec"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -333,10 +333,10 @@ func (c *CodexAppServer) ensureStarted(ctx context.Context, codexHome codexhome.
 		Task:          c.taskIdentity(),
 		OnStarted: func(p *exec.Process) {
 			process = p
-			rpc := jsonrpc.New(p.Stdin(), p.StdoutReader(), true, jsonrpc.Handlers{
+			rpc := jsonrpc.New(jsonrpc.Options{Out: p.Stdin(), In: p.StdoutReader(), OmitVersion: true, Handlers: jsonrpc.Handlers{
 				OnNotification: c.handleNotification,
 				OnRequest:      c.handleApproval,
-			})
+			}})
 			rpcDone := make(chan struct{})
 			go func() { _ = rpc.Run(context.Background()); close(rpcDone) }()
 			c.mu.Lock()
