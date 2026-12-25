@@ -3,10 +3,10 @@
 #
 # A host that shares the database (gavel's todo_issue_overview) must not add
 # DDL to Captain's tables, so it cannot own a trigger on them, and the async
-# captain_row_change channel (85_row_change_notify.sql) only reaches a host
+# captain_row_change channel only reaches a host
 # while it is listening. It registers a function here instead, through
 # database.RegisterRowHook or captain_register_row_hook(), and
-# 90_row_hooks.sql calls it from an AFTER ROW trigger, so the host's projection
+# captain_dispatch_row_hooks() calls it from an AFTER ROW trigger, so the host's projection
 # commits or rolls back with the Captain write itself.
 
 table "captain_row_hooks" {
@@ -38,7 +38,7 @@ table "captain_row_hooks" {
     columns = [column.target_table, column.hook_function]
   }
 
-  # Keep in step with captain_row_hook_tables() in 90_row_hooks.sql.
+  # Keep in step with captain_row_hook_tables().
   check "captain_row_hooks_target_table" {
     expr = "target_table IN ('captain_sessions', 'captain_prompt_runs', 'captain_turn_requests', 'captain_prompt_run_iterations', 'captain_session_overview_rows', 'captain_prompt_run_overview_rows')"
   }

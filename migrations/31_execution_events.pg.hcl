@@ -1,6 +1,13 @@
 table "captain_messages" {
   schema = schema.public
 
+  # Messages are mostly inserts. Vacuum early to keep index-only scans cheap.
+  storage_params {
+    autovacuum_vacuum_insert_scale_factor = 0.02
+    autovacuum_analyze_scale_factor       = 0.02
+    autovacuum_vacuum_cost_delay          = 0
+  }
+
   column "id" {
     null    = false
     type    = uuid
@@ -219,12 +226,14 @@ table "captain_events" {
     on_delete   = SET_NULL
   }
   foreign_key "captain_events_prompt_run_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns     = [column.prompt_run_id]
     ref_columns = [table.captain_prompt_runs.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
   foreign_key "captain_events_iteration_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns = [
       column.prompt_run_id,
       column.iteration_id,
@@ -288,4 +297,3 @@ table "captain_events" {
     expr = "iteration_id IS NULL OR prompt_run_id IS NOT NULL"
   }
 }
-

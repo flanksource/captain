@@ -89,12 +89,14 @@ table "captain_plans" {
     on_delete   = CASCADE
   }
   foreign_key "captain_plans_source_prompt_run_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns     = [column.source_prompt_run_id]
     ref_columns = [table.captain_prompt_runs.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
   foreign_key "captain_plans_source_iteration_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns = [
       column.source_prompt_run_id,
       column.source_iteration_id,
@@ -113,6 +115,7 @@ table "captain_plans" {
     on_delete   = SET_NULL
   }
   foreign_key "captain_plans_approved_revision_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns = [
       column.id,
       column.approved_revision_id,

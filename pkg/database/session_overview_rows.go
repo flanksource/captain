@@ -41,9 +41,8 @@ func (db *DB) EnsureSessionOverview(ctx context.Context) (bool, error) {
 	}
 }
 
-// FlushOverview recomputes, now, the overview rows the current transaction has
-// queued (migration 91 defers them to commit), so a read later in the same
-// transaction sees its own writes. Outside a transaction every statement has
+// FlushOverview recomputes the overview rows queued for commit so later reads
+// in the same transaction see its writes. Outside a transaction every statement has
 // already committed and flushed, and SET CONSTRAINTS only warns.
 func (db *DB) FlushOverview(ctx context.Context) error {
 	if err := db.requireGorm(); err != nil {

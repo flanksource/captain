@@ -213,12 +213,14 @@ table "captain_prompt_runs" {
     on_delete   = SET_NULL
   }
   foreign_key "captain_prompt_runs_input_plan_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns     = [column.input_plan_id]
     ref_columns = [table.captain_plans.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
   foreign_key "captain_prompt_runs_input_plan_revision_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns = [
       column.input_plan_id,
       column.input_plan_revision_id,

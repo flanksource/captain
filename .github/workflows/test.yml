@@ -38,6 +38,17 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    services:
+      shadow:
+        image: postgres:16
+        env:
+          POSTGRES_DB: shadow
+          POSTGRES_PASSWORD: shadow
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shadow"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
       pull-requests: write
@@ -63,7 +74,7 @@ jobs:
           # pkg/ai/fixture drives real agent subprocesses and exceeded it on a
           # loaded runner, and a killed suite writes no ginkgo report, so one
           # slow package was reported as three failures.
-          args: test --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
+          args: test --concurrency 1 --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
           version: v0.0.114
           timeout-minutes: 50
           artifact-name: gavel-test-results
@@ -72,6 +83,10 @@ jobs:
           fail-on-error: "true"
         env:
           TMPDIR: ${{ runner.temp }}
+          # Match dbtest's major even when a test replaces HOME. Packages
+          # must not run concurrent DDL in the same shadow schema.
+          SQLGLOT_SHADOW_DATABASE_URL: postgres://postgres:shadow@127.0.0.1:${{ job.services.shadow.ports[5432] }}/shadow?sslmode=disable
+          GOFLAGS: -p=1
       # Save on main only: branch caches are not visible to other branches, and
       # the key carries the commit so each main push refreshes the build cache.
       - name: Save Go cache

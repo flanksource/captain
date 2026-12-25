@@ -1,23 +1,8 @@
 -- phase: post
 
--- RETIRED: this script's strict four-column identity is superseded by
--- 81_turn_request_provider_approval_identity.sql, and what remains here is the
--- legacy caller-tool backfill it was written for.
---
--- A script re-runs whenever its content hash changes or its ledger row is
--- dropped (a restore, a rebuilt environment, an edit to this file). In its
--- original form the re-run raised on any tool_approval row with a NULL turn_id
--- -- which is exactly the shape a credential-less provider approval has, and
--- exactly what 81 legitimises. One stored provider approval was therefore
--- enough to block every later Apply, and with it startup.
---
--- Two changes retire it. The backfill and its ambiguity guard are scoped to
--- caller-tool rows (credential_id IS NOT NULL), so a re-run is a no-op for
--- provider rows. And the constraint it installs is now character-for-character
--- the one 81 installs, because a re-run of this script alone -- 81's hash is
--- unchanged, so 81 does not follow -- would otherwise leave the database
--- holding a superseded constraint that rejects every provider approval. The
--- final shape has to be reachable from either script on its own.
+-- Only caller-tool approvals need a turn and model call. Provider approvals
+-- have no credential, so replaying this backfill must leave them alone.
+-- 32_execution_approvals.pg.hcl owns the identity check.
 
 WITH candidates AS (
   SELECT
@@ -79,23 +64,3 @@ BEGIN
   END IF;
 END
 $$;
-
-ALTER TABLE public.captain_turn_requests
-  DROP CONSTRAINT IF EXISTS captain_turn_requests_tool_approval_identity;
-
-ALTER TABLE public.captain_turn_requests
-  ADD CONSTRAINT captain_turn_requests_tool_approval_identity
-  CHECK (
-    kind <> 'tool_approval'
-    OR (
-      prompt_run_id IS NOT NULL
-      AND tool_call_id IS NOT NULL
-      AND (
-        credential_id IS NULL
-        OR (turn_id IS NOT NULL AND model_call_id IS NOT NULL)
-      )
-    )
-  ) NOT VALID;
-
-ALTER TABLE public.captain_turn_requests
-  VALIDATE CONSTRAINT captain_turn_requests_tool_approval_identity;

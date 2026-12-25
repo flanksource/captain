@@ -18,6 +18,7 @@ import (
 	commonsdb "github.com/flanksource/commons-db/db"
 	commonsmigrate "github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/sqlglot-go/database/migrate"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -36,24 +37,24 @@ const (
 	postgresStartupTimeout = 20 * time.Minute
 )
 
-// schemaFS contains the complete Captain-owned schema. SQL files are colocated
-// with the HCL so commons-db/migrate applies their declared pre/post phases in
-// the same migration scope.
+// Top-level SQL files are migration scripts. SQL under definitions is desired state.
 //
-//go:embed *.hcl *.sql
+//go:embed *.hcl *.sql definitions
 var schemaFS embed.FS
 
-type migrationLockHandle interface {
+// MigrationLockHandle releases the session advisory lock on Close.
+type MigrationLockHandle interface {
 	Close() error
 }
 
 type applyDependencies struct {
-	acquireLock func(context.Context, applyRequest) (migrationLockHandle, error)
-	migrate     func(context.Context, applyRequest) error
-	verify      func(context.Context, applyRequest) error
+	acquireLock func(context.Context, ApplyRequest) (MigrationLockHandle, error)
+	migrate     func(context.Context, ApplyRequest) error
+	verify      func(context.Context, ApplyRequest) error
 }
 
-type applyRequest struct {
+// ApplyRequest identifies the target of a standalone or host migration.
+type ApplyRequest struct {
 	Connection string
 	Schema     string
 }
@@ -71,23 +72,24 @@ func WithSchema(name string) Option {
 }
 
 var defaultApplyDependencies = applyDependencies{
-	acquireLock: acquireMigrationLock,
-	migrate: func(ctx context.Context, request applyRequest) error {
-		filesystem, err := schemaFilesystem(request.Schema)
+	acquireLock: AcquireMigrationLock,
+	migrate: func(ctx context.Context, request ApplyRequest) error {
+		bundle, err := Bundle(request.Schema)
 		if err != nil {
 			return err
 		}
-		return commonsmigrate.Apply(ctx, request.Connection, filesystem,
+		return commonsmigrate.Apply(ctx, request.Connection, bundle.FS,
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
-			commonsmigrate.WithExclude("todo_*"),
+			migrate.WithDefinitions("definitions"),
+			commonsmigrate.WithExclude(append(bundle.Exclude, standaloneExclusions()...)...),
 		)
 	},
-	verify: verifyToolApprovalIdentity,
+	verify: VerifyToolApprovalIdentity,
 }
 
-// Apply reconciles the checked-in HCL schema, then applies the colocated SQL
-// migrations. A Captain-specific session advisory lock serializes the complete
+// Apply reconciles HCL and SQL definitions between the pre and post scripts.
+// A Captain-specific session advisory lock serializes the complete
 // migration bundle across processes. It is safe to call repeatedly and uses a
 // stable scope so Captain can share a database with other independently
 // migrated applications.
@@ -98,10 +100,10 @@ func Apply(ctx context.Context, connection string, optionFns ...Option) error {
 			option(&config)
 		}
 	}
-	return apply(ctx, applyRequest{Connection: connection, Schema: config.schema}, defaultApplyDependencies)
+	return apply(ctx, ApplyRequest{Connection: connection, Schema: config.schema}, defaultApplyDependencies)
 }
 
-func apply(ctx context.Context, request applyRequest, deps applyDependencies) (resultErr error) {
+func apply(ctx context.Context, request ApplyRequest, deps applyDependencies) (resultErr error) {
 	if strings.TrimSpace(request.Connection) == "" {
 		return errors.New("captain migration connection string is empty")
 	}
@@ -128,7 +130,8 @@ func apply(ctx context.Context, request applyRequest, deps applyDependencies) (r
 	return nil
 }
 
-func verifyToolApprovalIdentity(ctx context.Context, request applyRequest) (resultErr error) {
+// VerifyToolApprovalIdentity checks the live approval constraint after migration.
+func VerifyToolApprovalIdentity(ctx context.Context, request ApplyRequest) (resultErr error) {
 	connection := request.Connection
 	if request.Schema != DefaultSchema {
 		var err error
@@ -178,7 +181,7 @@ func verifyToolApprovalIdentity(ctx context.Context, request applyRequest) (resu
 }
 
 // approvalIdentityFragments are what the tool-approval identity constraint must
-// say, as 81_turn_request_provider_approval_identity.sql leaves it.
+// say, as declared in 32_execution_approvals.pg.hcl.
 //
 // The third fragment is the whole point of that migration and the one this
 // check exists to defend: identity is conditional on the credential, so a
@@ -253,7 +256,9 @@ func postgresStarting(err error) bool {
 	return false
 }
 
-func acquireMigrationLock(ctx context.Context, request applyRequest) (migrationLockHandle, error) {
+// AcquireMigrationLock serializes a host apply with Captain through verification.
+// The caller must close the returned handle.
+func AcquireMigrationLock(ctx context.Context, request ApplyRequest) (MigrationLockHandle, error) {
 	db, err := commonsdb.NewDB(request.Connection)
 	if err != nil {
 		return nil, fmt.Errorf("open advisory-lock database: %w", err)

@@ -1,6 +1,14 @@
 table "captain_turns" {
   schema = schema.public
 
+  storage_params {
+    fillfactor                            = 70
+    autovacuum_vacuum_scale_factor        = 0.02
+    autovacuum_vacuum_insert_scale_factor = 0.05
+    autovacuum_analyze_scale_factor       = 0.02
+    autovacuum_vacuum_cost_delay          = 0
+  }
+
   column "id" {
     null    = false
     type    = uuid
@@ -98,6 +106,14 @@ table "captain_turns" {
 }
 table "captain_model_calls" {
   schema = schema.public
+
+  storage_params {
+    fillfactor                            = 70
+    autovacuum_vacuum_scale_factor        = 0.02
+    autovacuum_vacuum_insert_scale_factor = 0.05
+    autovacuum_analyze_scale_factor       = 0.02
+    autovacuum_vacuum_cost_delay          = 0
+  }
 
   column "id" {
     null    = false
@@ -276,12 +292,14 @@ table "captain_model_calls" {
     on_delete   = CASCADE
   }
   foreign_key "captain_model_calls_prompt_run_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns     = [column.prompt_run_id]
     ref_columns = [table.captain_prompt_runs.column.id]
     on_update   = NO_ACTION
     on_delete   = NO_ACTION
   }
   foreign_key "captain_model_calls_iteration_id_fkey" {
+    deferrable  = INITIALLY_DEFERRED
     columns = [
       column.prompt_run_id,
       column.iteration_id,

@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// RowChangeChannel is the PostgreSQL channel migration 85 notifies for every
-// committed insert, update and delete of the rows a host projects Captain
-// execution from. See 85_row_change_notify.sql for the payload contract.
+// RowChangeChannel carries the identity of each committed insert, update and
+// delete a host projects Captain execution from. See captain_notify_row_identity()
+// for the payload contract.
 const RowChangeChannel = "captain_row_change"
 
 // RowChangeTable names a Captain table that notifies RowChangeChannel.
