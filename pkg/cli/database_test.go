@@ -27,6 +27,9 @@ func TestConfigureNativeDatabase(t *testing.T) {
 
 	err = ConfigureNativeDatabase(&gorm.DB{})
 	require.EqualError(t, err, "native Captain database is already configured with a different pool")
+
+	err = ConfigureNativeDatabase(first, database.WithSchema("captain"))
+	require.EqualError(t, err, `native Captain database is already configured with schema "public", not "captain"`)
 }
 
 func TestConfigureNativeDatabaseRejectsNil(t *testing.T) {

@@ -71,7 +71,7 @@ func (db *DB) settleApprovalPosture(
 			Version int64
 		}
 		result := tx.gorm.WithContext(ctx).
-			Raw(`SELECT state, version FROM captain_prompt_runs WHERE id = ? FOR UPDATE`, promptRunID).
+			Raw(`SELECT state, version FROM `+db.Relation("captain_prompt_runs")+` WHERE id = ? FOR UPDATE`, promptRunID).
 			Scan(&locked)
 		if result.Error != nil {
 			return fmt.Errorf("lock Captain prompt run %s: %w", promptRunID, result.Error)

@@ -15,12 +15,19 @@ import (
 // session UUID whenever a session's transcript, state or plan changes.
 const SessionChangeChannel = "captain_session_change"
 
+// hubKey identifies one Captain install: a host can keep several on one pool, each
+// in its own schema.
+type hubKey struct {
+	pool   *sql.DB
+	schema string
+}
+
 var followHubs = struct {
 	sync.Mutex
-	byPool map[*sql.DB]*followHub
-}{byPool: map[*sql.DB]*followHub{}}
+	byInstall map[hubKey]*followHub
+}{byInstall: map[hubKey]*followHub{}}
 
-// followHub owns one dedicated LISTEN connection per database pool and fans
+// followHub owns one dedicated LISTEN connection per Captain install and fans
 // each notification out to the subscribers of that session id. The connection
 // is taken lazily by the first subscriber and released by the last.
 type followHub struct {
@@ -60,14 +67,15 @@ func hubFor(db *database.DB) (*followHub, error) {
 	}
 	followHubs.Lock()
 	defer followHubs.Unlock()
-	hub := followHubs.byPool[pool]
+	key := hubKey{pool: pool, schema: db.Schema()}
+	hub := followHubs.byInstall[key]
 	if hub == nil {
 		hub = &followHub{
 			pool: pool,
 			subs: map[*sessionSubscription]struct{}{},
 			byID: map[string]map[*sessionSubscription]struct{}{},
 		}
-		followHubs.byPool[pool] = hub
+		followHubs.byInstall[key] = hub
 	}
 	return hub, nil
 }

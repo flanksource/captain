@@ -19,7 +19,7 @@ const (
 type DeleteGuard struct {
 	Table DeleteGuardTable
 	// HostTable is the host-owned table, schema-qualified or resolved on the
-	// public search path; it is stored schema-qualified.
+	// Captain's own schema; it is stored schema-qualified.
 	HostTable string
 	// HostColumn is a uuid column of HostTable holding Table ids.
 	HostColumn string
@@ -38,7 +38,7 @@ func (db *DB) RegisterDeleteGuard(ctx context.Context, guard DeleteGuard) error 
 	if err := db.requireGorm(); err != nil {
 		return err
 	}
-	err := db.gorm.WithContext(ctx).Exec(`SELECT captain_register_delete_guard(?, ?, ?, ?)`,
+	err := db.gorm.WithContext(ctx).Exec(`SELECT `+db.Relation("captain_register_delete_guard")+`(?, ?, ?, ?)`,
 		string(guard.Table), guard.HostTable, guard.HostColumn, guard.Owner).Error
 	if err != nil {
 		return fmt.Errorf("register Captain delete guard %s <- %s.%s: %w",

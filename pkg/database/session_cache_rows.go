@@ -39,7 +39,7 @@ func (db *DB) ListSessionCacheRows(ctx context.Context, filter SessionListFilter
 	if err != nil {
 		return nil, "", err
 	}
-	query := "SELECT " + sessionCacheColumns + "\n" + sessionListMatches + "\n  AND " + sessionListAfterCursor +
+	query := "SELECT " + sessionCacheColumns + "\n" + db.sessionListMatches() + "\n  AND " + sessionListAfterCursor +
 		"\nORDER BY o.activity_at DESC, o.id DESC\nLIMIT @fetch_limit"
 	var rows []SessionCacheRow
 	args := sessionListArgs(filter, position, limit)
@@ -65,7 +65,7 @@ func (db *DB) SessionCacheRowByID(ctx context.Context, id uuid.UUID, filter Sess
 	if err := db.requireGorm(); err != nil {
 		return SessionCacheRow{}, false, err
 	}
-	query := "SELECT " + sessionCacheColumns + "\n" + sessionListMatches + "\n  AND o.id = @id"
+	query := "SELECT " + sessionCacheColumns + "\n" + db.sessionListMatches() + "\n  AND o.id = @id"
 	args := append(sessionListArgs(filter, nil, 1), sql.Named("id", id))
 	var rows []SessionCacheRow
 	if err := db.gorm.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
@@ -85,7 +85,7 @@ func (db *DB) CountSessionSummaries(ctx context.Context, filter SessionListFilte
 		return 0, err
 	}
 	var total int64
-	if err := db.gorm.WithContext(ctx).Raw("SELECT count(*) "+sessionListMatches, sessionListArgs(filter, nil, 1)...).Scan(&total).Error; err != nil {
+	if err := db.gorm.WithContext(ctx).Raw("SELECT count(*) "+db.sessionListMatches(), sessionListArgs(filter, nil, 1)...).Scan(&total).Error; err != nil {
 		return 0, fmt.Errorf("count Captain session summaries: %w", err)
 	}
 	return total, nil

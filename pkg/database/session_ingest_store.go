@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var ErrInvalidIngest = errors.New("invalid Captain transcript ingest")
@@ -51,7 +52,9 @@ type sessionSourceRecord struct {
 	LastEventKey    *string    `gorm:"column:last_event_key"`
 }
 
-func (sessionSourceRecord) TableName() string { return "captain_session_sources" }
+func (sessionSourceRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_sources")
+}
 
 type turnRecord struct {
 	ID             uuid.UUID         `gorm:"column:id;type:uuid;primaryKey;default:gen_random_uuid()"`
@@ -66,7 +69,7 @@ type turnRecord struct {
 	EndedAt        *time.Time        `gorm:"column:ended_at"`
 }
 
-func (turnRecord) TableName() string { return "captain_turns" }
+func (turnRecord) TableName(namer schema.Namer) string { return tableName(namer, "captain_turns") }
 
 type modelCallRecord struct {
 	ID                  uuid.UUID  `gorm:"column:id;type:uuid;primaryKey;default:gen_random_uuid()"`
@@ -99,7 +102,9 @@ type modelCallRecord struct {
 	EndedAt             *time.Time `gorm:"column:ended_at"`
 }
 
-func (modelCallRecord) TableName() string { return "captain_model_calls" }
+func (modelCallRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_model_calls")
+}
 
 type messageRecord struct {
 	ID                uuid.UUID  `gorm:"column:id;type:uuid;primaryKey;default:gen_random_uuid()"`
@@ -114,7 +119,9 @@ type messageRecord struct {
 	OccurredAt        *time.Time `gorm:"column:occurred_at"`
 }
 
-func (messageRecord) TableName() string { return "captain_messages" }
+func (messageRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_messages")
+}
 
 // IngestSessionInput identifies and projects the session one transcript file
 // belongs to. Agent transcripts are child sessions of the root transcript's

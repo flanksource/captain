@@ -46,7 +46,8 @@ func WithMigrations() Option {
 	return func(options *openOptions) { options.migrate = true }
 }
 
-// WithSchema selects the validated PostgreSQL schema owned by this Captain handle.
+// WithSchema selects the PostgreSQL schema Captain is migrated into and queried
+// in. It applies to Open, Use and Migrate.
 func WithSchema(name string) Option {
 	return func(options *openOptions) { options.schema = name }
 }
@@ -61,7 +62,10 @@ func WithMaxOpenConns(conns int) Option {
 // DB is a Captain database handle. It records pool ownership so a host can
 // safely share its application pool without Captain closing it.
 type DB struct {
-	gorm   *gorm.DB
+	// gorm runs Captain's own statements; its models are in schema.
+	gorm *gorm.DB
+	// host is the pool or transaction Captain was given or opened.
+	host   *gorm.DB
 	owned  bool
 	schema string
 	// root is the handle a transaction was opened on; nil outside one.
@@ -116,16 +120,13 @@ func open(ctx context.Context, deps dependencies, optionFns ...Option) (*DB, err
 	if options.migrate && dsn == "" {
 		return nil, errors.New("captain database migrations require a DSN")
 	}
-	if options.gorm != nil && options.schema != migrations.DefaultSchema {
-		return nil, fmt.Errorf("captain database cannot select schema %q on a host-owned GORM pool", options.schema)
-	}
 	if options.migrate {
 		if err := deps.migrate(ctx, dsn, options.schema); err != nil {
 			return nil, err
 		}
 	}
 	if options.gorm != nil {
-		return &DB{gorm: options.gorm, schema: options.schema}, nil
+		return newDB(options.gorm, options.schema)
 	}
 
 	scopedDSN := dsn
@@ -153,16 +154,27 @@ func open(ctx context.Context, deps dependencies, optionFns ...Option) (*DB, err
 		sqlDB.SetMaxOpenConns(options.maxOpenConns)
 		sqlDB.SetMaxIdleConns(options.maxOpenConns)
 	}
-	return &DB{gorm: gormDB, owned: true, schema: options.schema}, nil
+	db, err := newDB(gormDB, options.schema)
+	if err != nil {
+		return nil, err
+	}
+	db.owned = true
+	return db, nil
 }
 
-// Use wraps an already migrated shared GORM pool. The returned handle does not
-// own or close the pool.
-func Use(gormDB *gorm.DB) (*DB, error) {
+// Use wraps an already migrated shared GORM pool or transaction. The returned
+// handle does not own or close the pool. WithSchema names the schema Captain was
+// migrated into, public by default; the pool's search_path does not matter and
+// is not changed.
+func Use(gormDB *gorm.DB, options ...Option) (*DB, error) {
 	if gormDB == nil {
 		return nil, errors.New("captain database GORM pool is nil")
 	}
-	return &DB{gorm: gormDB, schema: migrations.DefaultSchema}, nil
+	config, err := scopedOptions(options)
+	if err != nil {
+		return nil, err
+	}
+	return newDB(gormDB, config.schema)
 }
 
 // Migrate applies Captain's authoritative HCL and SQL migration bundle without
@@ -177,12 +189,14 @@ func Migrate(ctx context.Context, dsn string, options ...Option) error {
 	return migrations.Apply(ctx, dsn, migrations.WithSchema(config.schema))
 }
 
-// Gorm returns the application pool supplied to or opened by Captain.
+// Gorm returns the application pool supplied to or opened by Captain, or the
+// transaction on it. It resolves names on the connection's search_path: use
+// Relation to name a Captain object in SQL run through it.
 func (db *DB) Gorm() *gorm.DB {
 	if db == nil {
 		return nil
 	}
-	return db.gorm
+	return db.host
 }
 
 // Schema returns the PostgreSQL schema owned by the handle.
@@ -204,7 +218,9 @@ func (db *DB) Transaction(ctx context.Context, fn func(*DB) error) error {
 		return errors.New("captain database transaction callback is nil")
 	}
 	return db.gorm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&DB{gorm: tx, schema: db.schema, root: db.Root()})
+		host := db.host.Session(&gorm.Session{NewDB: true, Context: tx.Statement.Context})
+		host.Statement.ConnPool = tx.Statement.ConnPool
+		return fn(&DB{gorm: tx, host: host, schema: db.schema, root: db.Root()})
 	})
 }
 

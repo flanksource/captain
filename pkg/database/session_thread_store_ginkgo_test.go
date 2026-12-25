@@ -108,7 +108,7 @@ func explainThreadTranscript(db *DB, rootID uuid.UUID) string {
 			return err
 		}
 		rows, err := tx.Raw(
-			"EXPLAIN SELECT * FROM captain_session_transcript WHERE "+threadScopePredicate+
+			"EXPLAIN SELECT * FROM captain_session_transcript WHERE "+db.threadScopePredicate()+
 				" ORDER BY occurred_at NULLS LAST, session_id, sequence",
 			rootID, rootID, rootID,
 		).Rows()

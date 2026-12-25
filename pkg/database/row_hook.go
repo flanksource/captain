@@ -46,7 +46,7 @@ type RowHook struct {
 // function, a signature other than RowHookSignature returning void, or no
 // owner.
 func (db *DB) RegisterRowHook(ctx context.Context, hook RowHook) error {
-	return db.execRowHook(ctx, `SELECT captain_register_row_hook(?, ?::regprocedure, ?)`, hook, "register", hook.Owner)
+	return db.execRowHook(ctx, `SELECT `+db.Relation("captain_register_row_hook")+`(?, ?::regprocedure, ?)`, hook, "register", hook.Owner)
 }
 
 // UnregisterRowHook stops Captain calling hook.Function for hook.Table. It
@@ -54,7 +54,7 @@ func (db *DB) RegisterRowHook(ctx context.Context, hook RowHook) error {
 // function was already dropped is removed by naming it exactly as
 // captain_row_hooks stores it.
 func (db *DB) UnregisterRowHook(ctx context.Context, hook RowHook) error {
-	return db.execRowHook(ctx, `SELECT captain_unregister_row_hook(?, ?)`, hook, "unregister")
+	return db.execRowHook(ctx, `SELECT `+db.Relation("captain_unregister_row_hook")+`(?, ?)`, hook, "unregister")
 }
 
 func (db *DB) execRowHook(ctx context.Context, query string, hook RowHook, verb string, extra ...any) error {

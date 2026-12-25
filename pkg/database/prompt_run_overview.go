@@ -121,9 +121,9 @@ func (db *DB) ListPromptRunOverviews(ctx context.Context, filter PromptRunOvervi
 		return nil, err
 	}
 	query := db.gorm.WithContext(ctx).
-		Table("captain_prompt_runs AS run").
+		Table(db.Relation("captain_prompt_runs") + " AS run").
 		Select("run.*, admission.provider_session_id").
-		Joins("JOIN captain_sessions AS admission ON admission.id = run.session_id").
+		Joins("JOIN " + db.Relation("captain_sessions") + " AS admission ON admission.id = run.session_id").
 		Order("run.queued_at DESC, run.id DESC")
 	if len(filter.IDs) > 0 {
 		for _, id := range filter.IDs {
@@ -182,7 +182,7 @@ func (db *DB) attachExecutionOverviews(ctx context.Context, records []promptRunO
 		return nil
 	}
 	var executions []executionOverviewRecord
-	if err := db.gorm.WithContext(ctx).Table("captain_session_overview").
+	if err := db.gorm.WithContext(ctx).Table(db.Relation("captain_session_overview")).
 		Select("id, provider, model_mode, model, effort, activity_state, health_state, pid, process_active").
 		Where("id IN ?", ids).Scan(&executions).Error; err != nil {
 		return fmt.Errorf("list Captain prompt-run execution sessions: %w", err)

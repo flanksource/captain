@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -45,7 +46,9 @@ type runtimePresetRecord struct {
 	Order       int                   `gorm:"column:sort_order"`
 }
 
-func (runtimePresetRecord) TableName() string { return "captain_runtime_presets" }
+func (runtimePresetRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_runtime_presets")
+}
 
 // RuntimePreset is a stored preset as listings and the catalog see it.
 type RuntimePreset struct {

@@ -69,11 +69,23 @@ var _ = Describe("Open options", func() {
 		Expect(calls).To(BeEmpty())
 	})
 
-	It("rejects a non-public schema on a host-owned pool", func(ctx SpecContext) {
-		_, err := open(ctx, deps, WithGorm(&gorm.DB{}), WithSchema("agent_namespace_context"))
+	It("queries the selected schema on a host-owned pool", func(ctx SpecContext) {
+		shared := &gorm.DB{}
+		db, err := open(ctx, deps, WithGorm(shared), WithSchema("agent_namespace_context"))
 
-		Expect(err).To(MatchError(ContainSubstring("host-owned GORM pool")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.Gorm()).To(BeIdenticalTo(shared))
+		Expect(db.Schema()).To(Equal("agent_namespace_context"))
 		Expect(calls).To(BeEmpty())
+	})
+
+	It("rejects options that need a connection of their own on a host-owned pool", func() {
+		for _, option := range []Option{WithDSN("postgres://captain"), WithGorm(&gorm.DB{}), WithMigrations(), WithMaxOpenConns(2)} {
+			_, err := Use(&gorm.DB{}, option)
+			Expect(err).To(MatchError(ContainSubstring("only WithSchema applies")))
+		}
+		_, err := Use(&gorm.DB{}, WithSchema("Not A Schema"))
+		Expect(err).To(MatchError(ContainSubstring("captain database schema")))
 	})
 
 	It("reuses an injected pool without a DSN by default", func(ctx SpecContext) {

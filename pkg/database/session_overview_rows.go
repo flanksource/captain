@@ -30,7 +30,7 @@ func (db *DB) EnsureSessionOverview(ctx context.Context) (bool, error) {
 	for {
 		var rebuilt bool
 		if err := db.gorm.WithContext(ctx).
-			Raw(`SELECT captain_session_overview_ensure(?)`, sessionOverviewEnsureBatch).
+			Raw(`SELECT `+db.Relation("captain_session_overview_ensure")+`(?)`, sessionOverviewEnsureBatch).
 			Scan(&rebuilt).Error; err != nil {
 			return rebuiltAny, fmt.Errorf("ensure Captain session overview rows: %w", err)
 		}
@@ -49,7 +49,7 @@ func (db *DB) FlushOverview(ctx context.Context) error {
 		return err
 	}
 	for _, mode := range []string{"IMMEDIATE", "DEFERRED"} {
-		if err := db.gorm.WithContext(ctx).Exec("SET CONSTRAINTS public.captain_overview_pending_flush " + mode).Error; err != nil {
+		if err := db.gorm.WithContext(ctx).Exec("SET CONSTRAINTS " + db.Relation("captain_overview_pending_flush") + " " + mode).Error; err != nil {
 			return fmt.Errorf("flush Captain overview rows: %w", err)
 		}
 	}
@@ -73,7 +73,7 @@ func (db *DB) ListLiveSessionDirs(ctx context.Context) ([]LiveSessionDir, error)
 	var dirs []LiveSessionDir
 	if err := db.gorm.WithContext(ctx).Raw(`
 		SELECT o.id AS session_id, o.cwd, o.process_cwd
-		FROM captain_session_overview_rows o
+		FROM `+db.Relation("captain_session_overview_rows")+` o
 		WHERE o.process_active
 		  AND COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
 		ORDER BY o.activity_at DESC, o.id DESC`,

@@ -118,7 +118,7 @@ func (q *Loader) storedTurnLinks(ctx context.Context, rootID uuid.UUID, turns []
 		return nil, nil
 	}
 	var rows []database.TranscriptMessage
-	err := q.db.Gorm().WithContext(ctx).Table("captain_messages").Select("id, provider_message_id, turn_id").
+	err := q.db.Gorm().WithContext(ctx).Table(q.db.Relation("captain_messages")).Select("id, provider_message_id, turn_id").
 		Where("session_id = ? AND turn_id IS NOT NULL", rootID).Order("occurred_at NULLS LAST, sequence").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("read Captain session %s turn links: %w", rootID, err)

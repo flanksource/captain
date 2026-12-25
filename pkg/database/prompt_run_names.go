@@ -25,7 +25,7 @@ func (db *DB) ListNamedPrompts(ctx context.Context) ([]NamedPrompt, error) {
 		SELECT DISTINCT ON (spec_profile)
 			spec_profile AS name, COALESCE(origin, '') AS origin,
 			id AS run_id, session_id, queued_at
-		FROM captain_prompt_runs
+		FROM ` + db.Relation("captain_prompt_runs") + `
 		WHERE spec_profile IS NOT NULL AND btrim(spec_profile) <> ''
 		ORDER BY spec_profile, queued_at DESC, id DESC
 	`).Scan(&names).Error

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -152,7 +153,9 @@ type sessionRecord struct {
 	UpdatedAt         time.Time              `gorm:"column:updated_at"`
 }
 
-func (sessionRecord) TableName() string { return "captain_sessions" }
+func (sessionRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_sessions")
+}
 
 // findSessionByIdentity resolves the row a create would collide with — the
 // provider identity when one is supplied, otherwise the ID itself — and returns
@@ -277,7 +280,7 @@ func (db *DB) CreateOrGetSession(ctx context.Context, input CreateSessionInput) 
 			// the new root, or waits for this insert and its root cascade sees it.
 			if record.ParentSessionID != nil {
 				var root uuid.UUID
-				err := tx.Raw(`SELECT COALESCE(root_session_id, id) FROM captain_sessions WHERE id = ? FOR SHARE`,
+				err := tx.Raw(`SELECT COALESCE(root_session_id, id) FROM `+db.Relation("captain_sessions")+` WHERE id = ? FOR SHARE`,
 					*record.ParentSessionID).Row().Scan(&root)
 				if errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("%w: parent session %s no longer exists", ErrSessionConflict, *record.ParentSessionID)

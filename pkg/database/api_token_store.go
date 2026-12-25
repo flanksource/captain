@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -62,7 +63,9 @@ type apiTokenRecord struct {
 	CreatedAt        time.Time          `gorm:"column:created_at"`
 }
 
-func (apiTokenRecord) TableName() string { return "captain_api_tokens" }
+func (apiTokenRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_api_tokens")
+}
 
 // APIToken is a token as listings and the CLI see it. It deliberately has no
 // hash field: the stored secret cannot leak through a struct that never carries

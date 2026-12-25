@@ -57,7 +57,7 @@ func (db *DB) ReadThreadTranscriptPage(ctx context.Context, page ThreadTranscrip
 func (db *DB) CountThreadTranscriptMessages(ctx context.Context, rootID uuid.UUID) (int, error) {
 	var count int
 	err := db.gorm.WithContext(ctx).Model(&SessionOverview{}).Select("COALESCE(sum(message_count), 0)").
-		Where(threadSessionScopePredicate, rootID, rootID, rootID).Scan(&count).Error
+		Where(db.threadSessionScopePredicate(), rootID, rootID, rootID).Scan(&count).Error
 	if err != nil {
 		return 0, fmt.Errorf("count Captain thread %s transcript messages: %w", rootID, err)
 	}
@@ -111,7 +111,7 @@ func (db *DB) ThreadMessageRevisions(ctx context.Context, rootID uuid.UUID, owne
 	}
 	query := db.gorm.WithContext(ctx).Table("(?) AS message", scan)
 	err := query.Select("message.id, message.session_id, concat_ws('/', message.transaction_id, message.tuple_id, model.xmin::text, model.ctid::text) AS version").
-		Joins("LEFT JOIN captain_model_calls model ON model.id = message.model_call_id").Scan(&rows).Error
+		Joins("LEFT JOIN " + db.Relation("captain_model_calls") + " model ON model.id = message.model_call_id").Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("read Captain thread %s message revisions: %w", rootID, err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -75,7 +76,9 @@ type turnRequestRecord struct {
 	ResolvedAt     *time.Time       `gorm:"column:resolved_at"`
 }
 
-func (turnRequestRecord) TableName() string { return "captain_turn_requests" }
+func (turnRequestRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_turn_requests")
+}
 
 // CreateToolApprovalRequestInput describes one durable tool approval. TurnID and
 // ModelCallID are required on the caller-tool path (CredentialID set) and
@@ -285,11 +288,11 @@ func (db *DB) ResolveToolApprovalRequest(
 	result := db.gorm.WithContext(ctx).Model(&turnRequestRecord{}).
 		Where("id = ? AND state = 'pending'", pending.ID).
 		Where(`credential_id IS NOT NULL OR EXISTS (
-			SELECT 1 FROM captain_prompt_runs run
+			SELECT 1 FROM `+db.Relation("captain_prompt_runs")+` run
 			WHERE run.id = captain_turn_requests.prompt_run_id AND run.state = 'waiting'
 		)`).
 		Where(`credential_id IS NULL OR EXISTS (
-			SELECT 1 FROM captain_session_mcp_credentials credential
+			SELECT 1 FROM `+db.Relation("captain_session_mcp_credentials")+` credential
 			WHERE credential.id = captain_turn_requests.credential_id
 			  AND credential.revoked_at IS NULL
 			  AND (credential.expires_at IS NULL OR credential.expires_at > ?)
@@ -402,8 +405,8 @@ func (db *DB) ListUnwaitedPromptRuns(ctx context.Context) ([]UnwaitedPromptRun, 
 	var rows []UnwaitedPromptRun
 	err := db.gorm.WithContext(ctx).Raw(`
 		SELECT run.id AS id, run.session_id AS session_id, count(*) AS pending
-		FROM captain_prompt_runs run
-		JOIN captain_turn_requests request ON request.prompt_run_id = run.id
+		FROM ` + db.Relation("captain_prompt_runs") + ` run
+		JOIN ` + db.Relation("captain_turn_requests") + ` request ON request.prompt_run_id = run.id
 		WHERE run.state = 'running'
 		  AND request.kind = 'tool_approval'
 		  AND request.state = 'pending'
@@ -433,11 +436,11 @@ func (db *DB) RestorePromptRunToWaiting(ctx context.Context, promptRunID uuid.UU
 		return false, fmt.Errorf("%w: prompt run ID is required", ErrTurnRequestInvalid)
 	}
 	result := db.gorm.WithContext(ctx).Exec(`
-		UPDATE captain_prompt_runs SET state = ?
+		UPDATE `+db.Relation("captain_prompt_runs")+` SET state = ?
 		WHERE id = ?
 		  AND state = ?
 		  AND EXISTS (
-		    SELECT 1 FROM captain_turn_requests
+		    SELECT 1 FROM `+db.Relation("captain_turn_requests")+`
 		    WHERE prompt_run_id = captain_prompt_runs.id
 		      AND kind = 'tool_approval'
 		      AND state = ?)`,
@@ -497,8 +500,8 @@ func (db *DB) ListStaleToolApprovals(ctx context.Context, now time.Time) ([]Stal
 		       request.created_at, request.expires_at,
 		       COALESCE(run.state::text, '') AS run_state,
 		       (request.expires_at IS NOT NULL AND request.expires_at <= ?) AS lapsed
-		FROM captain_turn_requests request
-		LEFT JOIN captain_prompt_runs run ON run.id = request.prompt_run_id
+		FROM `+db.Relation("captain_turn_requests")+` request
+		LEFT JOIN `+db.Relation("captain_prompt_runs")+` run ON run.id = request.prompt_run_id
 		WHERE request.kind = 'tool_approval'
 		  AND request.state = 'pending'
 		  AND ((request.expires_at IS NOT NULL AND request.expires_at <= ?)

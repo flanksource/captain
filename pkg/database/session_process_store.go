@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var ErrInvalidSessionProcess = errors.New("invalid Captain session process")
@@ -51,7 +52,9 @@ type sessionProcessRecord struct {
 	EndedAt          *time.Time `gorm:"column:ended_at"`
 }
 
-func (sessionProcessRecord) TableName() string { return "captain_session_processes" }
+func (sessionProcessRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_processes")
+}
 
 // UpsertSessionProcess records a live-process sample, creating the process row
 // on first sight and refreshing metrics/status/heartbeat afterwards.

@@ -99,7 +99,7 @@ func (db *DB) convergeMessages(ctx context.Context, records []messageRecord) err
 			args = append(args, record.SessionID, record.Sequence, record.Role,
 				jsonbArg(record.Parts), jsonbArg(record.Raw), record.TurnID, record.SourceLine, record.OccurredAt)
 		}
-		query := `UPDATE captain_messages m SET
+		query := `UPDATE ` + db.Relation("captain_messages") + ` m SET
 			role = v.role, parts = v.parts, raw = v.raw,
 			turn_id = v.turn_id, source_line = v.source_line, occurred_at = v.occurred_at
 			FROM (VALUES ` + strings.Join(rows, ",") + `)

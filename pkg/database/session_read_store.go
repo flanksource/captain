@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 // SessionOverview is one row of the captain_session_overview view: the session
@@ -110,7 +111,9 @@ func (o SessionOverview) UTC() SessionOverview {
 	return o
 }
 
-func (SessionOverview) TableName() string { return "captain_session_overview" }
+func (SessionOverview) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_overview")
+}
 
 // SessionIdentityMatch is a lightweight captain_sessions row used for fast
 // UUID/provider-prefix resolution without evaluating the aggregate overview.
@@ -385,7 +388,7 @@ func (db *DB) ListSessionIdentityMatches(ctx context.Context, identity string) (
 	prefix := escapeLike(identity) + "%"
 	var matches []SessionIdentityMatch
 	err := db.gorm.WithContext(ctx).
-		Table("captain_sessions").
+		Table(db.Relation("captain_sessions")).
 		Where("provider_session_id LIKE ?", prefix).
 		Order("provider_session_id, (path IS NULL), last_activity_at DESC NULLS LAST, id").
 		Find(&matches).Error
@@ -420,7 +423,9 @@ type TranscriptMessage struct {
 	Model             *string         `gorm:"column:model" json:"model,omitempty"`
 }
 
-func (TranscriptMessage) TableName() string { return "captain_session_transcript" }
+func (TranscriptMessage) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_transcript")
+}
 
 // TranscriptPage selects a message window: Offset/Limit from the start, or the
 // last Tail messages when Tail > 0 (Tail wins over Offset).
@@ -495,8 +500,8 @@ func (db *DB) ListProjectAggregates(ctx context.Context) ([]ProjectAggregate, er
 		  count(p.id) AS live_count,
 		  string_agg(DISTINCT s.source, ',') AS sources,
 		  max(s.last_activity_at) AS last_activity_at
-		FROM captain_sessions s
-		LEFT JOIN captain_session_processes p ON p.session_id = s.id AND p.ended_at IS NULL
+		FROM `+db.Relation("captain_sessions")+` s
+		LEFT JOIN `+db.Relation("captain_session_processes")+` p ON p.session_id = s.id AND p.ended_at IS NULL
 		WHERE s.project IS NOT NULL AND s.project <> ''
 		  AND COALESCE(s.metadata->>'model', '') <> ?
 		GROUP BY s.project

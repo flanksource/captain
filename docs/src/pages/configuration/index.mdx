@@ -72,6 +72,8 @@ Select runtime presets in frontmatter with `presets: [Plan]`, with repeated `--p
 
 `captain serve` keeps sessions, prompt runs, approvals and catalogs in PostgreSQL. `--db-url URL` chooses the default database; repeated `--db-url name=URL` entries declare additional read-only contexts. `--context name` chooses the read context. Check the server's startup database identity before inspecting a different context.
 
+Captain's tables are in the `public` schema. Set `CAPTAIN_DB_SCHEMA` to keep them in another one: `captain serve` creates and migrates that schema in the default database, and every other command run with the same value reads it. It does not move data from an existing `public` install.
+
 ## Output and diagnostics
 
 `--json`, `--yaml`, `--markdown`, or `--format` select command result formats. `captain prompt --help` and child help use color on a human terminal, plain output with `--no-color`, `NO_COLOR`, or redirection, and Markdown in detected agent sessions. These help rules are independent of the result format.

@@ -108,9 +108,9 @@ func collectDatabaseAttachmentReferences(ctx context.Context) (map[string]struct
 		Content string
 	}
 	if err := db.Gorm().WithContext(ctx).Raw(`
-		SELECT rendered_spec::text AS content FROM captain_prompt_runs
+		SELECT rendered_spec::text AS content FROM ` + db.Relation("captain_prompt_runs") + `
 		UNION ALL
-		SELECT payload::text AS content FROM captain_events
+		SELECT payload::text AS content FROM ` + db.Relation("captain_events") + `
 	`).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("scan database attachment references: %w", err)
 	}

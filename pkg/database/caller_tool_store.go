@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -56,8 +57,8 @@ type callerToolCredentialRecord struct {
 	CreatedAt        time.Time                 `gorm:"column:created_at"`
 }
 
-func (callerToolCredentialRecord) TableName() string {
-	return "captain_session_mcp_credentials"
+func (callerToolCredentialRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_mcp_credentials")
 }
 
 func (db *DB) CreateCallerToolCredential(

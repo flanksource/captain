@@ -16,6 +16,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/flanksource/captain/migrations"
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/commons/logger"
 )
@@ -30,12 +32,24 @@ import (
 var log = logger.GetLogger("monitor")
 
 // monitorLockNamespace/monitorLockKey ("CAPT", "MONI") serialize DB writers:
-// exactly one monitor per database writes at a time; others idle or no-op.
+// exactly one monitor per Captain install writes at a time; others idle or no-op.
 const (
 	monitorLockNamespace int32 = 0x43415054
 	monitorLockKey       int32 = 0x4d4f4e49
 	monitorLockAppPrefix       = "captain-monitor:"
 )
+
+// monitorLockKeyFor is the install's lock key. Advisory locks cover the whole
+// database, so an install outside the default schema gets a key of its own and
+// does not wait for the one next to it.
+func monitorLockKeyFor(schema string) int32 {
+	if schema == migrations.DefaultSchema {
+		return monitorLockKey
+	}
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(schema))
+	return monitorLockKey ^ int32(hash.Sum32())
+}
 
 type Config struct {
 	DB     *database.DB
@@ -400,17 +414,18 @@ func (m *Monitor) tryAcquireWriterLock(ctx context.Context) (*sql.Conn, int, err
 		fmt.Sprintf("%s%d", monitorLockAppPrefix, os.Getpid())); err != nil {
 		return nil, 0, errors.Join(fmt.Errorf("register Captain monitor lock owner: %w", err), releaseWriterLock(conn))
 	}
+	lockKey := monitorLockKeyFor(m.db.Schema())
 	for {
 		var acquired bool
 		if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1, $2)",
-			monitorLockNamespace, monitorLockKey).Scan(&acquired); err != nil {
+			monitorLockNamespace, lockKey).Scan(&acquired); err != nil {
 			return nil, 0, errors.Join(fmt.Errorf("acquire Captain monitor lock: %w", err), releaseWriterLock(conn))
 		}
 		if acquired {
 			return conn, 0, nil
 		}
 
-		holderPID, err := queryMonitorLockHolderPID(ctx, conn)
+		holderPID, err := queryMonitorLockHolderPID(ctx, conn, lockKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -438,7 +453,7 @@ func releaseWriterLock(conn *sql.Conn) error {
 	return fmt.Errorf("discard Captain monitor lock connection: %w", err)
 }
 
-func queryMonitorLockHolderPID(ctx context.Context, conn *sql.Conn) (int, error) {
+func queryMonitorLockHolderPID(ctx context.Context, conn *sql.Conn, lockKey int32) (int, error) {
 	var applicationName string
 	err := conn.QueryRowContext(ctx, `
 		SELECT activity.application_name
@@ -452,7 +467,7 @@ func queryMonitorLockHolderPID(ctx context.Context, conn *sql.Conn) (int, error)
 		  AND lock.objid = $2::oid
 		  AND lock.objsubid = 2
 		  AND lock.granted
-		LIMIT 1`, monitorLockNamespace, monitorLockKey).Scan(&applicationName)
+		LIMIT 1`, monitorLockNamespace, lockKey).Scan(&applicationName)
 	if err != nil {
 		return 0, fmt.Errorf("identify Captain monitor lock owner: %w", err)
 	}

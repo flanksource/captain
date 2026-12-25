@@ -5,6 +5,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/google/uuid"
+	"gorm.io/gorm/schema"
 )
 
 type PromptRunPhase string
@@ -168,6 +169,8 @@ type promptRunRecord struct {
 	UpdatedAt                 time.Time              `gorm:"column:updated_at"`
 }
 
-func (promptRunRecord) TableName() string { return "captain_prompt_runs" }
+func (promptRunRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_prompt_runs")
+}
 
 // CreatePromptRun creates a run and returns its authoritative UUID. AdmissionKey

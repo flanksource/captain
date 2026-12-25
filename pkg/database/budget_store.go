@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -37,7 +38,9 @@ type budgetRuleRecord struct {
 	DeletedAt *time.Time      `gorm:"column:deleted_at"`
 }
 
-func (budgetRuleRecord) TableName() string { return "captain_budget_rules" }
+func (budgetRuleRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_budget_rules")
+}
 
 // BudgetRule is one live budget rule. Deleted rules are retained for spend
 // history but never returned.
@@ -193,7 +196,9 @@ type modelCallBudgetRecord struct {
 	GroupValues  map[string]string `gorm:"column:group_values;serializer:json;type:jsonb"`
 }
 
-func (modelCallBudgetRecord) TableName() string { return "captain_model_call_budgets" }
+func (modelCallBudgetRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_model_call_budgets")
+}
 
 // BudgetAttribution is the concrete rule group recorded for an admitted model call.
 type BudgetAttribution struct {
@@ -251,8 +256,8 @@ func (db *DB) ListModelCallBudgets(ctx context.Context, modelCallID uuid.UUID) (
 
 func (db *DB) budgetSpendStatement(ctx context.Context, ruleID uuid.UUID, groupJSON []byte, since time.Time) *gorm.DB {
 	return db.gorm.WithContext(ctx).
-		Table("captain_model_calls AS calls").
-		Joins("JOIN captain_model_call_budgets AS budgets ON budgets.model_call_id = calls.id").
+		Table(db.Relation("captain_model_calls")+" AS calls").
+		Joins("JOIN "+db.Relation("captain_model_call_budgets")+" AS budgets ON budgets.model_call_id = calls.id").
 		Where("budgets.budget_rule_id = ? AND budgets.group_values = ?::jsonb", ruleID, string(groupJSON)).
 		Where("calls.ended_at IS NOT NULL AND calls.ended_at >= ?", since)
 }

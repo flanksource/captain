@@ -17,6 +17,9 @@ const (
 	defaultDatabaseContextName = "default"
 	// databaseContextEnv selects the active context for a shell.
 	databaseContextEnv = "CAPTAIN_DB_CONTEXT"
+	// databaseSchemaEnv names the schema Captain is installed in, for the
+	// default context only. Unset means public.
+	databaseSchemaEnv = "CAPTAIN_DB_SCHEMA"
 	// databaseContextsEnv defines ad-hoc contexts as ";"- or newline-separated
 	// name=dsn entries.
 	databaseContextsEnv = "CAPTAIN_DB_CONTEXTS"

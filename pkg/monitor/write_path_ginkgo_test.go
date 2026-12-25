@@ -150,7 +150,7 @@ var _ = Describe("monitor steady-state writes", Ordered, func() {
 
 		statements.start()
 		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
-		Expect(statements.stop()).NotTo(ContainElement(ContainSubstring(`FROM "captain_session_processes"`)))
+		Expect(statements.stop()).NotTo(ContainElement(ContainSubstring(`FROM "public"."captain_session_processes"`)))
 
 		bound, err := db.FindProcessSessionID(ctx, hostID, bootID(), 4101, started)
 		Expect(err).NotTo(HaveOccurred())
@@ -175,7 +175,7 @@ var _ = Describe("monitor steady-state writes", Ordered, func() {
 		processes[0].Status = "active"
 		statements.start()
 		Expect(m.pollProcesses(ctx, nil)).To(Succeed())
-		Expect(statements.stop()).To(ContainElement(ContainSubstring(`INSERT INTO "captain_session_processes"`)))
+		Expect(statements.stop()).To(ContainElement(ContainSubstring(`INSERT INTO "public"."captain_session_processes"`)))
 		var status string
 		Expect(db.Gorm().Raw(`SELECT status FROM captain_session_processes WHERE pid = ? AND ended_at IS NULL`, 4102).
 			Scan(&status).Error).To(Succeed())
@@ -268,7 +268,7 @@ var _ = Describe("monitor steady-state writes", Ordered, func() {
 
 		statements.start()
 		Expect(m.pollProcesses(ctx, watcher)).To(Succeed())
-		Expect(statements.stop()).NotTo(ContainElement(ContainSubstring(`FROM "captain_sessions"`)))
+		Expect(statements.stop()).NotTo(ContainElement(ContainSubstring(`FROM "public"."captain_sessions"`)))
 	})
 
 	It("answers a repeated status-line refresh from the session identity cache", func(ctx SpecContext) {
@@ -314,6 +314,17 @@ var _ = Describe("monitor writer lock connection", func() {
 		Expect(standbyConn).To(BeNil())
 		Expect(holderPID).To(Equal(os.Getpid()), "the holder's own connection must keep its label")
 		Eventually(labeled).Should(Equal(1), "the standby's probe connection must not stay labeled")
+
+		By("not holding up an install in another schema")
+		neighbourDB, err := database.Use(db.Gorm(), database.WithSchema("neighbour"))
+		Expect(err).NotTo(HaveOccurred())
+		neighbour, err := New(Config{DB: neighbourDB, HostID: "lock-label-test"})
+		Expect(err).NotTo(HaveOccurred())
+		neighbourConn, _, err := neighbour.tryAcquireWriterLock(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(neighbourConn).NotTo(BeNil())
+		Expect(releaseWriterLock(neighbourConn)).To(Succeed())
+		Eventually(labeled).Should(Equal(1))
 
 		Expect(releaseWriterLock(conn)).To(Succeed())
 		Eventually(labeled).Should(BeZero(), "a released lock connection must not stay labeled")

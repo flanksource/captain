@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 var (
@@ -137,7 +138,7 @@ type planRecord struct {
 	UpdatedAt          time.Time         `gorm:"column:updated_at"`
 }
 
-func (planRecord) TableName() string { return "captain_plans" }
+func (planRecord) TableName(namer schema.Namer) string { return tableName(namer, "captain_plans") }
 
 type planRevisionRecord struct {
 	ID           uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
@@ -150,7 +151,9 @@ type planRevisionRecord struct {
 	CreatedAt    time.Time `gorm:"column:created_at"`
 }
 
-func (planRevisionRecord) TableName() string { return "captain_plan_revisions" }
+func (planRevisionRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_plan_revisions")
+}
 
 // CreateOrGetPlan creates a plan or returns the existing plan for the same
 // prompt-run variant/caller-supplied ID. It never overwrites an existing plan.
@@ -187,7 +190,7 @@ func (db *DB) CreateOrGetPlan(ctx context.Context, input CreatePlanInput) (*Plan
 			SessionID uuid.UUID
 		}
 		result := db.gorm.WithContext(ctx).Raw(
-			`SELECT session_id FROM captain_turns WHERE id = ?`, *input.SourceTurnID,
+			`SELECT session_id FROM `+db.Relation("captain_turns")+` WHERE id = ?`, *input.SourceTurnID,
 		).Scan(&turn)
 		if result.Error != nil {
 			return nil, fmt.Errorf("validate Captain plan source turn: %w", result.Error)

@@ -30,10 +30,10 @@ func (db *DB) ListProjectSessionAggregates(ctx context.Context) ([]ProjectSessio
 				s.source,
 				process.id IS NOT NULL AS process_active,
 				COALESCE(s.last_activity_at, s.started_at) AS last_activity_at
-			FROM captain_sessions s
+			FROM `+db.Relation("captain_sessions")+` s
 			LEFT JOIN LATERAL (
 				SELECT p.id, p.cwd
-				FROM captain_session_processes p
+				FROM `+db.Relation("captain_session_processes")+` p
 				WHERE p.session_id = s.id
 					AND p.ended_at IS NULL
 				ORDER BY COALESCE(p.last_heartbeat_at, p.process_started_at) DESC, p.id DESC
@@ -44,8 +44,8 @@ func (db *DB) ListProjectSessionAggregates(ctx context.Context) ([]ProjectSessio
 					s.metadata->>'model',
 					(
 						SELECT c.model
-						FROM captain_turns t
-						JOIN captain_model_calls c ON c.turn_id = t.id
+						FROM `+db.Relation("captain_turns")+` t
+						JOIN `+db.Relation("captain_model_calls")+` c ON c.turn_id = t.id
 						WHERE t.session_id = s.id
 						ORDER BY COALESCE(c.ended_at, c.started_at, c.created_at) DESC, c.call_index DESC
 						LIMIT 1

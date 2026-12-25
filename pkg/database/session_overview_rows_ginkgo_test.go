@@ -111,7 +111,7 @@ var _ = Describe("Session overview rows", func() {
 			GinkgoHelper()
 			limit, err := sessionListLimit(filter.Limit)
 			Expect(err).NotTo(HaveOccurred())
-			return explainSQL(sessionListQuery(filter.IncludeTotal), sessionListArgs(filter, nil, limit)...)
+			return explainSQL(db.sessionListQuery(filter.IncludeTotal), sessionListArgs(filter, nil, limit)...)
 		}
 		for name, filter := range map[string]SessionListFilter{
 			"sessions tab":    {ExcludeSubagents: true, ExcludeInactiveEmpty: true, Limit: 200},

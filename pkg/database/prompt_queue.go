@@ -17,7 +17,6 @@ const (
 	TurnRequestStateDelivered TurnRequestState = "delivered"
 	PromptAccepted            TurnRequestState = "accepted"
 	PromptUnresolved          TurnRequestState = "unresolved"
-	promptTable                                = "captain_queued_prompts"
 	promptColumns                              = "id, session_id, turn_id, state, idempotency_key, request, expires_at, created_at, version"
 )
 
@@ -36,7 +35,7 @@ func (db *DB) EnqueuePrompt(ctx context.Context, input TurnRequest) (*TurnReques
 	}
 	row := turnRequestRecord{ID: uuid.New(), SessionID: input.SessionID, State: TurnRequestStatePending,
 		IdempotencyKey: &input.IdempotencyKey, Request: input.Request, ExpiresAt: input.ExpiresAt}
-	table := db.gorm.WithContext(ctx).Table(promptTable)
+	table := db.gorm.WithContext(ctx).Table(db.Relation("captain_queued_prompts"))
 	result := table.Session(&gorm.Session{}).Select("id", "session_id", "state", "idempotency_key", "request", "expires_at", "created_at").Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if result.Error != nil {
 		return nil, fmt.Errorf("queue prompt: %w", result.Error)
@@ -56,7 +55,7 @@ func (db *DB) EnqueuePrompt(ctx context.Context, input TurnRequest) (*TurnReques
 
 func (db *DB) PendingPrompts(ctx context.Context, sessionID uuid.UUID) ([]TurnRequest, error) {
 	var rows []turnRequestRecord
-	err := db.gorm.WithContext(ctx).Table(promptTable).Select(promptColumns).
+	err := db.gorm.WithContext(ctx).Table(db.Relation("captain_queued_prompts")).Select(promptColumns).
 		Where("session_id = ? AND (state = 'accepted' OR (state = 'pending' AND expires_at > clock_timestamp()))", sessionID).
 		Order("created_at, id").Find(&rows).Error
 	if err != nil {
@@ -72,14 +71,14 @@ func (db *DB) PendingPrompts(ctx context.Context, sessionID uuid.UUID) ([]TurnRe
 func (db *DB) UnresolvedPrompts(ctx context.Context, sessionID uuid.UUID) ([]string, error) {
 	var ids []string
 	err := db.gorm.WithContext(ctx).Raw(`SELECT request->'messages'->0->>'id'
-		FROM captain_queued_prompts WHERE session_id=? AND state='unresolved' ORDER BY created_at,id`, sessionID).Scan(&ids).Error
+		FROM `+db.Relation("captain_queued_prompts")+` WHERE session_id=? AND state='unresolved' ORDER BY created_at,id`, sessionID).Scan(&ids).Error
 	return ids, err
 }
 
 // ExpirePrompts skips locked setup and never expires unresolved sends.
 func (db *DB) ExpirePrompts(ctx context.Context, sessionID uuid.UUID) error {
-	return db.gorm.WithContext(ctx).Exec(`UPDATE captain_queued_prompts SET state='expired', version=version+1
-		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE session_id=? AND state='pending'
+	return db.gorm.WithContext(ctx).Exec(`UPDATE `+db.Relation("captain_queued_prompts")+` SET state='expired', version=version+1
+		WHERE id IN (SELECT id FROM `+db.Relation("captain_queued_prompts")+` WHERE session_id=? AND state='pending'
 			AND expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED)`, sessionID).Error
 }
 
@@ -96,7 +95,7 @@ func (db *DB) ClaimPrompt(ctx context.Context, entry TurnRequest) (*PromptClaim,
 		return nil, tx.Error
 	}
 	var id uuid.UUID
-	err := tx.Raw(`SELECT id FROM captain_queued_prompts WHERE id=? AND session_id=? AND version=? AND state='pending'
+	err := tx.Raw(`SELECT id FROM `+db.Relation("captain_queued_prompts")+` WHERE id=? AND session_id=? AND version=? AND state='pending'
 		AND expires_at > clock_timestamp() FOR UPDATE SKIP LOCKED`, entry.ID, entry.SessionID, entry.Version).Row().Scan(&id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -124,8 +123,9 @@ func (db *DB) ChangePrompt(ctx context.Context, entry TurnRequest, from TurnRequ
 }
 
 func changePrompt(tx *gorm.DB, entry TurnRequest, from TurnRequestState) error {
-	result := tx.Exec(`UPDATE captain_queued_prompts SET state=?, turn_id=?, version=version+1
-		WHERE id IN (SELECT id FROM captain_queued_prompts WHERE id=? AND session_id=? AND version=? AND state=?
+	prompts := relation(tx, "captain_queued_prompts")
+	result := tx.Exec(`UPDATE `+prompts+` SET state=?, turn_id=?, version=version+1
+		WHERE id IN (SELECT id FROM `+prompts+` WHERE id=? AND session_id=? AND version=? AND state=?
 		FOR UPDATE SKIP LOCKED)`, entry.State, entry.TurnID, entry.ID, entry.SessionID, entry.Version, from)
 	if result.Error != nil {
 		return fmt.Errorf("update queued prompt: %w", result.Error)

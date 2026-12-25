@@ -98,7 +98,7 @@ func (db *DB) SyncCodexTitles(ctx context.Context, host string, names map[string
 	if err != nil {
 		return err
 	}
-	return db.gorm.WithContext(ctx).Exec(`UPDATE captain_sessions AS s
+	return db.gorm.WithContext(ctx).Exec(`UPDATE `+db.Relation("captain_sessions")+` AS s
  SET title=n.value, metadata=s.metadata || '{"titleSource":"native"}'::jsonb
  FROM jsonb_each_text(?::jsonb) AS n
  WHERE s.source='codex' AND s.host_id=? AND s.provider_session_id=n.key

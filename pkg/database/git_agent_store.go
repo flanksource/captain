@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 // GitAgentTaskStatus is the lifecycle of one dispatched task. Only Dispatched
@@ -67,7 +68,9 @@ type gitAgentTaskRecord struct {
 	UpdatedAt        time.Time              `gorm:"column:updated_at"`
 }
 
-func (gitAgentTaskRecord) TableName() string { return "captain_git_agent_tasks" }
+func (gitAgentTaskRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_git_agent_tasks")
+}
 
 type gitAgentTaskAttemptRecord struct {
 	ID              uuid.UUID             `gorm:"column:id;type:uuid;primaryKey"`
@@ -83,7 +86,9 @@ type gitAgentTaskAttemptRecord struct {
 	CreatedAt       time.Time             `gorm:"column:created_at"`
 }
 
-func (gitAgentTaskAttemptRecord) TableName() string { return "captain_git_agent_task_attempts" }
+func (gitAgentTaskAttemptRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_git_agent_task_attempts")
+}
 
 // GitAgentTask is one dispatched task as the API serves it.
 type GitAgentTask struct {
@@ -336,9 +341,9 @@ func (db *DB) LinkGitAgentTasksToPromptRuns(ctx context.Context) (int64, error) 
 		return 0, err
 	}
 	result := db.gorm.WithContext(ctx).Exec(`
-		UPDATE captain_git_agent_tasks t
+		UPDATE ` + db.Relation("captain_git_agent_tasks") + ` t
 		SET prompt_run_id = r.id, updated_at = now()
-		FROM captain_prompt_runs r
+		FROM ` + db.Relation("captain_prompt_runs") + ` r
 		WHERE t.prompt_run_id IS NULL
 			AND t.admission_key IS NOT NULL
 			AND r.admission_key = t.admission_key`)

@@ -130,7 +130,7 @@ func (db *DB) ListSessionSummaries(ctx context.Context, filter SessionListFilter
 		return SessionListPage{}, err
 	}
 	var rows []SessionListSummary
-	if err := db.gorm.WithContext(ctx).Raw(sessionListQuery(filter.IncludeTotal), sessionListArgs(filter, cursor, limit)...).Scan(&rows).Error; err != nil {
+	if err := db.gorm.WithContext(ctx).Raw(db.sessionListQuery(filter.IncludeTotal), sessionListArgs(filter, cursor, limit)...).Scan(&rows).Error; err != nil {
 		return SessionListPage{}, fmt.Errorf("list Captain session summaries: %w", err)
 	}
 	page := SessionListPage{Rows: rows}
@@ -231,13 +231,13 @@ func cursorID(cursor *sessionListCursor) any {
 // a bounded walk of captain_session_overview_rows_activity_idx. The total,
 // when asked for, is an uncorrelated count of every match that ignores the
 // cursor; it runs once and leaves the page on the index.
-func sessionListQuery(includeTotal bool) string {
+func (db *DB) sessionListQuery(includeTotal bool) string {
 	total := "0::bigint"
 	if includeTotal {
-		total = "(SELECT count(*) " + sessionListMatches + ")"
+		total = "(SELECT count(*) " + db.sessionListMatches() + ")"
 	}
 	return "SELECT " + sessionListColumns + ", " + total + " AS total_count\n" +
-		sessionListMatches + "\n  AND " + sessionListAfterCursor +
+		db.sessionListMatches() + "\n  AND " + sessionListAfterCursor +
 		"\nORDER BY o.activity_at DESC, o.id DESC\nLIMIT @fetch_limit"
 }
 
@@ -253,7 +253,8 @@ const sessionListColumns = `
   o.input_tokens, o.output_tokens, o.cache_read_tokens, o.cache_write_tokens, o.total_tokens,
   o.cost_usd, o.provider_cost_usd, o.message_count, o.tool_call_count`
 
-const sessionListMatches = `FROM captain_session_overview_rows o
+func (db *DB) sessionListMatches() string {
+	return `FROM ` + db.Relation("captain_session_overview_rows") + ` o
 WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (@source = '' OR o.source = @source)
   AND (@project = '' OR o.project = @project)
@@ -270,6 +271,7 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (CAST(@activity_from AS timestamptz) IS NULL OR o.activity_at >= CAST(@activity_from AS timestamptz))
   AND (CAST(@activity_before AS timestamptz) IS NULL OR o.activity_at < CAST(@activity_before AS timestamptz))
   AND (@query = '' OR o.search_text ILIKE '%' || @query || '%')`
+}
 
 const sessionListAfterCursor = `(CAST(@cursor_activity AS timestamptz) IS NULL OR
     (o.activity_at, o.id) < (CAST(@cursor_activity AS timestamptz), CAST(@cursor_id AS uuid)))`

@@ -116,3 +116,18 @@ handler := cli.PromptSourcesMiddleware(root, cli.PromptSources{
 - **Start**: `POST <executor prefix>/prompt/run?id=<prompt id or bare name>` with a `PromptRenderRequest` body (`{"variables": {...}, "presets": [...], "spec": {...}}`) answers a `PromptRunResult` (`{"runId", "status": "running", "model", "provider", "mode", ...}`).
 - **Follow**: `GET /api/captain/prompt/runs/{runId}/stream` is SSE: a `run` frame whose `sessionId` is followable at `/api/v1/sessions/{id}`, then `entry`, `state` and `verify` frames, ending in `done` or `error` carrying a `PromptRunSummary`. `GET /api/captain/prompt/runs/{runId}` is the same state as one JSON snapshot.
 - **Stop**: `POST /api/captain/prompt/runs/{runId}/stop`.
+
+## Sharing a database
+
+A Go host can keep Captain's tables in its own database and lend Captain its GORM pool:
+
+```go
+schema := database.WithSchema("captain") // leave out for public
+err := database.Migrate(ctx, dsn, schema)
+db, err := database.Use(gormDB, schema)
+err = cli.ConfigureNativeDatabase(gormDB, schema) // when the host mounts Captain's CLI or HTTP API
+```
+
+Pass the same schema everywhere. Captain names it in every query, so the pool's `search_path` does not matter and is not changed. In the host's own SQL, write `db.Relation("captain_sessions")` rather than a bare table name.
+
+Functions registered with `RegisterRowHook` run with Captain's search path, so give them their own `SET search_path`. Name the table of a `RegisterDeleteGuard` with its schema.

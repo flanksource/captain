@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 // SessionTurn is the complete per-turn accounting projection used by threaded
@@ -45,7 +46,9 @@ type SessionTurn struct {
 	CacheWriteCost  float64 `gorm:"column:cache_write_cost" json:"cacheWriteCost,omitempty"`
 }
 
-func (SessionTurn) TableName() string { return "captain_session_turns" }
+func (SessionTurn) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_turns")
+}
 
 // SessionAgent is one root or child session in a provider thread.
 type SessionAgent struct {
@@ -75,7 +78,9 @@ type SessionAgent struct {
 	CostUSD          float64               `gorm:"column:cost_usd" json:"costUsd"`
 }
 
-func (SessionAgent) TableName() string { return "captain_session_agents" }
+func (SessionAgent) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_agents")
+}
 
 // SessionCost groups actual model calls by model/provider/mode/effort for one agent.
 type SessionCost struct {
@@ -104,14 +109,16 @@ type SessionCost struct {
 	LastCallAt       *time.Time `gorm:"column:last_call_at" json:"lastCallAt,omitempty"`
 }
 
-func (SessionCost) TableName() string { return "captain_session_costs" }
+func (SessionCost) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_session_costs")
+}
 
 func (db *DB) ListThreadSessionOverviews(ctx context.Context, rootID uuid.UUID) ([]SessionOverview, error) {
 	if rootID == uuid.Nil {
 		return nil, fmt.Errorf("%w: thread root ID is required", ErrInvalidSession)
 	}
 	var rows []SessionOverview
-	if err := db.gorm.WithContext(ctx).Where(threadSessionScopePredicate, rootID, rootID, rootID).
+	if err := db.gorm.WithContext(ctx).Where(db.threadSessionScopePredicate(), rootID, rootID, rootID).
 		Order("parent_session_id NULLS FIRST, COALESCE(last_activity_at, started_at, created_at), id").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list Captain thread sessions: %w", err)
 	}
@@ -125,31 +132,38 @@ func (db *DB) ListThreadSessionOverviews(ctx context.Context, rootID uuid.UUID) 
 // subquery form plans as a semi-join, which Postgres can only apply as a filter
 // above the join, forcing a full scan of captain_messages. The array form is an
 // InitPlan producing a run-time constant, so both OR arms stay index conditions.
-const threadDescendantIDs = `ARRAY(
+func (db *DB) threadDescendantIDs() string {
+	return `ARRAY(
 	WITH RECURSIVE scoped_sessions AS (
 		SELECT id
-		FROM captain_sessions
+		FROM ` + db.Relation("captain_sessions") + `
 		WHERE root_session_id = ?
 		  AND (parent_session_id = ? OR parent_session_id IS NULL)
 		  AND parent_relation IS DISTINCT FROM 'transcript'
 		UNION ALL
 		SELECT child.id
-		FROM captain_sessions child
+		FROM ` + db.Relation("captain_sessions") + ` child
 		JOIN scoped_sessions parent ON child.parent_session_id = parent.id
 		WHERE child.parent_relation IS DISTINCT FROM 'transcript'
 	)
 	SELECT id FROM scoped_sessions
 )`
+}
 
-const threadScopePredicate = "session_id = ? OR session_id = ANY (" + threadDescendantIDs + ")"
-const threadSessionScopePredicate = "id = ? OR id = ANY (" + threadDescendantIDs + ")"
+func (db *DB) threadScopePredicate() string {
+	return "session_id = ? OR session_id = ANY (" + db.threadDescendantIDs() + ")"
+}
+
+func (db *DB) threadSessionScopePredicate() string {
+	return "id = ? OR id = ANY (" + db.threadDescendantIDs() + ")"
+}
 
 func (db *DB) ListThreadTranscriptMessages(ctx context.Context, rootID uuid.UUID) ([]TranscriptMessage, error) {
 	if rootID == uuid.Nil {
 		return nil, fmt.Errorf("%w: thread root ID is required", ErrInvalidSession)
 	}
 	var rows []TranscriptMessage
-	if err := db.gorm.WithContext(ctx).Where(threadScopePredicate, rootID, rootID, rootID).
+	if err := db.gorm.WithContext(ctx).Where(db.threadScopePredicate(), rootID, rootID, rootID).
 		Order("occurred_at NULLS LAST, session_id, sequence").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list Captain thread transcript: %w", err)
 	}
@@ -185,5 +199,5 @@ func (db *DB) threadQuery(ctx context.Context, rootID uuid.UUID, model any) *gor
 	if rootID == uuid.Nil {
 		return query.Where("1 = 0")
 	}
-	return query.Where(threadScopePredicate, rootID, rootID, rootID)
+	return query.Where(db.threadScopePredicate(), rootID, rootID, rootID)
 }

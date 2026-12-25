@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/flanksource/captain/pkg/database"
@@ -66,6 +67,11 @@ func openContextDB(ctx context.Context, name string, mode captainDatabaseMode) (
 	if name != defaultDatabaseContextName {
 		options = append(options, database.WithMaxOpenConns(secondaryMaxOpenConns))
 	}
+	if name == defaultDatabaseContextName {
+		if schema := os.Getenv(databaseSchemaEnv); schema != "" {
+			options = append(options, database.WithSchema(schema))
+		}
+	}
 	log.Debugf("captain database context %q using %s", name, source)
 	db, err := database.Open(ctx, options...)
 	if err != nil {
@@ -114,16 +120,17 @@ func contextDatabaseIdentity(name string) (dsn, source string) {
 // ConfigureNativeDatabase injects a host-owned GORM pool as the default
 // database context before Captain's CLI database is first used. Hosts such as
 // Gavel use this to keep Captain session, prompt, and plan APIs on the same
-// process-owned database. Reconfiguring the same pool is idempotent; replacing
-// an initialized pool is rejected because callers may already hold handles
-// backed by it.
+// process-owned database. database.WithSchema names the schema Captain was
+// migrated into, public by default. Reconfiguring the same pool and schema is
+// idempotent; replacing an initialized pool is rejected because callers may
+// already hold handles backed by it.
 //
 // It deliberately does not resolve captain's context configuration: a host that
 // never selects a secondary context must not fail to boot over a malformed
 // db.json. Secondary contexts, if any are ever requested, open their own pools
 // outside the host's.
-func ConfigureNativeDatabase(gormDB *gorm.DB) error {
-	db, err := database.Use(gormDB)
+func ConfigureNativeDatabase(gormDB *gorm.DB, options ...database.Option) error {
+	db, err := database.Use(gormDB, options...)
 	if err != nil {
 		return err
 	}
@@ -131,10 +138,13 @@ func ConfigureNativeDatabase(gormDB *gorm.DB) error {
 	databaseRegistry.mu.Lock()
 	defer databaseRegistry.mu.Unlock()
 	if handle, ok := databaseRegistry.handles[defaultDatabaseContextName]; ok {
-		if handle.db != nil && handle.db.Gorm() == gormDB {
-			return nil
+		if handle.db == nil || handle.db.Gorm() != gormDB {
+			return fmt.Errorf("native Captain database is already configured with a different pool")
 		}
-		return fmt.Errorf("native Captain database is already configured with a different pool")
+		if handle.db.Schema() != db.Schema() {
+			return fmt.Errorf("native Captain database is already configured with schema %q, not %q", handle.db.Schema(), db.Schema())
+		}
+		return nil
 	}
 	databaseRegistry.handles[defaultDatabaseContextName] = &databaseHandle{
 		db:       db,

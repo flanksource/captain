@@ -41,9 +41,11 @@ var drivenPromptRunStates = []PromptRunState{PromptRunStatePending, PromptRunSta
 // nowhere to go. A waiting run with a durable checkpoint is parked on its answer
 // instead, and whichever process answers resumes it; one waiting on a person's
 // reply to a question has no approval pending and no driver to wait for.
-const heldOnApprovalSQL = `(approval_state IS NULL OR provider_checkpoint IS NULL) AND EXISTS (
-	SELECT 1 FROM captain_turn_requests request
+func (db *DB) heldOnApprovalSQL() string {
+	return `(approval_state IS NULL OR provider_checkpoint IS NULL) AND EXISTS (
+	SELECT 1 FROM ` + db.Relation("captain_turn_requests") + ` request
 	WHERE request.prompt_run_id = captain_prompt_runs.id AND request.kind = 'tool_approval' AND request.state = 'pending')`
+}
 
 // claimablePromptRunStates are the states a driver may hold a run in.
 var claimablePromptRunStates = []PromptRunState{PromptRunStatePending, PromptRunStateRunning, PromptRunStateWaiting}
@@ -134,7 +136,7 @@ func (db *DB) ListDrivenPromptRuns(ctx context.Context) ([]PromptRun, error) {
 	}
 	var records []promptRunRecord
 	if err := db.gorm.WithContext(ctx).
-		Where("state IN ? OR (state = ? AND "+heldOnApprovalSQL+")", drivenPromptRunStates, PromptRunStateWaiting).
+		Where("state IN ? OR (state = ? AND "+db.heldOnApprovalSQL()+")", drivenPromptRunStates, PromptRunStateWaiting).
 		Order("queued_at, id").Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("list driven Captain prompt runs: %w", err)
 	}
@@ -211,7 +213,7 @@ func (db *DB) GetPromptRunHeldOnApproval(ctx context.Context, id uuid.UUID) (*Pr
 	}
 	var records []promptRunRecord
 	if err := db.gorm.WithContext(ctx).
-		Where("id = ? AND state = ? AND "+heldOnApprovalSQL, id, PromptRunStateWaiting).
+		Where("id = ? AND state = ? AND "+db.heldOnApprovalSQL(), id, PromptRunStateWaiting).
 		Limit(1).Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("read Captain prompt run %s held on an approval: %w", id, err)
 	}
@@ -231,7 +233,7 @@ func (db *DB) drivenPromptRun(ctx context.Context, record promptRunRecord) (bool
 	case PromptRunStateWaiting:
 		var held int64
 		err := db.gorm.WithContext(ctx).Model(&promptRunRecord{}).
-			Where("id = ? AND "+heldOnApprovalSQL, record.ID).Count(&held).Error
+			Where("id = ? AND "+db.heldOnApprovalSQL(), record.ID).Count(&held).Error
 		if err != nil {
 			return false, fmt.Errorf("check whether Captain prompt run %s is held on an approval: %w", record.ID, err)
 		}

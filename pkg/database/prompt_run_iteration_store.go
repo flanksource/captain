@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 // PromptRunIterationState mirrors the captain_prompt_run_iteration_state enum.
@@ -89,7 +90,9 @@ type promptRunIterationRecord struct {
 	UpdatedAt          time.Time               `gorm:"column:updated_at"`
 }
 
-func (promptRunIterationRecord) TableName() string { return "captain_prompt_run_iterations" }
+func (promptRunIterationRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_prompt_run_iterations")
+}
 
 // UpsertPromptRunIteration writes one iteration, keyed on (prompt_run_id,
 // iteration) so a retried or resumed loop converges on a single row.

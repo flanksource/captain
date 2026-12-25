@@ -27,7 +27,7 @@ func (db *DB) EnsurePromptRunOverview(ctx context.Context) (bool, error) {
 	for {
 		var rebuilt bool
 		if err := db.gorm.WithContext(ctx).
-			Raw(`SELECT captain_prompt_run_overview_ensure(?)`, promptRunOverviewEnsureBatch).
+			Raw(`SELECT `+db.Relation("captain_prompt_run_overview_ensure")+`(?)`, promptRunOverviewEnsureBatch).
 			Scan(&rebuilt).Error; err != nil {
 			return rebuiltAny, fmt.Errorf("ensure Captain prompt-run overview rows: %w", err)
 		}

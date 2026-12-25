@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 type runtimeProfileRecord struct {
@@ -26,7 +27,9 @@ type runtimeProfileRecord struct {
 	UpdatedAt   time.Time `gorm:"column:updated_at"`
 }
 
-func (runtimeProfileRecord) TableName() string { return "captain_runtime_profiles" }
+func (runtimeProfileRecord) TableName(namer schema.Namer) string {
+	return tableName(namer, "captain_runtime_profiles")
+}
 
 // RuntimeProfile is a stored profile: a task-specific spec plus the ordered
 // preset references (catalog ids or names) layered beneath it.
