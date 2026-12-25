@@ -15,3 +15,5 @@ BEGIN
   END IF;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_unregister_row_hook(text, text) FROM PUBLIC;

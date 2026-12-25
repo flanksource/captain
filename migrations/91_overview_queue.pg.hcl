@@ -5,8 +5,9 @@
 # the flush deletes them, a rollback discards them, and being UNLOGGED costs
 # nothing because a crash also ends every transaction that wrote one.
 table "captain_overview_pending" {
-  schema  = schema.public
-  comment = "Sessions and prompt runs the current transaction touched, flushed into their overview rows at commit."
+  schema   = schema.public
+  unlogged = true
+  comment  = "Sessions and prompt runs the current transaction touched, flushed into their overview rows at commit."
   column "txid" {
     null = false
     type = sql("xid8")

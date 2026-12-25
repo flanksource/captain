@@ -25,7 +25,7 @@ require (
 	github.com/flanksource/deps v1.0.63
 	github.com/flanksource/gavel v0.0.231
 	github.com/flanksource/sandbox-runtime v1.0.2
-	github.com/flanksource/sqlglot-go v1.7.34
+	github.com/flanksource/sqlglot-go v1.7.36
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gliderlabs/ssh v0.3.8
 	github.com/golang-jwt/jwt/v5 v5.3.1

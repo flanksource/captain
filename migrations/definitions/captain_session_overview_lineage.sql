@@ -15,3 +15,5 @@ AS $$
   )
   SELECT ARRAY(SELECT up.id FROM up UNION SELECT up.root_session_id FROM up WHERE up.root_session_id IS NOT NULL)
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_session_overview_lineage(uuid[]) FROM PUBLIC;

@@ -37,3 +37,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_session_state() FROM PUBLIC;

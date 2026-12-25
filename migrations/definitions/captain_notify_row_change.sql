@@ -46,3 +46,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_row_change() FROM PUBLIC;

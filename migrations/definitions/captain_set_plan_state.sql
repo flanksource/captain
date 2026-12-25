@@ -20,3 +20,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_plan_state() FROM PUBLIC;

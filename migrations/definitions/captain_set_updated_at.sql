@@ -8,3 +8,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_updated_at() FROM PUBLIC;

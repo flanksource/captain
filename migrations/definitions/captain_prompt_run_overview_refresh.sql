@@ -59,3 +59,5 @@ BEGIN
   WHERE ROW(o.*) IS DISTINCT FROM ROW(EXCLUDED.*);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_refresh(uuid[]) FROM PUBLIC;

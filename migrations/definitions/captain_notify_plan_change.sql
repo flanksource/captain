@@ -12,3 +12,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_plan_change() FROM PUBLIC;

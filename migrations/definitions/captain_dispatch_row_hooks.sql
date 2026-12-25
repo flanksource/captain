@@ -34,3 +34,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_dispatch_row_hooks() FROM PUBLIC;

@@ -40,3 +40,5 @@ BEGIN
   ON CONFLICT (target_table, hook_function) DO UPDATE SET owner = EXCLUDED.owner;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_register_row_hook(text, regprocedure, text) FROM PUBLIC;

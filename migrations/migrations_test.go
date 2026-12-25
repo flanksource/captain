@@ -25,12 +25,11 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"40_artifacts.pg.hcl",
 		"41_runtime_profiles.pg.hcl",
 		"42_budget_rules.pg.hcl",
-		"50_constraints.sql",
-		"51_state_triggers.sql",
+		"definitions/triggers_state.sql",
+		"definitions/triggers_row_hooks.sql",
+		"definitions/triggers_overview_queue.sql",
 		"52_session_activity_triggers.sql",
 		"70_prompt_run_runtime.sql",
-		"71_session_storage_params.sql",
-		"72_ingest_storage_params.sql",
 		"73_normalize_session_cwd.sql",
 		"74_turn_request_approval_identity.sql",
 		"76_model_call_cost_backfill.sql",
@@ -140,18 +139,18 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`column "group_values"`,
 	)
 	assertContainsNone(t, "41_runtime_profiles.pg.hcl", `table "captain_runtime_profile_presets"`)
-	assertContainsAll(t, "50_constraints.sql",
-		"-- phase: post",
-		"ALTER CONSTRAINT captain_prompt_runs_input_plan_id_fkey",
-		"DEFERRABLE INITIALLY DEFERRED",
+	assertContainsAll(t, "20_prompt_runs_and_plans.pg.hcl",
+		`foreign_key "captain_prompt_runs_input_plan_id_fkey"`,
+		"INITIALLY_DEFERRED",
 	)
 	assertContainsAll(t, "definitions/captain_set_session_state.sql",
 		"CREATE OR REPLACE FUNCTION public.captain_set_session_state()",
 	)
-	assertContainsAll(t, "51_state_triggers.sql",
-		"-- phase: post",
+	assertContainsAll(t, "definitions/triggers_state.sql",
 		"CREATE TRIGGER captain_sessions_state_before",
 		"CREATE TRIGGER captain_sessions_updated_at_before",
+	)
+	assertContainsAll(t, "definitions/captain_sync_prompt_run_iteration.sql",
 		"REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;",
 	)
 	assertContainsAll(t, "52_session_activity_triggers.sql",
@@ -159,11 +158,11 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"DROP TABLE IF EXISTS public.captain_outbox;",
 		"DROP FUNCTION IF EXISTS public.captain_emit_session_change();",
 		"DROP FUNCTION IF EXISTS public.captain_notify_outbox();",
-		"CREATE TRIGGER captain_messages_activity_after",
-		"REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;",
 	)
+	assertContainsAll(t, "definitions/triggers_session_activity.sql", "CREATE TRIGGER captain_messages_activity_after")
 	assertContainsAll(t, "definitions/captain_touch_session_activity.sql",
 		"CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()",
+		"REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;",
 		"PERFORM pg_notify('captain_session_change', session_id_value::text);",
 		// last_activity_at is agent-work only, and the write is monotonic. An
 		// allowlist keeps a table that lacks an activity column (whose activity_at
@@ -172,34 +171,6 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"AND (last_activity_at IS NULL OR last_activity_at < agent_activity_at)",
 		"IF agent_activity_at IS NOT NULL AND TG_OP <> 'DELETE' AND TG_TABLE_NAME IN (",
 	)
-	// captain_sessions is heartbeat-updated, so it needs in-page room for HOT
-	// updates and a far tighter autovacuum trigger than the defaults. Atlas OSS
-	// cannot express storage parameters, so post-phase SQL owns them and the
-	// HCL table definition must stay free of them.
-	assertContainsAll(t, "71_session_storage_params.sql",
-		"-- phase: post",
-		"ALTER TABLE public.captain_sessions SET (",
-		"fillfactor = 70",
-		"autovacuum_vacuum_scale_factor = 0.02",
-	)
-	assertContainsNone(t, "10_sessions.pg.hcl", "fillfactor", "autovacuum_")
-	// captain_messages keeps the dense default fillfactor because convergence
-	// updates are exceptional and guarded. Its insert-driven vacuum keeps the
-	// visibility map -- and therefore index-only scans -- intact. Turns and
-	// model calls still need in-page room for genuinely changing aggregates.
-	assertContainsAll(t, "72_ingest_storage_params.sql",
-		"-- phase: post",
-		"ALTER TABLE public.captain_messages SET (",
-		"ALTER TABLE public.captain_turns SET (",
-		"ALTER TABLE public.captain_model_calls SET (",
-		"autovacuum_vacuum_insert_scale_factor = 0.02",
-	)
-	assertContainsNone(t, "72_ingest_storage_params.sql",
-		// Exceptional convergence updates do not justify reserved in-page space.
-		"ALTER TABLE public.captain_messages SET (\n  fillfactor",
-	)
-	assertContainsNone(t, "30_execution.pg.hcl", "fillfactor", "autovacuum_")
-	assertContainsNone(t, "31_execution_events.pg.hcl", "fillfactor", "autovacuum_")
 	assertContainsNone(t, "32_execution_approvals.pg.hcl", "fillfactor", "autovacuum_")
 	assertContainsAll(t, "74_turn_request_approval_identity.sql",
 		"-- phase: post",
@@ -232,11 +203,12 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 			"COMMENT ON VIEW public."+view,
 		)
 	}
-	assertContainsAll(t, "definitions/captain_set_prompt_run_state.sql", "NEW.runtime")
+	assertContainsAll(t, "definitions/captain_set_prompt_run_state.sql", "NEW.runtime",
+		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
+	)
 	assertContainsAll(t, "70_prompt_run_runtime.sql",
 		"-- phase: post",
 		"UPDATE public.captain_prompt_runs",
-		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
 	)
 }
 

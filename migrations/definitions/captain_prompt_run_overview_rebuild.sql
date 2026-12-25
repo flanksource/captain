@@ -138,3 +138,5 @@ LEFT JOIN LATERAL (
 ) plan_stats ON true
 WHERE r.id = ANY(COALESCE(ids, ARRAY(SELECT run.id FROM public.captain_prompt_runs run)))
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_rebuild(uuid[]) FROM PUBLIC;

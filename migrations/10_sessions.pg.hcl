@@ -1,6 +1,14 @@
 table "captain_sessions" {
   schema = schema.public
 
+  # Reserve room for heartbeat updates on the same heap page.
+  storage_params {
+    fillfactor                            = 70
+    autovacuum_vacuum_scale_factor        = 0.02
+    autovacuum_analyze_scale_factor       = 0.02
+    autovacuum_vacuum_cost_delay          = 0
+  }
+
   column "id" {
     null    = false
     type    = uuid
@@ -212,7 +220,7 @@ table "captain_sessions" {
   # index -- 0 scans across two independent measurement windows totalling five
   # hours and 2.1M index scans of this table. It is not free to keep: this is
   # the heartbeat table, every non-HOT update rewrites every index entry, and
-  # 71_session_storage_params.sql exists precisely to keep those updates HOT.
+  # the lower fillfactor keeps those updates HOT.
 
   check "captain_sessions_parent_not_self" {
     expr = "parent_session_id IS NULL OR parent_session_id <> id"
@@ -233,6 +241,13 @@ table "captain_sessions" {
 
 table "captain_session_processes" {
   schema = schema.public
+
+  storage_params {
+    fillfactor                            = 70
+    autovacuum_vacuum_scale_factor        = 0.02
+    autovacuum_analyze_scale_factor       = 0.02
+    autovacuum_vacuum_cost_delay          = 0
+  }
 
   column "id" {
     null    = false

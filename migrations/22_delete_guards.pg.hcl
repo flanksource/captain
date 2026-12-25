@@ -4,7 +4,7 @@
 # Captain's tables, so it cannot own a foreign key onto them. It registers the
 # host column that references a Captain row here instead, through
 # database.RegisterDeleteGuard or captain_register_delete_guard(), and
-# 86_delete_guards.sql rejects deleting that row -- directly or by a session
+# captain_enforce_delete_guards() rejects deleting that row -- directly or by a session
 # cascade -- while any host row still names it, exactly as ON DELETE RESTRICT
 # would. The host's own table stays the single source of truth for which rows
 # are referenced; this table records only which columns to look in.

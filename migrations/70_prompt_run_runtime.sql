@@ -23,5 +23,3 @@ WHERE runtime = '{}'::jsonb
     OR NULLIF(rendered_spec ->> 'backend', '') IS NOT NULL
     OR NULLIF(rendered_spec ->> 'model', '') IS NOT NULL
   );
-
-REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;

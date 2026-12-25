@@ -20,3 +20,5 @@ AS $$
     'promptRunId', p_prompt_run_id
   ))::text);
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_row_identity(text, text, uuid, uuid, uuid, uuid) FROM PUBLIC;

@@ -1,13 +1,4 @@
 -- phase: post
--- dependsOn: 51_state_triggers.sql, 83_session_change_notify.sql
-
-DROP TRIGGER IF EXISTS captain_prompt_runs_session_lifecycle_after ON public.captain_prompt_runs;
-CREATE TRIGGER captain_prompt_runs_session_lifecycle_after
-AFTER INSERT OR UPDATE OF state, session_id, execution_session_id ON public.captain_prompt_runs
-FOR EACH ROW EXECUTE FUNCTION public.captain_project_prompt_run_lifecycle();
-
--- Internal trigger functions are not PostgREST RPC endpoints.
-REVOKE ALL ON FUNCTION public.captain_project_prompt_run_lifecycle() FROM PUBLIC;
 
 -- One-time repair of the sessions runs finished in before the trigger existed:
 -- each session still `created` or `running` whose latest started run (the

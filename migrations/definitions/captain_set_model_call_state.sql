@@ -16,3 +16,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_model_call_state() FROM PUBLIC;

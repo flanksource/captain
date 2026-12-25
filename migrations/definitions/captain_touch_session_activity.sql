@@ -82,3 +82,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;

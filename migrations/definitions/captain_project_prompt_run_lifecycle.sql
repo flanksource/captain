@@ -51,3 +51,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_project_prompt_run_lifecycle() FROM PUBLIC;

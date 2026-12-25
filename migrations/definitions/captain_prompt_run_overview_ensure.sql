@@ -23,3 +23,5 @@ BEGIN
   RETURN true;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_ensure(integer) FROM PUBLIC;

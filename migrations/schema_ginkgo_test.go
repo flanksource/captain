@@ -12,7 +12,7 @@ var _ = Describe("schema-scoped Captain migrations", func() {
 	It("leaves the public bundle unchanged", func() {
 		filesystem, err := schemaFilesystem(DefaultSchema)
 		Expect(err).NotTo(HaveOccurred())
-		content, err := fs.ReadFile(filesystem, "51_state_triggers.sql")
+		content, err := fs.ReadFile(filesystem, "definitions/triggers_state.sql")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(ContainSubstring("public.captain_sessions"))
 	})
@@ -39,7 +39,7 @@ var _ = Describe("schema-scoped Captain migrations", func() {
 			Expect(string(content)).NotTo(ContainSubstring(DefaultSchema+".captain_"), name)
 		}
 
-		stateTriggers, err := fs.ReadFile(filesystem, "51_state_triggers.sql")
+		stateTriggers, err := fs.ReadFile(filesystem, "definitions/triggers_state.sql")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(stateTriggers)).To(ContainSubstring(schemaName + ".captain_sessions"))
 

@@ -10,3 +10,5 @@ AS $$
   WHERE queued.id IS NOT NULL
   ON CONFLICT DO NOTHING
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_overview_enqueue(text, uuid[]) FROM PUBLIC;

@@ -1,6 +1,7 @@
 table "captain_prompt_run_overview_rows" {
-  schema  = schema.public
-  comment = "Trigger-maintained, crash-truncated prompt-run overview rows; read through captain_prompt_run_overview and rebuilt by captain_prompt_run_overview_ensure()."
+  schema   = schema.public
+  unlogged = true
+  comment  = "Trigger-maintained, crash-truncated prompt-run overview rows; read through captain_prompt_run_overview and rebuilt by captain_prompt_run_overview_ensure()."
   column "id" {
     null = false
     type = uuid

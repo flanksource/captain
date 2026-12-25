@@ -11,3 +11,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_session_overview_rows_search_text() FROM PUBLIC;

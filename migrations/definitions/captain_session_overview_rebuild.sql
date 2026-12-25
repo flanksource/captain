@@ -51,3 +51,5 @@ BEGIN
   RETURN rebuilt;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_session_overview_rebuild(uuid[]) FROM PUBLIC;

@@ -17,3 +17,5 @@ BEGIN
   END CASE;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_session_overview_changed(text) FROM PUBLIC;

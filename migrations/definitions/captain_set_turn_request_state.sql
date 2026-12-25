@@ -33,3 +33,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_turn_request_state() FROM PUBLIC;

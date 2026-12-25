@@ -24,3 +24,5 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_call_row_hooks(text, text, uuid[]) FROM PUBLIC;

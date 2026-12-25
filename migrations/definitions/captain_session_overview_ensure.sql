@@ -24,3 +24,5 @@ BEGIN
   RETURN true;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_session_overview_ensure(integer) FROM PUBLIC;

@@ -31,3 +31,5 @@ BEGIN
   RETURN OLD;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_enforce_delete_guards() FROM PUBLIC;

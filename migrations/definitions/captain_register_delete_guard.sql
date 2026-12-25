@@ -57,3 +57,5 @@ BEGIN
   ON CONFLICT (target_table, host_table, host_column) DO UPDATE SET owner = EXCLUDED.owner;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_register_delete_guard(text, text, text, text) FROM PUBLIC;

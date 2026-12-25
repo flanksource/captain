@@ -14,3 +14,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_notify() FROM PUBLIC;

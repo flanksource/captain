@@ -1,6 +1,7 @@
 table "captain_session_overview_rows" {
-  schema  = schema.public
-  comment = "Trigger-maintained captain_session_overview_compute rows. UNLOGGED: captain_session_overview_ensure() refills it after crash recovery."
+  schema   = schema.public
+  unlogged = true
+  comment  = "Trigger-maintained captain_session_overview_compute rows. UNLOGGED: captain_session_overview_ensure() refills it after crash recovery."
   column "id" {
     null = false
     type = uuid

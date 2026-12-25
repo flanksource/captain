@@ -16,3 +16,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_session_change() FROM PUBLIC;

@@ -45,3 +45,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;

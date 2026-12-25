@@ -12,3 +12,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;

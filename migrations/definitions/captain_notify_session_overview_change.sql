@@ -14,3 +14,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_session_overview_change() FROM PUBLIC;

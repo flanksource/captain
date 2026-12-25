@@ -25,3 +25,5 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_overview_flush() FROM PUBLIC;

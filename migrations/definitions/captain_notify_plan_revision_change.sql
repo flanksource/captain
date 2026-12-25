@@ -18,3 +18,5 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.captain_notify_plan_revision_change() FROM PUBLIC;
