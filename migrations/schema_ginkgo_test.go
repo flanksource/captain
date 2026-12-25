@@ -43,7 +43,7 @@ var _ = Describe("schema-scoped Captain migrations", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(stateTriggers)).To(ContainSubstring(schemaName + ".captain_sessions"))
 
-		hclContent, err := fs.ReadFile(filesystem, "10_sessions.pg.hcl")
+		hclContent, err := fs.ReadFile(filesystem, "tables/10_sessions.pg.hcl")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(hclContent)).To(ContainSubstring("schema.public"))
 		Expect(string(hclContent)).NotTo(ContainSubstring(schemaName))

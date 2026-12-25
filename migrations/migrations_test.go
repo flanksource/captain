@@ -13,49 +13,49 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	t.Parallel()
 
 	expectedFiles := []string{
-		"00_types.pg.hcl",
-		"01_session_lifecycle_partial.sql",
-		"10_sessions.pg.hcl",
-		"20_prompt_runs_and_plans.pg.hcl",
-		"21_plans.pg.hcl",
-		"30_execution.pg.hcl",
-		"31_execution_events.pg.hcl",
-		"32_execution_approvals.pg.hcl",
-		"35_git_agent.pg.hcl",
-		"40_artifacts.pg.hcl",
-		"41_runtime_profiles.pg.hcl",
-		"42_budget_rules.pg.hcl",
+		"tables/00_types.pg.hcl",
+		"scripts/01_session_lifecycle_partial.sql",
+		"tables/10_sessions.pg.hcl",
+		"tables/20_prompt_runs_and_plans.pg.hcl",
+		"tables/21_plans.pg.hcl",
+		"tables/30_execution.pg.hcl",
+		"tables/31_execution_events.pg.hcl",
+		"tables/32_execution_approvals.pg.hcl",
+		"tables/35_git_agent.pg.hcl",
+		"tables/40_artifacts.pg.hcl",
+		"tables/41_runtime_profiles.pg.hcl",
+		"tables/42_budget_rules.pg.hcl",
 		"definitions/triggers_state.sql",
 		"definitions/triggers_row_hooks.sql",
 		"definitions/triggers_overview_queue.sql",
-		"52_session_activity_triggers.sql",
-		"70_prompt_run_runtime.sql",
-		"73_normalize_session_cwd.sql",
-		"74_turn_request_approval_identity.sql",
-		"76_model_call_cost_backfill.sql",
-		"77_drop_session_files_view.sql",
-		"88_session_overview_rows.pg.hcl",
-		"89_prompt_run_overview_rows.pg.hcl",
-		"91_overview_queue.pg.hcl",
+		"scripts/52_session_activity_triggers.sql",
+		"scripts/70_prompt_run_runtime.sql",
+		"scripts/73_normalize_session_cwd.sql",
+		"scripts/74_turn_request_approval_identity.sql",
+		"scripts/76_model_call_cost_backfill.sql",
+		"scripts/77_drop_session_files_view.sql",
+		"tables/88_session_overview_rows.pg.hcl",
+		"tables/89_prompt_run_overview_rows.pg.hcl",
+		"tables/91_overview_queue.pg.hcl",
 	}
 	for _, name := range expectedFiles {
 		if _, err := fs.Stat(schemaFS, name); err != nil {
 			t.Errorf("embedded migration %s: %v", name, err)
 		}
 	}
-	assertContainsAll(t, "00_types.pg.hcl",
+	assertContainsAll(t, "tables/00_types.pg.hcl",
 		`values = ["created", "running", "succeeded", "partial", "failed", "cancelled", "interrupted"]`,
 		`enum "captain_git_agent_task_status"`,
 		`enum "captain_git_agent_verdict_status"`,
 		`enum "captain_spec_layer_scope"`,
 		`values = ["global", "context", "surface", "user"]`,
 	)
-	assertContainsAll(t, "01_session_lifecycle_partial.sql",
+	assertContainsAll(t, "scripts/01_session_lifecycle_partial.sql",
 		"-- phase: pre",
 		"ADD VALUE IF NOT EXISTS 'partial' BEFORE 'failed'",
 	)
 
-	assertContainsAll(t, "10_sessions.pg.hcl",
+	assertContainsAll(t, "tables/10_sessions.pg.hcl",
 		`table "captain_sessions"`,
 		`column "id"`,
 		`column "lifecycle_status"`,
@@ -63,7 +63,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`column "health_state"`,
 		`column "state_version"`,
 	)
-	assertContainsAll(t, "20_prompt_runs_and_plans.pg.hcl",
+	assertContainsAll(t, "tables/20_prompt_runs_and_plans.pg.hcl",
 		`table "captain_prompt_runs"`,
 		`column "session_id"`,
 		`column "execution_session_id"`,
@@ -75,13 +75,13 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`table "captain_prompt_run_iterations"`,
 		`column "prompt_run_id"`,
 	)
-	assertContainsAll(t, "21_plans.pg.hcl",
+	assertContainsAll(t, "tables/21_plans.pg.hcl",
 		`table "captain_plans"`,
 		`column "approved_revision_id"`,
 		`table "captain_plan_revisions"`,
 		`column "plan_id"`,
 	)
-	assertContainsAll(t, "30_execution.pg.hcl",
+	assertContainsAll(t, "tables/30_execution.pg.hcl",
 		`table "captain_turns"`,
 		`column "session_id"`,
 		`table "captain_model_calls"`,
@@ -89,11 +89,11 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`column "prompt_run_id"`,
 		`column "iteration_id"`,
 	)
-	assertContainsAll(t, "31_execution_events.pg.hcl",
+	assertContainsAll(t, "tables/31_execution_events.pg.hcl",
 		`table "captain_messages"`,
 		`table "captain_events"`,
 	)
-	assertContainsAll(t, "32_execution_approvals.pg.hcl",
+	assertContainsAll(t, "tables/32_execution_approvals.pg.hcl",
 		`table "captain_session_mcp_credentials"`,
 		`column "secret_hash"`,
 		`column "policy"`,
@@ -102,7 +102,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`column "state"`,
 		`column "version"`,
 	)
-	assertContainsAll(t, "35_git_agent.pg.hcl",
+	assertContainsAll(t, "tables/35_git_agent.pg.hcl",
 		`table "captain_git_agent_tasks"`,
 		`column "mailbox"`,
 		`column "prompt_run_id"`,
@@ -115,7 +115,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	// Presets and profiles are referenced by name from other profiles, prompt
 	// frontmatter, and CLI flags, so the name index is case-insensitive; the
 	// preset list is an ordered cross-source reference list, not a join table.
-	assertContainsAll(t, "41_runtime_profiles.pg.hcl",
+	assertContainsAll(t, "tables/41_runtime_profiles.pg.hcl",
 		`table "captain_runtime_presets"`,
 		`column "scope"`,
 		`type = enum.captain_spec_layer_scope`,
@@ -128,7 +128,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`index "captain_runtime_profiles_namespace_name_key"`,
 		`check "captain_runtime_profiles_presets"`,
 	)
-	assertContainsAll(t, "42_budget_rules.pg.hcl",
+	assertContainsAll(t, "tables/42_budget_rules.pg.hcl",
 		`table "captain_budget_rules"`,
 		`column "match"`,
 		`column "group_by"`,
@@ -138,8 +138,8 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		`column "budget_rule_id"`,
 		`column "group_values"`,
 	)
-	assertContainsNone(t, "41_runtime_profiles.pg.hcl", `table "captain_runtime_profile_presets"`)
-	assertContainsAll(t, "20_prompt_runs_and_plans.pg.hcl",
+	assertContainsNone(t, "tables/41_runtime_profiles.pg.hcl", `table "captain_runtime_profile_presets"`)
+	assertContainsAll(t, "tables/20_prompt_runs_and_plans.pg.hcl",
 		`foreign_key "captain_prompt_runs_input_plan_id_fkey"`,
 		"INITIALLY_DEFERRED",
 	)
@@ -153,7 +153,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	assertContainsAll(t, "definitions/captain_sync_prompt_run_iteration.sql",
 		"REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;",
 	)
-	assertContainsAll(t, "52_session_activity_triggers.sql",
+	assertContainsAll(t, "scripts/52_session_activity_triggers.sql",
 		"-- phase: post",
 		"DROP TABLE IF EXISTS public.captain_outbox;",
 		"DROP FUNCTION IF EXISTS public.captain_emit_session_change();",
@@ -171,15 +171,15 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"AND (last_activity_at IS NULL OR last_activity_at < agent_activity_at)",
 		"IF agent_activity_at IS NOT NULL AND TG_OP <> 'DELETE' AND TG_TABLE_NAME IN (",
 	)
-	assertContainsNone(t, "32_execution_approvals.pg.hcl", "fillfactor", "autovacuum_")
-	assertContainsAll(t, "74_turn_request_approval_identity.sql",
+	assertContainsNone(t, "tables/32_execution_approvals.pg.hcl", "fillfactor", "autovacuum_")
+	assertContainsAll(t, "scripts/74_turn_request_approval_identity.sql",
 		"-- phase: post",
 		"ambiguous legacy tool approval identity",
 		"AND request.credential_id IS NOT NULL",
 	)
-	assertContainsNone(t, "74_turn_request_approval_identity.sql", "ALTER TABLE")
-	assertContainsAll(t, "32_execution_approvals.pg.hcl", `check "captain_turn_requests_tool_approval_identity"`, "credential_id IS NULL")
-	assertContainsAll(t, "30_execution.pg.hcl", `check "captain_model_calls_costs_nonnegative"`, "provider_cost_usd >= 0")
+	assertContainsNone(t, "scripts/74_turn_request_approval_identity.sql", "ALTER TABLE")
+	assertContainsAll(t, "tables/32_execution_approvals.pg.hcl", `check "captain_turn_requests_tool_approval_identity"`, "credential_id IS NULL")
+	assertContainsAll(t, "tables/30_execution.pg.hcl", `check "captain_model_calls_costs_nonnegative"`, "provider_cost_usd >= 0")
 	definitions, err := fs.Glob(schemaFS, "definitions/*.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	assertContainsAll(t, "definitions/captain_set_prompt_run_state.sql", "NEW.runtime",
 		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
 	)
-	assertContainsAll(t, "70_prompt_run_runtime.sql",
+	assertContainsAll(t, "scripts/70_prompt_run_runtime.sql",
 		"-- phase: post",
 		"UPDATE public.captain_prompt_runs",
 	)
@@ -217,7 +217,7 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 func TestSchemaBundleHasNoAlwaysRunScripts(t *testing.T) {
 	t.Parallel()
 
-	entries, err := fs.Glob(schemaFS, "*.sql")
+	entries, err := fs.Glob(schemaFS, "scripts/*.sql")
 	if err != nil {
 		t.Fatalf("glob embedded migrations: %v", err)
 	}

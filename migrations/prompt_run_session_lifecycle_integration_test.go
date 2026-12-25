@@ -291,7 +291,7 @@ var _ = Describe("prompt run session lifecycle", Ordered, func() {
 		_, err = db.ExecContext(ctx, `ALTER TABLE captain_prompt_runs ENABLE TRIGGER captain_prompt_runs_session_lifecycle_after`)
 		Expect(err).NotTo(HaveOccurred())
 		reenabled = true
-		script, err := schemaFS.ReadFile(lifecycleScript)
+		script, err := schemaFS.ReadFile("scripts/" + lifecycleScript)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = db.ExecContext(ctx, string(script))
 		Expect(err).NotTo(HaveOccurred())
