@@ -37,9 +37,10 @@ const (
 	postgresStartupTimeout = 20 * time.Minute
 )
 
-// Top-level SQL files are migration scripts. SQL under definitions is desired state.
+// HCL under tables and SQL under definitions are desired state. SQL files under
+// scripts run once.
 //
-//go:embed *.hcl *.sql definitions
+//go:embed tables/*.hcl scripts/*.sql definitions
 var schemaFS embed.FS
 
 // MigrationLockHandle releases the session advisory lock on Close.
@@ -82,6 +83,7 @@ var defaultApplyDependencies = applyDependencies{
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
 			migrate.WithDefinitions("definitions"),
+			migrate.WithScriptSources(bundle.ScriptSources),
 			commonsmigrate.WithExclude(append(bundle.Exclude, standaloneExclusions()...)...),
 		)
 	},

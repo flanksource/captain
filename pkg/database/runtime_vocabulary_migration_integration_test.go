@@ -129,7 +129,7 @@ func TestRuntimeVocabularyMigrationUnbindsAnUnrecoverableThread(t *testing.T) {
 func applyRuntimeVocabularyMigrations(t *testing.T, conn *gorm.DB) {
 	t.Helper()
 	for _, name := range []string{"79_runtime_provider_mode.sql", "80_runtime_metadata_mode.sql"} {
-		script, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+		script, err := os.ReadFile(filepath.Join("..", "..", "migrations", "scripts", name))
 		require.NoError(t, err)
 		require.NoError(t, conn.Exec(string(script)).Error, name)
 	}
