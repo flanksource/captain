@@ -42,17 +42,19 @@ const (
 //go:embed *.hcl *.sql definitions
 var schemaFS embed.FS
 
-type migrationLockHandle interface {
+// MigrationLockHandle releases the session advisory lock on Close.
+type MigrationLockHandle interface {
 	Close() error
 }
 
 type applyDependencies struct {
-	acquireLock func(context.Context, applyRequest) (migrationLockHandle, error)
-	migrate     func(context.Context, applyRequest) error
-	verify      func(context.Context, applyRequest) error
+	acquireLock func(context.Context, ApplyRequest) (MigrationLockHandle, error)
+	migrate     func(context.Context, ApplyRequest) error
+	verify      func(context.Context, ApplyRequest) error
 }
 
-type applyRequest struct {
+// ApplyRequest identifies the target of a standalone or host migration.
+type ApplyRequest struct {
 	Connection string
 	Schema     string
 }
@@ -70,25 +72,20 @@ func WithSchema(name string) Option {
 }
 
 var defaultApplyDependencies = applyDependencies{
-	acquireLock: acquireMigrationLock,
-	migrate: func(ctx context.Context, request applyRequest) error {
-		filesystem, err := schemaFilesystem(request.Schema)
+	acquireLock: AcquireMigrationLock,
+	migrate: func(ctx context.Context, request ApplyRequest) error {
+		bundle, err := Bundle(request.Schema)
 		if err != nil {
 			return err
 		}
-		return commonsmigrate.Apply(ctx, request.Connection, filesystem,
+		return commonsmigrate.Apply(ctx, request.Connection, bundle.FS,
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
 			migrate.WithDefinitions("definitions"),
-			commonsmigrate.WithExclude("todo_*",
-				// 78 installs the check only after backfilling parent_relation.
-				"captain_sessions.captain_sessions_parent_relation_valid",
-				// 88 creates the search index only where pg_trgm is installed.
-				"captain_session_overview_rows.captain_session_overview_rows_search_idx",
-			),
+			commonsmigrate.WithExclude(append(bundle.Exclude, standaloneExclusions()...)...),
 		)
 	},
-	verify: verifyToolApprovalIdentity,
+	verify: VerifyToolApprovalIdentity,
 }
 
 // Apply reconciles HCL and SQL definitions between the pre and post scripts.
@@ -103,10 +100,10 @@ func Apply(ctx context.Context, connection string, optionFns ...Option) error {
 			option(&config)
 		}
 	}
-	return apply(ctx, applyRequest{Connection: connection, Schema: config.schema}, defaultApplyDependencies)
+	return apply(ctx, ApplyRequest{Connection: connection, Schema: config.schema}, defaultApplyDependencies)
 }
 
-func apply(ctx context.Context, request applyRequest, deps applyDependencies) (resultErr error) {
+func apply(ctx context.Context, request ApplyRequest, deps applyDependencies) (resultErr error) {
 	if strings.TrimSpace(request.Connection) == "" {
 		return errors.New("captain migration connection string is empty")
 	}
@@ -133,7 +130,8 @@ func apply(ctx context.Context, request applyRequest, deps applyDependencies) (r
 	return nil
 }
 
-func verifyToolApprovalIdentity(ctx context.Context, request applyRequest) (resultErr error) {
+// VerifyToolApprovalIdentity checks the live approval constraint after migration.
+func VerifyToolApprovalIdentity(ctx context.Context, request ApplyRequest) (resultErr error) {
 	connection := request.Connection
 	if request.Schema != DefaultSchema {
 		var err error
@@ -258,7 +256,9 @@ func postgresStarting(err error) bool {
 	return false
 }
 
-func acquireMigrationLock(ctx context.Context, request applyRequest) (migrationLockHandle, error) {
+// AcquireMigrationLock serializes a host apply with Captain through verification.
+// The caller must close the returned handle.
+func AcquireMigrationLock(ctx context.Context, request ApplyRequest) (MigrationLockHandle, error) {
 	db, err := commonsdb.NewDB(request.Connection)
 	if err != nil {
 		return nil, fmt.Errorf("open advisory-lock database: %w", err)

@@ -358,8 +358,8 @@ github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 h1:YPHC6soYn
 github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4/go.mod h1:cEV1sJNWhOruzSU65LtH/k6kkjZSZW4rOUwl86DrO7w=
 github.com/flanksource/sandbox-runtime v1.0.2 h1:dEaVyUpeaCAn3GOiWcNDrPguaey1Gx9eTsPAc27W3Eg=
 github.com/flanksource/sandbox-runtime v1.0.2/go.mod h1:x5Ywc1MrP3lTgmj0VUCeFJzrDZ3mBhBV4Gdc/ioV76M=
-github.com/flanksource/sqlglot-go v1.7.36 h1:uuQC/uH+xb50yFcwQlG6vpdzx4gdrRyfj76sKLg169k=
-github.com/flanksource/sqlglot-go v1.7.36/go.mod h1:gJKWuoUg3mZ2vGu6E0k/W6a7OG1hZHoToFfihdn2pLQ=
+github.com/flanksource/sqlglot-go v1.7.38 h1:DgG0PRvJfqoB5LIM7b36xYYxcIUll/WpLqk/DjeI8yM=
+github.com/flanksource/sqlglot-go v1.7.38/go.mod h1:gJKWuoUg3mZ2vGu6E0k/W6a7OG1hZHoToFfihdn2pLQ=
 github.com/flanksource/uir v1.17.2 h1:9xJbHDFIeEmZcDx/LIC+lfKRviHTEqLg/KGtMsvJ+Z8=
 github.com/flanksource/uir v1.17.2/go.mod h1:uL426878WTX0PlwjLXJAgGNY8Nzwf6DpXUMFsLq7zuA=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=

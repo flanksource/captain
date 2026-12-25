@@ -23,17 +23,15 @@ DROP TRIGGER IF EXISTS captain_turn_requests_overview_insert_after ON public.cap
 DROP TRIGGER IF EXISTS captain_turn_requests_overview_update_after ON public.captain_turn_requests;
 DROP TRIGGER IF EXISTS captain_turn_requests_overview_delete_after ON public.captain_turn_requests;
 
--- CASCADE: only triggers reference these, possibly under names an earlier
--- draft of this script used.
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_runs() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_iterations() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plans() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plan_revisions() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_turn_requests() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_model_calls() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_apply_call_deltas(public.captain_model_calls[], public.captain_model_calls[]) CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_call_deltas(public.captain_model_calls[], public.captain_model_calls[]) CASCADE;
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_lock(uuid[]) CASCADE;
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_runs();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_iterations();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plans();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plan_revisions();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_turn_requests();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_model_calls();
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_apply_call_deltas(public.captain_model_calls[], public.captain_model_calls[]);
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_call_deltas(public.captain_model_calls[], public.captain_model_calls[]);
+DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_lock(uuid[]);
 
 -- Superseded by the overload that takes a batch limit.
 DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_ensure();

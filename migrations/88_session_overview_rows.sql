@@ -40,19 +40,17 @@ BEGIN
 END;
 $$;
 
--- CASCADE: only triggers reference these, possibly under names an earlier
--- draft of this script used and the loop above does not know.
-DROP FUNCTION IF EXISTS public.captain_session_overview_sessions_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_selections_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_turns_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_model_calls_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_messages_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_events_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_prompt_runs_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_plans_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_turn_requests_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_artifacts_sync() CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_refresh_selections(uuid[]) CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_add(jsonb) CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_sum_deltas(jsonb) CASCADE;
-DROP FUNCTION IF EXISTS public.captain_session_overview_claim(uuid[]) CASCADE;
+DROP FUNCTION IF EXISTS public.captain_session_overview_sessions_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_selections_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_turns_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_model_calls_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_messages_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_events_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_prompt_runs_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_plans_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_turn_requests_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_artifacts_sync();
+DROP FUNCTION IF EXISTS public.captain_session_overview_refresh_selections(uuid[]);
+DROP FUNCTION IF EXISTS public.captain_session_overview_add(jsonb);
+DROP FUNCTION IF EXISTS public.captain_session_overview_sum_deltas(jsonb);
+DROP FUNCTION IF EXISTS public.captain_session_overview_claim(uuid[]);
