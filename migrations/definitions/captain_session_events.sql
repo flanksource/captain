@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_events
+CREATE OR REPLACE VIEW captain_session_events
 WITH (security_barrier = true)
 AS
 SELECT
@@ -18,7 +18,7 @@ SELECT
   e.schema_version,
   e.occurred_at,
   e.recorded_at
-FROM public.captain_events e;
+FROM captain_events e;
 
-COMMENT ON VIEW public.captain_session_events IS
+COMMENT ON VIEW captain_session_events IS
   'Durable session and turn event rows for SessionInspector metadata and raw-event surfaces.';

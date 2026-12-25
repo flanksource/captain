@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.captain_register_delete_guard(
+CREATE OR REPLACE FUNCTION captain_register_delete_guard(
   p_target_table text,
   p_host_table text,
   p_host_column text,
@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION public.captain_register_delete_guard(
 )
 RETURNS void
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   host_relation regclass;
@@ -52,10 +52,10 @@ BEGIN
       USING ERRCODE = 'datatype_mismatch';
   END IF;
 
-  INSERT INTO public.captain_delete_guards (target_table, host_table, host_column, owner)
+  INSERT INTO captain_delete_guards (target_table, host_table, host_column, owner)
   VALUES (p_target_table, host_name, p_host_column, btrim(p_owner))
   ON CONFLICT (target_table, host_table, host_column) DO UPDATE SET owner = EXCLUDED.owner;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_register_delete_guard(text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_register_delete_guard(text, text, text, text) FROM PUBLIC;

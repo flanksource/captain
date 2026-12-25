@@ -5,37 +5,37 @@
 -- in-transaction maintenance it used to install, which held a run's row and
 -- overview row locks until commit and deadlocked writers that never waited on
 -- each other before.
-DROP TRIGGER IF EXISTS captain_prompt_runs_overview_insert_after ON public.captain_prompt_runs;
-DROP TRIGGER IF EXISTS captain_prompt_runs_overview_update_after ON public.captain_prompt_runs;
-DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_insert_after ON public.captain_prompt_run_iterations;
-DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_update_after ON public.captain_prompt_run_iterations;
-DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_delete_after ON public.captain_prompt_run_iterations;
-DROP TRIGGER IF EXISTS captain_model_calls_overview_insert_after ON public.captain_model_calls;
-DROP TRIGGER IF EXISTS captain_model_calls_overview_update_after ON public.captain_model_calls;
-DROP TRIGGER IF EXISTS captain_model_calls_overview_delete_after ON public.captain_model_calls;
-DROP TRIGGER IF EXISTS captain_plans_overview_insert_after ON public.captain_plans;
-DROP TRIGGER IF EXISTS captain_plans_overview_update_after ON public.captain_plans;
-DROP TRIGGER IF EXISTS captain_plans_overview_delete_after ON public.captain_plans;
-DROP TRIGGER IF EXISTS captain_plan_revisions_overview_insert_after ON public.captain_plan_revisions;
-DROP TRIGGER IF EXISTS captain_plan_revisions_overview_update_after ON public.captain_plan_revisions;
-DROP TRIGGER IF EXISTS captain_plan_revisions_overview_delete_after ON public.captain_plan_revisions;
-DROP TRIGGER IF EXISTS captain_turn_requests_overview_insert_after ON public.captain_turn_requests;
-DROP TRIGGER IF EXISTS captain_turn_requests_overview_update_after ON public.captain_turn_requests;
-DROP TRIGGER IF EXISTS captain_turn_requests_overview_delete_after ON public.captain_turn_requests;
+DROP TRIGGER IF EXISTS captain_prompt_runs_overview_insert_after ON captain_prompt_runs;
+DROP TRIGGER IF EXISTS captain_prompt_runs_overview_update_after ON captain_prompt_runs;
+DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_insert_after ON captain_prompt_run_iterations;
+DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_update_after ON captain_prompt_run_iterations;
+DROP TRIGGER IF EXISTS captain_prompt_run_iterations_overview_delete_after ON captain_prompt_run_iterations;
+DROP TRIGGER IF EXISTS captain_model_calls_overview_insert_after ON captain_model_calls;
+DROP TRIGGER IF EXISTS captain_model_calls_overview_update_after ON captain_model_calls;
+DROP TRIGGER IF EXISTS captain_model_calls_overview_delete_after ON captain_model_calls;
+DROP TRIGGER IF EXISTS captain_plans_overview_insert_after ON captain_plans;
+DROP TRIGGER IF EXISTS captain_plans_overview_update_after ON captain_plans;
+DROP TRIGGER IF EXISTS captain_plans_overview_delete_after ON captain_plans;
+DROP TRIGGER IF EXISTS captain_plan_revisions_overview_insert_after ON captain_plan_revisions;
+DROP TRIGGER IF EXISTS captain_plan_revisions_overview_update_after ON captain_plan_revisions;
+DROP TRIGGER IF EXISTS captain_plan_revisions_overview_delete_after ON captain_plan_revisions;
+DROP TRIGGER IF EXISTS captain_turn_requests_overview_insert_after ON captain_turn_requests;
+DROP TRIGGER IF EXISTS captain_turn_requests_overview_update_after ON captain_turn_requests;
+DROP TRIGGER IF EXISTS captain_turn_requests_overview_delete_after ON captain_turn_requests;
 
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_runs();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_iterations();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plans();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_plan_revisions();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_turn_requests();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_track_model_calls();
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_apply_call_deltas(public.captain_model_calls[], public.captain_model_calls[]);
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_call_deltas(public.captain_model_calls[], public.captain_model_calls[]);
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_lock(uuid[]);
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_runs();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_iterations();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_plans();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_plan_revisions();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_turn_requests();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_track_model_calls();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_apply_call_deltas(captain_model_calls[], captain_model_calls[]);
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_call_deltas(captain_model_calls[], captain_model_calls[]);
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_lock(uuid[]);
 
 -- Superseded by the overload that takes a batch limit.
-DROP FUNCTION IF EXISTS public.captain_prompt_run_overview_ensure();
+DROP FUNCTION IF EXISTS captain_prompt_run_overview_ensure();
 
 -- Only backfill missing rows on upgrade. Changes to the meaning of a column
 -- must ship their own rebuild migration.
-SELECT public.captain_prompt_run_overview_ensure(NULL);
+SELECT captain_prompt_run_overview_ensure(NULL);

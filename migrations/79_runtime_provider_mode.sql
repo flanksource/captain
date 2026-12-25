@@ -23,15 +23,15 @@ DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public'
+    WHERE table_schema = current_schema()
       AND table_name = 'captain_model_calls'
       AND column_name = 'backend'
   ) THEN
     RETURN;
   END IF;
 
-  ALTER TABLE public.captain_model_calls ADD COLUMN IF NOT EXISTS provider text;
-  ALTER TABLE public.captain_model_calls ADD COLUMN IF NOT EXISTS mode text;
+  ALTER TABLE captain_model_calls ADD COLUMN IF NOT EXISTS provider text;
+  ALTER TABLE captain_model_calls ADD COLUMN IF NOT EXISTS mode text;
 
   -- captain_model_calls.backend never had one vocabulary. Four writers disagreed:
   --   * the 11 composite adapter ids   (aichat / prompt runs) — both axes recoverable
@@ -41,7 +41,7 @@ BEGIN
   --   * 'legacy'                       (xero-cli's chat-session import)
   -- The last three carry no mode. They get NULL rather than a guess: a fabricated
   -- 'agent' here would be indistinguishable from an observed one forever after.
-  UPDATE public.captain_model_calls
+  UPDATE captain_model_calls
   SET
     provider = CASE lower(btrim(backend))
       WHEN 'anthropic'    THEN 'anthropic'
@@ -83,17 +83,17 @@ DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public'
+    WHERE table_schema = current_schema()
       AND table_name = 'captain_session_mcp_credentials'
       AND column_name = 'backend'
   ) THEN
     RETURN;
   END IF;
 
-  ALTER TABLE public.captain_session_mcp_credentials ADD COLUMN IF NOT EXISTS provider text;
-  ALTER TABLE public.captain_session_mcp_credentials ADD COLUMN IF NOT EXISTS mode text;
+  ALTER TABLE captain_session_mcp_credentials ADD COLUMN IF NOT EXISTS provider text;
+  ALTER TABLE captain_session_mcp_credentials ADD COLUMN IF NOT EXISTS mode text;
 
-  UPDATE public.captain_session_mcp_credentials
+  UPDATE captain_session_mcp_credentials
   SET
     provider = CASE lower(btrim(backend))
       WHEN 'anthropic'    THEN 'anthropic'
@@ -125,7 +125,7 @@ BEGIN
     END
   WHERE provider IS NULL AND mode IS NULL;
 
-  ALTER TABLE public.captain_session_mcp_credentials ALTER COLUMN provider SET NOT NULL;
-  ALTER TABLE public.captain_session_mcp_credentials ALTER COLUMN mode SET NOT NULL;
+  ALTER TABLE captain_session_mcp_credentials ALTER COLUMN provider SET NOT NULL;
+  ALTER TABLE captain_session_mcp_credentials ALTER COLUMN mode SET NOT NULL;
 END
 $$;

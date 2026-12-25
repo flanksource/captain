@@ -144,25 +144,25 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"INITIALLY_DEFERRED",
 	)
 	assertContainsAll(t, "definitions/captain_set_session_state.sql",
-		"CREATE OR REPLACE FUNCTION public.captain_set_session_state()",
+		"CREATE OR REPLACE FUNCTION captain_set_session_state()",
 	)
 	assertContainsAll(t, "definitions/triggers_state.sql",
 		"CREATE TRIGGER captain_sessions_state_before",
 		"CREATE TRIGGER captain_sessions_updated_at_before",
 	)
 	assertContainsAll(t, "definitions/captain_sync_prompt_run_iteration.sql",
-		"REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;",
+		"REVOKE ALL ON FUNCTION captain_sync_prompt_run_iteration() FROM PUBLIC;",
 	)
 	assertContainsAll(t, "52_session_activity_triggers.sql",
 		"-- phase: post",
-		"DROP TABLE IF EXISTS public.captain_outbox;",
-		"DROP FUNCTION IF EXISTS public.captain_emit_session_change();",
-		"DROP FUNCTION IF EXISTS public.captain_notify_outbox();",
+		"DROP TABLE IF EXISTS captain_outbox;",
+		"DROP FUNCTION IF EXISTS captain_emit_session_change();",
+		"DROP FUNCTION IF EXISTS captain_notify_outbox();",
 	)
 	assertContainsAll(t, "definitions/triggers_session_activity.sql", "CREATE TRIGGER captain_messages_activity_after")
 	assertContainsAll(t, "definitions/captain_touch_session_activity.sql",
-		"CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()",
-		"REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;",
+		"CREATE OR REPLACE FUNCTION captain_touch_session_activity()",
+		"REVOKE ALL ON FUNCTION captain_touch_session_activity() FROM PUBLIC;",
 		"PERFORM pg_notify('captain_session_change', session_id_value::text);",
 		// last_activity_at is agent-work only, and the write is monotonic. An
 		// allowlist keeps a table that lacks an activity column (whose activity_at
@@ -187,8 +187,8 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 	for _, name := range append(expectedFiles, definitions...) {
 		assertContainsNone(t, name,
 			`table "captain_outbox"`,
-			"INSERT INTO public.captain_outbox",
-			"CREATE OR REPLACE FUNCTION public.captain_notify_outbox()",
+			"INSERT INTO captain_outbox",
+			"CREATE OR REPLACE FUNCTION captain_notify_outbox()",
 			"CREATE TRIGGER captain_outbox_notify_after",
 			"pg_notify('captain_outbox'",
 		)
@@ -199,12 +199,12 @@ func TestSchemaBundleContainsGavelIntegrationContract(t *testing.T) {
 		"captain_session_approvals", "captain_session_costs", "captain_session_events", "captain_prompt_run_overview",
 	} {
 		assertContainsAll(t, "definitions/"+view+".sql",
-			"CREATE OR REPLACE VIEW public."+view,
-			"COMMENT ON VIEW public."+view,
+			"CREATE OR REPLACE VIEW "+view,
+			"COMMENT ON VIEW "+view,
 		)
 	}
 	assertContainsAll(t, "definitions/captain_set_prompt_run_state.sql", "NEW.runtime",
-		"REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;",
+		"REVOKE ALL ON FUNCTION captain_set_prompt_run_state() FROM PUBLIC;",
 	)
 	assertContainsAll(t, "70_prompt_run_runtime.sql",
 		"-- phase: post",

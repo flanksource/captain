@@ -1,9 +1,9 @@
 CREATE TRIGGER captain_session_overview_rows_search_insert
-BEFORE INSERT ON public.captain_session_overview_rows
-FOR EACH ROW EXECUTE FUNCTION public.captain_session_overview_rows_search_text();
+BEFORE INSERT ON captain_session_overview_rows
+FOR EACH ROW EXECUTE FUNCTION captain_session_overview_rows_search_text();
 
 CREATE TRIGGER captain_session_overview_rows_search_update
-BEFORE UPDATE ON public.captain_session_overview_rows
+BEFORE UPDATE ON captain_session_overview_rows
 FOR EACH ROW
 WHEN ((OLD.provider_session_id, OLD.source, OLD.provider, OLD.project, OLD.cwd, OLD.title,
        OLD.initial_prompt, OLD.slug, OLD.cli_version, OLD.git ->> 'branch', OLD.model,
@@ -14,19 +14,19 @@ WHEN ((OLD.provider_session_id, OLD.source, OLD.provider, OLD.project, OLD.cwd, 
        NEW.initial_prompt, NEW.slug, NEW.cli_version, NEW.git ->> 'branch', NEW.model,
        NEW.model_provider, NEW.model_mode, NEW.effort, NEW.pid, NEW.process_status,
        NEW.process_cwd, NEW.command))
-EXECUTE FUNCTION public.captain_session_overview_rows_search_text();
+EXECUTE FUNCTION captain_session_overview_rows_search_text();
 
 -- The rebuild inserts an id-only placeholder (created_at is NULL only there)
 -- and fills it with an UPDATE in the same transaction; listeners and hooks hear
 -- about the filled row, from the update, not about the placeholder.
 CREATE TRIGGER captain_session_overview_rows_notify_insert
-AFTER INSERT ON public.captain_session_overview_rows
+AFTER INSERT ON captain_session_overview_rows
 FOR EACH ROW
 WHEN (NEW.created_at IS NOT NULL)
-EXECUTE FUNCTION public.captain_notify_session_overview_change();
+EXECUTE FUNCTION captain_notify_session_overview_change();
 
 CREATE TRIGGER captain_session_overview_rows_notify_update
-AFTER UPDATE ON public.captain_session_overview_rows
+AFTER UPDATE ON captain_session_overview_rows
 FOR EACH ROW
 WHEN ((OLD.provider_session_id, OLD.source, OLD.provider, OLD.host_id, OLD.parent_session_id,
        OLD.root_session_id, OLD.path, OLD.history_file, OLD.source_kind, OLD.parser_version,
@@ -59,4 +59,4 @@ WHEN ((OLD.provider_session_id, OLD.source, OLD.provider, OLD.host_id, OLD.paren
        NEW.context_window_tokens, NEW.context_free_percent, NEW.total_tokens, NEW.cost_usd,
        NEW.process_source, NEW.execution_mode, NEW.provider_cost_usd, NEW.claude_cli_cost_usd,
        NEW.parent_relation, NEW.source_path_present, NEW.execution_run_count))
-EXECUTE FUNCTION public.captain_notify_session_overview_change();
+EXECUTE FUNCTION captain_notify_session_overview_change();

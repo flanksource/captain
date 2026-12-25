@@ -18,243 +18,243 @@
 -- same transaction queues and flushes again.
 
 CREATE CONSTRAINT TRIGGER captain_overview_pending_flush
-AFTER INSERT ON public.captain_overview_pending
+AFTER INSERT ON captain_overview_pending
 DEFERRABLE INITIALLY DEFERRED
-FOR EACH ROW EXECUTE FUNCTION public.captain_overview_flush();
+FOR EACH ROW EXECUTE FUNCTION captain_overview_flush();
 
 -- PostgreSQL requires one event per trigger when referencing transition
 -- tables. Each statement queues the IDs from all its old and new rows,
 -- even when a backfill suppresses change notifications.
 CREATE TRIGGER captain_artifacts_overview_queue_insert_after
-AFTER INSERT ON public.captain_artifacts
+AFTER INSERT ON captain_artifacts
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_artifacts_overview_queue_delete_after
-AFTER DELETE ON public.captain_artifacts
+AFTER DELETE ON captain_artifacts
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_artifacts_overview_queue_update_after
-AFTER UPDATE ON public.captain_artifacts
+AFTER UPDATE ON captain_artifacts
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_events_overview_queue_insert_after
-AFTER INSERT ON public.captain_events
+AFTER INSERT ON captain_events
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_events_overview_queue_delete_after
-AFTER DELETE ON public.captain_events
+AFTER DELETE ON captain_events
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_events_overview_queue_update_after
-AFTER UPDATE ON public.captain_events
+AFTER UPDATE ON captain_events
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_messages_overview_queue_insert_after
-AFTER INSERT ON public.captain_messages
+AFTER INSERT ON captain_messages
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_messages_overview_queue_delete_after
-AFTER DELETE ON public.captain_messages
+AFTER DELETE ON captain_messages
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_messages_overview_queue_update_after
-AFTER UPDATE ON public.captain_messages
+AFTER UPDATE ON captain_messages
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_model_calls_overview_queue_insert_after
-AFTER INSERT ON public.captain_model_calls
+AFTER INSERT ON captain_model_calls
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', '(SELECT t.session_id FROM public.captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', '(SELECT t.session_id FROM captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_model_calls_overview_queue_delete_after
-AFTER DELETE ON public.captain_model_calls
+AFTER DELETE ON captain_model_calls
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', '(SELECT t.session_id FROM public.captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', '(SELECT t.session_id FROM captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_model_calls_overview_queue_update_after
-AFTER UPDATE ON public.captain_model_calls
+AFTER UPDATE ON captain_model_calls
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', '(SELECT t.session_id FROM public.captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', '(SELECT t.session_id FROM captain_turns t WHERE t.id = c.turn_id)', 'prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_plan_revisions_overview_queue_insert_after
-AFTER INSERT ON public.captain_plan_revisions
+AFTER INSERT ON captain_plan_revisions
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM public.captain_plans p WHERE p.id = c.plan_id)');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM captain_plans p WHERE p.id = c.plan_id)');
 
 CREATE TRIGGER captain_plan_revisions_overview_queue_delete_after
-AFTER DELETE ON public.captain_plan_revisions
+AFTER DELETE ON captain_plan_revisions
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM public.captain_plans p WHERE p.id = c.plan_id)');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM captain_plans p WHERE p.id = c.plan_id)');
 
 CREATE TRIGGER captain_plan_revisions_overview_queue_update_after
-AFTER UPDATE ON public.captain_plan_revisions
+AFTER UPDATE ON captain_plan_revisions
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM public.captain_plans p WHERE p.id = c.plan_id)');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', '(SELECT p.source_prompt_run_id FROM captain_plans p WHERE p.id = c.plan_id)');
 
 CREATE TRIGGER captain_plans_overview_queue_insert_after
-AFTER INSERT ON public.captain_plans
+AFTER INSERT ON captain_plans
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
 
 CREATE TRIGGER captain_plans_overview_queue_delete_after
-AFTER DELETE ON public.captain_plans
+AFTER DELETE ON captain_plans
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
 
 CREATE TRIGGER captain_plans_overview_queue_update_after
-AFTER UPDATE ON public.captain_plans
+AFTER UPDATE ON captain_plans
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.source_session_id', 'prompt_run', 'c.source_prompt_run_id');
 
 CREATE TRIGGER captain_prompt_run_iterations_overview_queue_insert_after
-AFTER INSERT ON public.captain_prompt_run_iterations
+AFTER INSERT ON captain_prompt_run_iterations
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_prompt_run_iterations_overview_queue_delete_after
-AFTER DELETE ON public.captain_prompt_run_iterations
+AFTER DELETE ON captain_prompt_run_iterations
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_prompt_run_iterations_overview_queue_update_after
-AFTER UPDATE ON public.captain_prompt_run_iterations
+AFTER UPDATE ON captain_prompt_run_iterations
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('prompt_run', 'c.prompt_run_id');
+EXECUTE FUNCTION captain_overview_queue('prompt_run', 'c.prompt_run_id');
 
 CREATE TRIGGER captain_prompt_runs_overview_queue_insert_after
-AFTER INSERT ON public.captain_prompt_runs
+AFTER INSERT ON captain_prompt_runs
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
 
 CREATE TRIGGER captain_prompt_runs_overview_queue_delete_after
-AFTER DELETE ON public.captain_prompt_runs
+AFTER DELETE ON captain_prompt_runs
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
 
 CREATE TRIGGER captain_prompt_runs_overview_queue_update_after
-AFTER UPDATE ON public.captain_prompt_runs
+AFTER UPDATE ON captain_prompt_runs
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'session', 'c.execution_session_id', 'prompt_run', 'c.id');
 
 CREATE TRIGGER captain_session_processes_overview_queue_insert_after
-AFTER INSERT ON public.captain_session_processes
+AFTER INSERT ON captain_session_processes
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_session_processes_overview_queue_delete_after
-AFTER DELETE ON public.captain_session_processes
+AFTER DELETE ON captain_session_processes
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_session_processes_overview_queue_update_after
-AFTER UPDATE ON public.captain_session_processes
+AFTER UPDATE ON captain_session_processes
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_session_sources_overview_queue_insert_after
-AFTER INSERT ON public.captain_session_sources
+AFTER INSERT ON captain_session_sources
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_session_sources_overview_queue_delete_after
-AFTER DELETE ON public.captain_session_sources
+AFTER DELETE ON captain_session_sources
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_session_sources_overview_queue_update_after
-AFTER UPDATE ON public.captain_session_sources
+AFTER UPDATE ON captain_session_sources
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_sessions_overview_queue_insert_after
-AFTER INSERT ON public.captain_sessions
+AFTER INSERT ON captain_sessions
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue_sessions();
+EXECUTE FUNCTION captain_overview_queue_sessions();
 
 CREATE TRIGGER captain_sessions_overview_queue_delete_after
-AFTER DELETE ON public.captain_sessions
+AFTER DELETE ON captain_sessions
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue_sessions();
+EXECUTE FUNCTION captain_overview_queue_sessions();
 
 CREATE TRIGGER captain_sessions_overview_queue_update_after
-AFTER UPDATE ON public.captain_sessions
+AFTER UPDATE ON captain_sessions
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue_sessions();
+EXECUTE FUNCTION captain_overview_queue_sessions();
 
 CREATE TRIGGER captain_turn_requests_overview_queue_insert_after
-AFTER INSERT ON public.captain_turn_requests
+AFTER INSERT ON captain_turn_requests
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
 
 CREATE TRIGGER captain_turn_requests_overview_queue_delete_after
-AFTER DELETE ON public.captain_turn_requests
+AFTER DELETE ON captain_turn_requests
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
 
 CREATE TRIGGER captain_turn_requests_overview_queue_update_after
-AFTER UPDATE ON public.captain_turn_requests
+AFTER UPDATE ON captain_turn_requests
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id', 'prompt_run', 'CASE WHEN c.state = ''pending'' THEN c.prompt_run_id END');
 
 CREATE TRIGGER captain_turns_overview_queue_insert_after
-AFTER INSERT ON public.captain_turns
+AFTER INSERT ON captain_turns
 REFERENCING NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_turns_overview_queue_delete_after
-AFTER DELETE ON public.captain_turns
+AFTER DELETE ON captain_turns
 REFERENCING OLD TABLE AS old_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');
 
 CREATE TRIGGER captain_turns_overview_queue_update_after
-AFTER UPDATE ON public.captain_turns
+AFTER UPDATE ON captain_turns
 REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
 FOR EACH STATEMENT
-EXECUTE FUNCTION public.captain_overview_queue('session', 'c.session_id');
+EXECUTE FUNCTION captain_overview_queue('session', 'c.session_id');

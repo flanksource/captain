@@ -1,27 +1,27 @@
-CREATE OR REPLACE FUNCTION public.captain_session_overview_rebuild(ids uuid[] DEFAULT NULL)
+CREATE OR REPLACE FUNCTION captain_session_overview_rebuild(ids uuid[] DEFAULT NULL)
 RETURNS bigint
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   target uuid[];
   rebuilt bigint;
 BEGIN
   IF ids IS NULL THEN
-    target := ARRAY(SELECT s.id FROM public.captain_sessions s ORDER BY s.id);
+    target := ARRAY(SELECT s.id FROM captain_sessions s ORDER BY s.id);
   ELSE
     target := ARRAY(SELECT DISTINCT i FROM unnest(ids) i WHERE i IS NOT NULL ORDER BY i);
   END IF;
 
-  INSERT INTO public.captain_session_overview_rows (id)
-  SELECT s.id FROM public.captain_sessions s WHERE s.id = ANY (target) ORDER BY s.id
+  INSERT INTO captain_session_overview_rows (id)
+  SELECT s.id FROM captain_sessions s WHERE s.id = ANY (target) ORDER BY s.id
   ON CONFLICT (id) DO NOTHING;
 
-  PERFORM 1 FROM public.captain_session_overview_rows o
+  PERFORM 1 FROM captain_session_overview_rows o
   WHERE o.id = ANY (target) ORDER BY o.id FOR UPDATE;
 
-  UPDATE public.captain_session_overview_rows o
+  UPDATE captain_session_overview_rows o
      SET (id, provider_session_id, source, provider, host_id, parent_session_id, root_session_id,
           thread_id, path, history_file, source_kind, parser_version, project, cwd, title,
           initial_prompt, slug, agent_type, description, cli_version, lifecycle_status,
@@ -39,7 +39,7 @@ BEGIN
           reasoning_cost, cache_read_cost, cache_write_cost, claude_cli_cost_usd,
           claude_cli_cost_observed_at, parent_relation, source_path_present, execution_run_count)
        = ROW(x.*)
-    FROM public.captain_session_overview_compute x
+    FROM captain_session_overview_compute x
    WHERE x.id = o.id
      AND o.id = ANY (target)
      -- Filtering the view side too pushes the ids into the view's
@@ -52,4 +52,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_session_overview_rebuild(uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_session_overview_rebuild(uuid[]) FROM PUBLIC;

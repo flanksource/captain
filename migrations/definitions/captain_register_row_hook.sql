@@ -1,18 +1,18 @@
-CREATE OR REPLACE FUNCTION public.captain_register_row_hook(
+CREATE OR REPLACE FUNCTION captain_register_row_hook(
   p_target_table text,
   p_hook regprocedure,
   p_owner text
 )
 RETURNS void
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   hook pg_catalog.pg_proc%ROWTYPE;
 BEGIN
-  IF p_target_table IS NULL OR NOT p_target_table = ANY (public.captain_row_hook_tables()) THEN
+  IF p_target_table IS NULL OR NOT p_target_table = ANY (captain_row_hook_tables()) THEN
     RAISE EXCEPTION 'unsupported row hook table "%"; supported: %', p_target_table,
-      array_to_string(public.captain_row_hook_tables(), ', ')
+      array_to_string(captain_row_hook_tables(), ', ')
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF p_owner IS NULL OR btrim(p_owner) = '' THEN
@@ -35,10 +35,10 @@ BEGIN
       USING ERRCODE = 'datatype_mismatch';
   END IF;
 
-  INSERT INTO public.captain_row_hooks (target_table, hook_function, owner)
-  VALUES (p_target_table, public.captain_row_hook_name(p_hook), btrim(p_owner))
+  INSERT INTO captain_row_hooks (target_table, hook_function, owner)
+  VALUES (p_target_table, captain_row_hook_name(p_hook), btrim(p_owner))
   ON CONFLICT (target_table, hook_function) DO UPDATE SET owner = EXCLUDED.owner;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_register_row_hook(text, regprocedure, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_register_row_hook(text, regprocedure, text) FROM PUBLIC;

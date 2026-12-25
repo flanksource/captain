@@ -1,11 +1,11 @@
-CREATE OR REPLACE FUNCTION public.captain_sync_prompt_run_iteration()
+CREATE OR REPLACE FUNCTION captain_sync_prompt_run_iteration()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
-  UPDATE public.captain_prompt_runs
+  UPDATE captain_prompt_runs
      SET current_iteration = GREATEST(current_iteration, NEW.iteration)
    WHERE id = NEW.prompt_run_id
      AND current_iteration < NEW.iteration;
@@ -13,4 +13,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_sync_prompt_run_iteration() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_sync_prompt_run_iteration() FROM PUBLIC;

@@ -117,7 +117,7 @@ var _ = Describe("prompt run session lifecycle", Ordered, func() {
 			Scan(&securityDefiner, &publicExecute, &config)).To(Succeed())
 		Expect(securityDefiner).To(BeTrue())
 		Expect(publicExecute).To(BeFalse())
-		Expect(config).To(Equal("search_path=pg_catalog, public"))
+		Expect(config).To(Equal("search_path=pg_catalog, public, pg_temp"))
 	})
 
 	It("leaves both sessions alone while the run is pending", func(ctx SpecContext) {

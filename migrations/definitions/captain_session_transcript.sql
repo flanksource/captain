@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_transcript
+CREATE OR REPLACE VIEW captain_session_transcript
 WITH (security_barrier = true)
 AS
 SELECT
@@ -22,8 +22,8 @@ SELECT
   -- Appended after initial release: CREATE OR REPLACE VIEW only allows adding
   -- columns at the end, so later additions must stay below this line.
   m.source_line
-FROM public.captain_messages m
-LEFT JOIN public.captain_model_calls c ON c.id = m.model_call_id;
+FROM captain_messages m
+LEFT JOIN captain_model_calls c ON c.id = m.model_call_id;
 
-COMMENT ON VIEW public.captain_session_transcript IS
+COMMENT ON VIEW captain_session_transcript IS
   'Message rows for the SessionInspector transcript tab; order by sequence through PostgREST.';

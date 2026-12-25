@@ -1,7 +1,7 @@
-CREATE OR REPLACE FUNCTION public.captain_set_turn_request_state()
+CREATE OR REPLACE FUNCTION captain_set_turn_request_state()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
@@ -34,4 +34,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_set_turn_request_state() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_set_turn_request_state() FROM PUBLIC;

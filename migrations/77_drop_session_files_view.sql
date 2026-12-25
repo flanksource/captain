@@ -14,4 +14,4 @@
 -- only drops a view when a table diff would break it, so removing them would
 -- fail the migration on every existing database.
 
-DROP VIEW IF EXISTS public.captain_session_files;
+DROP VIEW IF EXISTS captain_session_files;

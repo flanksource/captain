@@ -1,7 +1,7 @@
-CREATE OR REPLACE FUNCTION public.captain_set_prompt_run_state()
+CREATE OR REPLACE FUNCTION captain_set_prompt_run_state()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   observed_at timestamptz := clock_timestamp();
@@ -46,4 +46,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_set_prompt_run_state() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_set_prompt_run_state() FROM PUBLIC;

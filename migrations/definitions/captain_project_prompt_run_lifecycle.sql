@@ -1,11 +1,11 @@
-CREATE OR REPLACE FUNCTION public.captain_project_prompt_run_lifecycle()
+CREATE OR REPLACE FUNCTION captain_project_prompt_run_lifecycle()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
-  lifecycle public.captain_session_lifecycle_status;
+  lifecycle captain_session_lifecycle_status;
   settled boolean;
   terminal boolean;
   target uuid;
@@ -16,7 +16,7 @@ BEGIN
     WHEN 'running', 'waiting' THEN
       lifecycle := 'running';
     ELSE
-      lifecycle := NEW.state::text::public.captain_session_lifecycle_status;
+      lifecycle := NEW.state::text::captain_session_lifecycle_status;
   END CASE;
   settled := lifecycle <> 'running';
   IF settled AND NEW.runtime ->> 'mode' = 'chat' THEN
@@ -28,13 +28,13 @@ BEGIN
     CONTINUE WHEN target IS NULL;
     CONTINUE WHEN EXISTS (
       SELECT 1
-        FROM public.captain_prompt_runs newer
+        FROM captain_prompt_runs newer
        WHERE (newer.session_id = target OR newer.execution_session_id = target)
          AND newer.state <> 'pending'
          AND (newer.created_at, newer.id) > (NEW.created_at, NEW.id)
     );
 
-    UPDATE public.captain_sessions s
+    UPDATE captain_sessions s
        SET lifecycle_status = lifecycle,
            activity_state = CASE WHEN settled THEN 'idle' ELSE s.activity_state END,
            state_reason = CASE WHEN terminal THEN NULLIF(btrim(NEW.error), '') END,
@@ -52,4 +52,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_project_prompt_run_lifecycle() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_project_prompt_run_lifecycle() FROM PUBLIC;

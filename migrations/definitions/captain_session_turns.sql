@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_turns
+CREATE OR REPLACE VIEW captain_session_turns
 WITH (security_barrier = true)
 AS
 SELECT
@@ -65,7 +65,7 @@ SELECT
   COALESCE(call_stats.reasoning_cost, 0::numeric) AS reasoning_cost,
   COALESCE(call_stats.cache_read_cost, 0::numeric) AS cache_read_cost,
   COALESCE(call_stats.cache_write_cost, 0::numeric) AS cache_write_cost
-FROM public.captain_turns t
+FROM captain_turns t
 LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS model_call_count,
@@ -91,12 +91,12 @@ LEFT JOIN LATERAL (
     COALESCE(sum(c.reasoning_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS reasoning_cost,
     COALESCE(sum(c.cache_read_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_read_cost,
     COALESCE(sum(c.cache_write_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_write_cost
-  FROM public.captain_model_calls c
+  FROM captain_model_calls c
   WHERE c.turn_id = t.id
 ) call_stats ON true
 LEFT JOIN LATERAL (
   SELECT c.model, c.provider, c.mode, c.effort, c.context_tokens, c.context_window_tokens
-  FROM public.captain_model_calls c
+  FROM captain_model_calls c
   WHERE c.turn_id = t.id
   ORDER BY COALESCE(c.ended_at, c.started_at, c.created_at) DESC, c.call_index DESC
   LIMIT 1
@@ -105,16 +105,16 @@ LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS message_count,
     array_agg(m.id ORDER BY m.sequence) AS message_ids
-  FROM public.captain_messages m
+  FROM captain_messages m
   WHERE m.turn_id = t.id
 ) message_stats ON true
 LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS event_count,
     array_agg(e.id ORDER BY COALESCE(e.occurred_at, e.recorded_at), e.id) AS event_ids
-  FROM public.captain_events e
+  FROM captain_events e
   WHERE e.turn_id = t.id
 ) event_stats ON true;
 
-COMMENT ON VIEW public.captain_session_turns IS
+COMMENT ON VIEW captain_session_turns IS
   'Per-turn usage, cost, context and message/event attribution for the SessionInspector turns tab.';

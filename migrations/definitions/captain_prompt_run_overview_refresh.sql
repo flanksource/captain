@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_prompt_run_overview_refresh(p_ids uuid[])
+CREATE OR REPLACE FUNCTION captain_prompt_run_overview_refresh(p_ids uuid[])
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   ids uuid[];
@@ -13,16 +13,16 @@ BEGIN
   END IF;
   -- The rows are NOT NULL throughout, so the row to lock is a computed one;
   -- the upsert below recomputes it under the lock.
-  INSERT INTO public.captain_prompt_run_overview_rows
-  SELECT * FROM public.captain_prompt_run_overview_rebuild(ARRAY(
+  INSERT INTO captain_prompt_run_overview_rows
+  SELECT * FROM captain_prompt_run_overview_rebuild(ARRAY(
     SELECT m.run_id FROM unnest(ids) AS m(run_id)
-    WHERE NOT EXISTS (SELECT 1 FROM public.captain_prompt_run_overview_rows o WHERE o.id = m.run_id)
+    WHERE NOT EXISTS (SELECT 1 FROM captain_prompt_run_overview_rows o WHERE o.id = m.run_id)
   )) ORDER BY id
   ON CONFLICT (id) DO NOTHING;
-  PERFORM 1 FROM public.captain_prompt_run_overview_rows o
+  PERFORM 1 FROM captain_prompt_run_overview_rows o
   WHERE o.id = ANY (ids) ORDER BY o.id FOR UPDATE;
-  INSERT INTO public.captain_prompt_run_overview_rows AS o
-  SELECT * FROM public.captain_prompt_run_overview_rebuild(ids) ORDER BY id
+  INSERT INTO captain_prompt_run_overview_rows AS o
+  SELECT * FROM captain_prompt_run_overview_rebuild(ids) ORDER BY id
   ON CONFLICT (id) DO UPDATE SET (
     session_id, root_session_id, batch_id, parent_run_id, input_plan_id,
     input_plan_revision_id, origin, spec_profile, admission_key, rendered_spec,
@@ -60,4 +60,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_refresh(uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_prompt_run_overview_refresh(uuid[]) FROM PUBLIC;

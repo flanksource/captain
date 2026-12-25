@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_plans
+CREATE OR REPLACE VIEW captain_session_plans
 WITH (security_barrier = true)
 AS
 SELECT
@@ -34,16 +34,16 @@ SELECT
   COALESCE(approved_revision.revision, latest_revision.revision) AS current_revision,
   COALESCE(approved_revision.plan_markdown, latest_revision.plan_markdown) AS plan_markdown,
   COALESCE(approved_revision.content_hash, latest_revision.content_hash) AS content_hash
-FROM public.captain_plans p
+FROM captain_plans p
 LEFT JOIN LATERAL (
   SELECT r.*
-  FROM public.captain_plan_revisions r
+  FROM captain_plan_revisions r
   WHERE r.plan_id = p.id
   ORDER BY r.revision DESC, r.created_at DESC, r.id DESC
   LIMIT 1
 ) latest_revision ON true
-LEFT JOIN public.captain_plan_revisions approved_revision
+LEFT JOIN captain_plan_revisions approved_revision
   ON approved_revision.id = p.approved_revision_id;
 
-COMMENT ON VIEW public.captain_session_plans IS
+COMMENT ON VIEW captain_session_plans IS
   'Plan rows with latest and approved immutable revisions for the SessionInspector plan tab.';

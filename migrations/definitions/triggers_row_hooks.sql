@@ -25,17 +25,17 @@
 -- backfilled row must still be exact -- the same rule captain_row_change follows.
 
 CREATE TRIGGER captain_prompt_run_iterations_row_hooks_after
-AFTER INSERT OR DELETE OR UPDATE ON public.captain_prompt_run_iterations
-FOR EACH ROW EXECUTE FUNCTION public.captain_dispatch_row_hooks();
+AFTER INSERT OR DELETE OR UPDATE ON captain_prompt_run_iterations
+FOR EACH ROW EXECUTE FUNCTION captain_dispatch_row_hooks();
 
 CREATE TRIGGER captain_prompt_runs_row_hooks_after
-AFTER INSERT OR DELETE OR UPDATE ON public.captain_prompt_runs
-FOR EACH ROW EXECUTE FUNCTION public.captain_dispatch_row_hooks();
+AFTER INSERT OR DELETE OR UPDATE ON captain_prompt_runs
+FOR EACH ROW EXECUTE FUNCTION captain_dispatch_row_hooks();
 
 CREATE TRIGGER captain_sessions_row_hooks_after
-AFTER INSERT OR DELETE OR UPDATE ON public.captain_sessions
-FOR EACH ROW EXECUTE FUNCTION public.captain_dispatch_row_hooks();
+AFTER INSERT OR DELETE OR UPDATE ON captain_sessions
+FOR EACH ROW EXECUTE FUNCTION captain_dispatch_row_hooks();
 
 CREATE TRIGGER captain_turn_requests_row_hooks_after
-AFTER INSERT OR DELETE OR UPDATE ON public.captain_turn_requests
-FOR EACH ROW EXECUTE FUNCTION public.captain_dispatch_row_hooks();
+AFTER INSERT OR DELETE OR UPDATE ON captain_turn_requests
+FOR EACH ROW EXECUTE FUNCTION captain_dispatch_row_hooks();

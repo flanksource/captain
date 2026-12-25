@@ -1,8 +1,11 @@
-CREATE OR REPLACE FUNCTION public.captain_prompt_run_overview_rebuild(ids uuid[] DEFAULT NULL)
-RETURNS SETOF public.captain_prompt_run_overview_rows
-LANGUAGE sql
+CREATE OR REPLACE FUNCTION captain_prompt_run_overview_rebuild(ids uuid[] DEFAULT NULL)
+RETURNS SETOF captain_prompt_run_overview_rows
+LANGUAGE plpgsql
 STABLE
+SET search_path FROM CURRENT
 AS $$
+BEGIN
+RETURN QUERY
 SELECT
   r.id,
   r.session_id,
@@ -73,21 +76,21 @@ SELECT
   COALESCE(r.rendered_spec #>> '{permissions,mode}' = 'plan', false),
   (
     SELECT count(*)
-    FROM public.captain_turn_requests request
+    FROM captain_turn_requests request
     WHERE request.prompt_run_id = r.id AND request.state = 'pending'
   )
-FROM public.captain_prompt_runs r
+FROM captain_prompt_runs r
 LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS iteration_count,
     count(*) FILTER (WHERE i.state = 'succeeded')::bigint AS succeeded_iteration_count,
     count(*) FILTER (WHERE i.state = 'failed')::bigint AS failed_iteration_count
-  FROM public.captain_prompt_run_iterations i
+  FROM captain_prompt_run_iterations i
   WHERE i.prompt_run_id = r.id
 ) iteration_stats ON true
 LEFT JOIN LATERAL (
   SELECT i.*
-  FROM public.captain_prompt_run_iterations i
+  FROM captain_prompt_run_iterations i
   WHERE i.prompt_run_id = r.id
   ORDER BY i.iteration DESC, i.created_at DESC, i.id DESC
   LIMIT 1
@@ -117,7 +120,7 @@ LEFT JOIN LATERAL (
     COALESCE(sum(c.reasoning_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS reasoning_cost,
     COALESCE(sum(c.cache_read_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_read_cost,
     COALESCE(sum(c.cache_write_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_write_cost
-  FROM public.captain_model_calls c
+  FROM captain_model_calls c
   WHERE c.prompt_run_id = r.id
 ) call_stats ON true
 LEFT JOIN LATERAL (
@@ -126,17 +129,18 @@ LEFT JOIN LATERAL (
     (array_agg(p.id ORDER BY p.created_at DESC, p.id DESC))[1] AS latest_plan_id,
     (array_agg(p.approval_state ORDER BY p.created_at DESC, p.id DESC))[1] AS latest_plan_approval_state,
     (array_agg(pr.revision ORDER BY p.created_at DESC, p.id DESC))[1] AS latest_plan_revision
-  FROM public.captain_plans p
+  FROM captain_plans p
   LEFT JOIN LATERAL (
     SELECT revision.revision
-    FROM public.captain_plan_revisions revision
+    FROM captain_plan_revisions revision
     WHERE revision.plan_id = p.id
     ORDER BY revision.revision DESC, revision.created_at DESC, revision.id DESC
     LIMIT 1
   ) pr ON true
   WHERE p.source_prompt_run_id = r.id
 ) plan_stats ON true
-WHERE r.id = ANY(COALESCE(ids, ARRAY(SELECT run.id FROM public.captain_prompt_runs run)))
+WHERE r.id = ANY(COALESCE(ids, ARRAY(SELECT run.id FROM captain_prompt_runs run)));
+END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_prompt_run_overview_rebuild(uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_prompt_run_overview_rebuild(uuid[]) FROM PUBLIC;

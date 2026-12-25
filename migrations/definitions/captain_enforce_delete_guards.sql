@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_enforce_delete_guards()
+CREATE OR REPLACE FUNCTION captain_enforce_delete_guards()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   guard record;
@@ -10,7 +10,7 @@ DECLARE
 BEGIN
   FOR guard IN
     SELECT g.host_table, g.host_column, g.owner
-      FROM public.captain_delete_guards g
+      FROM captain_delete_guards g
      WHERE g.target_table = TG_TABLE_NAME
      ORDER BY g.host_table, g.host_column
   LOOP
@@ -32,4 +32,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_enforce_delete_guards() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_enforce_delete_guards() FROM PUBLIC;

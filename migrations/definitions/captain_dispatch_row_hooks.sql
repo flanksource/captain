@@ -1,14 +1,14 @@
-CREATE OR REPLACE FUNCTION public.captain_dispatch_row_hooks()
+CREATE OR REPLACE FUNCTION captain_dispatch_row_hooks()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   old_identity uuid[];
   new_identity uuid[];
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.captain_row_hooks WHERE target_table = TG_TABLE_NAME) THEN
+  IF NOT EXISTS (SELECT 1 FROM captain_row_hooks WHERE target_table = TG_TABLE_NAME) THEN
     RETURN NULL;
   END IF;
   CASE TG_TABLE_NAME
@@ -26,13 +26,13 @@ BEGIN
       IF TG_OP <> 'DELETE' THEN new_identity := ARRAY[NEW.id, NULL, NULL, NEW.prompt_run_id]; END IF;
   END CASE;
   IF old_identity IS NOT NULL THEN
-    PERFORM public.captain_call_row_hooks(TG_TABLE_NAME, TG_OP, old_identity);
+    PERFORM captain_call_row_hooks(TG_TABLE_NAME, TG_OP, old_identity);
   END IF;
   IF new_identity IS NOT NULL AND new_identity IS DISTINCT FROM old_identity THEN
-    PERFORM public.captain_call_row_hooks(TG_TABLE_NAME, TG_OP, new_identity);
+    PERFORM captain_call_row_hooks(TG_TABLE_NAME, TG_OP, new_identity);
   END IF;
   RETURN NULL;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_dispatch_row_hooks() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_dispatch_row_hooks() FROM PUBLIC;

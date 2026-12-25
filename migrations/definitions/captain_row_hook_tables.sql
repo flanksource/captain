@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.captain_row_hook_tables()
+CREATE OR REPLACE FUNCTION captain_row_hook_tables()
 RETURNS text[]
 LANGUAGE sql
 IMMUTABLE

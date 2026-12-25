@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_touch_session_activity()
+CREATE OR REPLACE FUNCTION captain_touch_session_activity()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   session_id_value uuid;
@@ -25,13 +25,13 @@ BEGIN
     WHEN 'captain_prompt_run_iterations' THEN
       SELECT r.session_id
         INTO session_id_value
-        FROM public.captain_prompt_runs r
+        FROM captain_prompt_runs r
        WHERE r.id = NEW.prompt_run_id;
       agent_activity_at := NEW.started_at;
     WHEN 'captain_model_calls' THEN
       SELECT t.session_id
         INTO session_id_value
-        FROM public.captain_turns t
+        FROM captain_turns t
        WHERE t.id = NEW.turn_id;
       agent_activity_at := NEW.started_at;
     WHEN 'captain_messages' THEN
@@ -73,7 +73,7 @@ BEGIN
     'captain_prompt_run_iterations',
     'captain_artifacts'
   ) THEN
-    UPDATE public.captain_sessions
+    UPDATE captain_sessions
        SET last_activity_at = GREATEST(last_activity_at, agent_activity_at)
      WHERE id = session_id_value
        AND (last_activity_at IS NULL OR last_activity_at < agent_activity_at);
@@ -83,4 +83,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_touch_session_activity() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_touch_session_activity() FROM PUBLIC;

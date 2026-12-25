@@ -1,14 +1,14 @@
-CREATE OR REPLACE FUNCTION public.captain_call_row_hooks(p_table text, p_op text, p_identity uuid[])
+CREATE OR REPLACE FUNCTION captain_call_row_hooks(p_table text, p_op text, p_identity uuid[])
 RETURNS void
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   hook record;
 BEGIN
   FOR hook IN
     SELECT h.hook_function, h.owner, format('%I.%I', n.nspname, p.proname) AS callee
-      FROM public.captain_row_hooks h
+      FROM captain_row_hooks h
       LEFT JOIN pg_catalog.pg_proc p ON p.oid = to_regprocedure(h.hook_function)
       LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
      WHERE h.target_table = p_table
@@ -25,4 +25,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_call_row_hooks(text, text, uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_call_row_hooks(text, text, uuid[]) FROM PUBLIC;

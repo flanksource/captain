@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_agents
+CREATE OR REPLACE VIEW captain_session_agents
 WITH (security_barrier = true)
 AS
 SELECT
@@ -31,10 +31,10 @@ SELECT
     + COALESCE(call_stats.cache_write_tokens, 0) AS total_tokens,
   COALESCE(call_stats.cost_usd, 0::numeric) AS cost_usd,
   s.parent_relation
-FROM public.captain_sessions s
+FROM captain_sessions s
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS child_count
-  FROM public.captain_sessions child
+  FROM captain_sessions child
   WHERE child.parent_session_id = s.id
     AND child.parent_relation = 'agent'
 ) child_stats ON true
@@ -55,10 +55,10 @@ LEFT JOIN LATERAL (
           + c.cache_write_cost
       END
     ) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cost_usd
-  FROM public.captain_turns t
-  JOIN public.captain_model_calls c ON c.turn_id = t.id
+  FROM captain_turns t
+  JOIN captain_model_calls c ON c.turn_id = t.id
   WHERE t.session_id = s.id
 ) call_stats ON true;
 
-COMMENT ON VIEW public.captain_session_agents IS
+COMMENT ON VIEW captain_session_agents IS
   'Session hierarchy rows with usage and cost for the SessionInspector agents tab.';

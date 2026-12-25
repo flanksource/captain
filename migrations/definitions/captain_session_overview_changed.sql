@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.captain_session_overview_changed(op text)
+CREATE OR REPLACE FUNCTION captain_session_overview_changed(op text)
 RETURNS text
 LANGUAGE plpgsql
 IMMUTABLE
@@ -18,4 +18,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_session_overview_changed(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_session_overview_changed(text) FROM PUBLIC;

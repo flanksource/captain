@@ -1,7 +1,7 @@
-CREATE OR REPLACE FUNCTION public.captain_session_overview_rows_search_text()
+CREATE OR REPLACE FUNCTION captain_session_overview_rows_search_text()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
   NEW.search_text := concat_ws(' ', NEW.id::text, NEW.provider_session_id, NEW.source, NEW.provider,
@@ -12,4 +12,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_session_overview_rows_search_text() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_session_overview_rows_search_text() FROM PUBLIC;

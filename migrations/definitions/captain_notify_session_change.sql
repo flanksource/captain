@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_notify_session_change()
+CREATE OR REPLACE FUNCTION captain_notify_session_change()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
   IF current_setting('captain.suppress_session_change', true) = 'on' THEN
@@ -17,4 +17,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_notify_session_change() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_notify_session_change() FROM PUBLIC;

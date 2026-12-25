@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.captain_notify_row_identity(
+CREATE OR REPLACE FUNCTION captain_notify_row_identity(
   p_table text,
   p_op text,
   p_id uuid,
@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.captain_notify_row_identity(
 RETURNS void
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
   SELECT pg_notify('captain_row_change', jsonb_strip_nulls(jsonb_build_object(
     'table', p_table,
@@ -21,4 +21,4 @@ AS $$
   ))::text);
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_notify_row_identity(text, text, uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_notify_row_identity(text, text, uuid, uuid, uuid, uuid) FROM PUBLIC;

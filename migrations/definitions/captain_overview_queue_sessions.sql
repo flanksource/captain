@@ -1,21 +1,21 @@
-CREATE OR REPLACE FUNCTION public.captain_overview_queue_sessions()
+CREATE OR REPLACE FUNCTION captain_overview_queue_sessions()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
   CASE TG_OP
     WHEN 'INSERT' THEN
-      PERFORM public.captain_overview_enqueue('session', ARRAY(SELECT n.id FROM new_rows n)
-        || public.captain_session_overview_lineage(
+      PERFORM captain_overview_enqueue('session', ARRAY(SELECT n.id FROM new_rows n)
+        || captain_session_overview_lineage(
           ARRAY(SELECT unnest(ARRAY[n.parent_session_id, n.root_session_id]) FROM new_rows n)));
     WHEN 'DELETE' THEN
-      PERFORM public.captain_overview_enqueue('session', public.captain_session_overview_lineage(
+      PERFORM captain_overview_enqueue('session', captain_session_overview_lineage(
         ARRAY(SELECT unnest(ARRAY[o.parent_session_id, o.root_session_id]) FROM old_rows o)));
     ELSE
-      PERFORM public.captain_overview_enqueue('session', ARRAY(SELECT n.id FROM new_rows n)
-        || public.captain_session_overview_lineage(ARRAY(
+      PERFORM captain_overview_enqueue('session', ARRAY(SELECT n.id FROM new_rows n)
+        || captain_session_overview_lineage(ARRAY(
           SELECT unnest(ARRAY[n.parent_session_id, n.root_session_id, o.parent_session_id, o.root_session_id])
           FROM new_rows n
           JOIN old_rows o ON o.id = n.id
@@ -26,4 +26,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_overview_queue_sessions() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_overview_queue_sessions() FROM PUBLIC;

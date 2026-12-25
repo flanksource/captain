@@ -1,11 +1,11 @@
-CREATE OR REPLACE FUNCTION public.captain_overview_queue()
+CREATE OR REPLACE FUNCTION captain_overview_queue()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
-  changed text := public.captain_session_overview_changed(TG_OP);
+  changed text := captain_session_overview_changed(TG_OP);
   branches text[] := '{}';
 BEGIN
   IF TG_NARGS = 0 OR TG_NARGS % 2 <> 0 THEN
@@ -17,7 +17,7 @@ BEGIN
       TG_ARGV[i], TG_ARGV[i + 1], changed);
   END LOOP;
   EXECUTE format(
-    'INSERT INTO public.captain_overview_pending (txid, kind, id)
+    'INSERT INTO captain_overview_pending (txid, kind, id)
      SELECT DISTINCT pg_current_xact_id(), q.kind, q.id FROM (%s) q
      WHERE q.id IS NOT NULL
      ON CONFLICT DO NOTHING',
@@ -26,4 +26,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_overview_queue() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_overview_queue() FROM PUBLIC;

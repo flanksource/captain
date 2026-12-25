@@ -12,7 +12,7 @@ BEGIN
   WHERE e.extname = 'pg_trgm';
   IF FOUND THEN
     EXECUTE format('CREATE INDEX IF NOT EXISTS captain_session_overview_rows_search_idx
-      ON public.captain_session_overview_rows USING gin (search_text %I.gin_trgm_ops)', trgm_schema);
+      ON captain_session_overview_rows USING gin (search_text %I.gin_trgm_ops)', trgm_schema);
   END IF;
 END;
 $$;
@@ -33,24 +33,24 @@ BEGIN
     'captain_artifacts']
   LOOP
     FOREACH event IN ARRAY ARRAY['insert', 'update', 'delete'] LOOP
-      EXECUTE format('DROP TRIGGER IF EXISTS %I ON public.%I',
+      EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I',
         source_table || '_session_overview_' || event || '_after', source_table);
     END LOOP;
   END LOOP;
 END;
 $$;
 
-DROP FUNCTION IF EXISTS public.captain_session_overview_sessions_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_selections_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_turns_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_model_calls_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_messages_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_events_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_prompt_runs_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_plans_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_turn_requests_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_artifacts_sync();
-DROP FUNCTION IF EXISTS public.captain_session_overview_refresh_selections(uuid[]);
-DROP FUNCTION IF EXISTS public.captain_session_overview_add(jsonb);
-DROP FUNCTION IF EXISTS public.captain_session_overview_sum_deltas(jsonb);
-DROP FUNCTION IF EXISTS public.captain_session_overview_claim(uuid[]);
+DROP FUNCTION IF EXISTS captain_session_overview_sessions_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_selections_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_turns_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_model_calls_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_messages_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_events_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_prompt_runs_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_plans_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_turn_requests_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_artifacts_sync();
+DROP FUNCTION IF EXISTS captain_session_overview_refresh_selections(uuid[]);
+DROP FUNCTION IF EXISTS captain_session_overview_add(jsonb);
+DROP FUNCTION IF EXISTS captain_session_overview_sum_deltas(jsonb);
+DROP FUNCTION IF EXISTS captain_session_overview_claim(uuid[]);

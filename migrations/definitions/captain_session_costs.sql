@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_costs
+CREATE OR REPLACE VIEW captain_session_costs
 WITH (security_barrier = true)
 AS
 SELECT
@@ -52,8 +52,8 @@ SELECT
   max(c.ended_at) AS last_call_at,
   -- Appended last: CREATE OR REPLACE VIEW can only add columns at the end.
   sum(c.provider_cost_usd) AS provider_cost_usd
-FROM public.captain_turns t
-JOIN public.captain_model_calls c ON c.turn_id = t.id
+FROM captain_turns t
+JOIN captain_model_calls c ON c.turn_id = t.id
 GROUP BY
   t.session_id,
   c.model,
@@ -62,5 +62,5 @@ GROUP BY
   c.effort,
   upper(c.currency);
 
-COMMENT ON VIEW public.captain_session_costs IS
+COMMENT ON VIEW captain_session_costs IS
   'Per-session model/provider/mode/effort token and cost totals for the SessionInspector costs tab.';

@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_prompt_run_overview
+CREATE OR REPLACE VIEW captain_prompt_run_overview
 WITH (security_barrier = true)
 AS
 SELECT
@@ -66,7 +66,7 @@ SELECT
   o.cache_read_cost,
   o.cache_write_cost,
   o.workspace
-FROM public.captain_prompt_run_overview_rows o;
+FROM captain_prompt_run_overview_rows o;
 
-COMMENT ON VIEW public.captain_prompt_run_overview IS
+COMMENT ON VIEW captain_prompt_run_overview IS
   'Prompt-run control-plane state with iteration, plan, usage, provider-reported/list-price cost, and verification summaries, and the finished run''s workspace record, read from the trigger-maintained captain_prompt_run_overview_rows.';

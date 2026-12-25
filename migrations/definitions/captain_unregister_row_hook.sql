@@ -1,12 +1,12 @@
-CREATE OR REPLACE FUNCTION public.captain_unregister_row_hook(p_target_table text, p_hook text)
+CREATE OR REPLACE FUNCTION captain_unregister_row_hook(p_target_table text, p_hook text)
 RETURNS void
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
-  hook_name text := COALESCE(public.captain_row_hook_name(to_regprocedure(p_hook)), p_hook);
+  hook_name text := COALESCE(captain_row_hook_name(to_regprocedure(p_hook)), p_hook);
 BEGIN
-  DELETE FROM public.captain_row_hooks
+  DELETE FROM captain_row_hooks
    WHERE target_table = p_target_table
      AND hook_function = hook_name;
   IF NOT FOUND THEN
@@ -16,4 +16,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_unregister_row_hook(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_unregister_row_hook(text, text) FROM PUBLIC;

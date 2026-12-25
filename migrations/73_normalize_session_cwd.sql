@@ -16,7 +16,7 @@
 -- Root is deliberately left alone: rtrim('/', '/') is the empty string, which
 -- would erase the directory rather than normalize it. Rows already holding the
 -- empty string are equally untouched -- there is nothing to normalize.
-UPDATE public.captain_sessions
+UPDATE captain_sessions
 SET cwd = rtrim(btrim(cwd), '/')
 WHERE cwd IS NOT NULL
   AND cwd <> rtrim(btrim(cwd), '/')

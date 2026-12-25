@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_approvals
+CREATE OR REPLACE VIEW captain_session_approvals
 WITH (security_barrier = true)
 AS
 SELECT
@@ -21,8 +21,8 @@ SELECT
   r.expires_at,
   r.created_at,
   r.resolved_at
-FROM public.captain_turn_requests r
+FROM captain_turn_requests r
 WHERE r.kind IN ('tool_approval', 'plan_exit_approval');
 
-COMMENT ON VIEW public.captain_session_approvals IS
+COMMENT ON VIEW captain_session_approvals IS
   'Tool and plan-exit approval rows for the SessionInspector approvals tab.';

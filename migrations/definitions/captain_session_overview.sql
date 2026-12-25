@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_overview
+CREATE OR REPLACE VIEW captain_session_overview
 WITH (security_barrier = true)
 AS
 SELECT
@@ -24,7 +24,7 @@ SELECT
   o.execution_mode, o.provider_cost_usd, o.input_cost, o.output_cost, o.reasoning_cost,
   o.cache_read_cost, o.cache_write_cost, o.claude_cli_cost_usd, o.claude_cli_cost_observed_at,
   o.parent_relation
-FROM public.captain_session_overview_rows o;
+FROM captain_session_overview_rows o;
 
-COMMENT ON VIEW public.captain_session_overview IS
+COMMENT ON VIEW captain_session_overview IS
   'One row per session for PostgREST list, metadata, health, live-process, usage and cost surfaces.';

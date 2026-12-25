@@ -1,7 +1,7 @@
-CREATE OR REPLACE FUNCTION public.captain_set_plan_state()
+CREATE OR REPLACE FUNCTION captain_set_plan_state()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -21,4 +21,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_set_plan_state() FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_set_plan_state() FROM PUBLIC;

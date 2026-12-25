@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_row_hook_name(p_hook regprocedure)
+CREATE OR REPLACE FUNCTION captain_row_hook_name(p_hook regprocedure)
 RETURNS text
 LANGUAGE sql
 STABLE
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
   SELECT format('%I.%I(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes))
     FROM pg_catalog.pg_proc p

@@ -34,7 +34,7 @@ DO $$
 DECLARE
   ref record;
 BEGIN
-  IF to_regclass('public.captain_sessions') IS NULL THEN
+  IF to_regclass('captain_sessions') IS NULL THEN
     RETURN;
   END IF;
 

@@ -24,6 +24,7 @@ import (
 
 const Scope = "captain"
 const DefaultSchema = "public"
+const definitionsDir = "definitions"
 
 const (
 	// captainMigrationLockNamespace and captainMigrationLockKey are stable,
@@ -78,10 +79,14 @@ var defaultApplyDependencies = applyDependencies{
 		if err != nil {
 			return err
 		}
-		return commonsmigrate.Apply(ctx, request.Connection, bundle.FS,
+		connection, err := ScopedConnection(ctx, request)
+		if err != nil {
+			return err
+		}
+		return commonsmigrate.Apply(ctx, connection, bundle.FS,
 			commonsmigrate.WithName(Scope),
 			commonsmigrate.WithSchema(request.Schema),
-			migrate.WithDefinitions("definitions"),
+			migrate.WithDefinitions(definitionsDir),
 			commonsmigrate.WithExclude(append(bundle.Exclude, standaloneExclusions()...)...),
 		)
 	},
@@ -128,6 +133,35 @@ func apply(ctx context.Context, request ApplyRequest, deps applyDependencies) (r
 		return fmt.Errorf("verify Captain database: %w", err)
 	}
 	return nil
+}
+
+// ScopedConnection returns request.Connection such that unqualified names resolve
+// in request.Schema and nowhere else, as Captain's migrations need. A connection
+// that already does so is returned unchanged, so poolers that reject a
+// search_path startup parameter keep working with the default schema.
+func ScopedConnection(ctx context.Context, request ApplyRequest) (_ string, resultErr error) {
+	if err := commonsmigrate.ValidateSchemaName(request.Schema); err != nil {
+		return "", fmt.Errorf("captain migration schema: %w", err)
+	}
+	if request.Schema != DefaultSchema {
+		return commonsmigrate.ConnectionForSchema(request.Connection, request.Schema)
+	}
+	db, err := commonsdb.NewDB(request.Connection)
+	if err != nil {
+		return "", fmt.Errorf("open search path database: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, db.Close()) }()
+	var scoped bool
+	if err := db.QueryRowContext(ctx, `SELECT current_schemas(false) = ARRAY[$1::name]`, request.Schema).Scan(&scoped); err != nil {
+		return "", fmt.Errorf("read migration search path: %w", err)
+	}
+	if scoped {
+		return request.Connection, nil
+	}
+	if !strings.Contains(request.Connection, "://") {
+		return request.Connection + " search_path=" + request.Schema, nil
+	}
+	return commonsmigrate.ConnectionForSchema(request.Connection, request.Schema)
 }
 
 // VerifyToolApprovalIdentity checks the live approval constraint after migration.

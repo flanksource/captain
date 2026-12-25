@@ -1,8 +1,8 @@
-CREATE OR REPLACE FUNCTION public.captain_session_overview_ensure(batch_limit integer DEFAULT NULL)
+CREATE OR REPLACE FUNCTION captain_session_overview_ensure(batch_limit integer DEFAULT NULL)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path FROM CURRENT
 AS $$
 DECLARE
   missing uuid[];
@@ -12,17 +12,17 @@ BEGIN
   END IF;
   missing := ARRAY(
     SELECT s.id
-    FROM public.captain_sessions s
-    WHERE NOT EXISTS (SELECT 1 FROM public.captain_session_overview_rows o WHERE o.id = s.id)
+    FROM captain_sessions s
+    WHERE NOT EXISTS (SELECT 1 FROM captain_session_overview_rows o WHERE o.id = s.id)
     ORDER BY COALESCE(s.last_activity_at, s.started_at, s.created_at) DESC, s.id DESC
     LIMIT batch_limit
   );
   IF cardinality(missing) = 0 THEN
     RETURN false;
   END IF;
-  PERFORM public.captain_session_overview_rebuild(missing);
+  PERFORM captain_session_overview_rebuild(missing);
   RETURN true;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.captain_session_overview_ensure(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION captain_session_overview_ensure(integer) FROM PUBLIC;

@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION public.captain_message_tool_call_count(parts jsonb)
+CREATE OR REPLACE FUNCTION captain_message_tool_call_count(parts jsonb)
 RETURNS bigint
 LANGUAGE sql
 IMMUTABLE

@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW public.captain_session_overview_compute AS
+CREATE OR REPLACE VIEW captain_session_overview_compute AS
 SELECT
   s.id,
   s.provider_session_id,
@@ -94,18 +94,18 @@ SELECT
   -- Not part of the view: the session list's inactive-empty filter.
   sel.source_path_present,
   COALESCE(execution_stats.execution_run_count, 0) AS execution_run_count
-FROM public.captain_sessions s
-JOIN public.captain_session_overview_selections sel ON sel.id = s.id
+FROM captain_sessions s
+JOIN captain_session_overview_selections sel ON sel.id = s.id
 LEFT JOIN LATERAL (
   SELECT
     count(*)::bigint AS message_count,
-    COALESCE(sum(public.captain_message_tool_call_count(m.parts)), 0)::bigint AS tool_call_count
-  FROM public.captain_messages m
+    COALESCE(sum(captain_message_tool_call_count(m.parts)), 0)::bigint AS tool_call_count
+  FROM captain_messages m
   WHERE m.session_id = s.id
 ) message_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS event_count
-  FROM public.captain_events e
+  FROM captain_events e
   WHERE e.session_id = s.id
 ) event_stats ON true
 LEFT JOIN LATERAL (
@@ -129,23 +129,23 @@ LEFT JOIN LATERAL (
     COALESCE(sum(c.reasoning_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS reasoning_cost,
     COALESCE(sum(c.cache_read_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_read_cost,
     COALESCE(sum(c.cache_write_cost) FILTER (WHERE upper(c.currency) = 'USD'), 0::numeric) AS cache_write_cost
-  FROM public.captain_turns t
-  LEFT JOIN public.captain_model_calls c ON c.turn_id = t.id
+  FROM captain_turns t
+  LEFT JOIN captain_model_calls c ON c.turn_id = t.id
   WHERE t.session_id = s.id
 ) call_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS prompt_run_count
-  FROM public.captain_prompt_runs r
+  FROM captain_prompt_runs r
   WHERE r.session_id = s.id
 ) prompt_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS execution_run_count
-  FROM public.captain_prompt_runs r
+  FROM captain_prompt_runs r
   WHERE r.execution_session_id = s.id
 ) execution_stats ON true
 LEFT JOIN LATERAL (
   SELECT count(*)::bigint AS plan_count
-  FROM public.captain_plans p
+  FROM captain_plans p
   WHERE p.source_session_id = s.id
 ) plan_stats ON true
 LEFT JOIN LATERAL (
@@ -153,17 +153,17 @@ LEFT JOIN LATERAL (
     count(*) FILTER (WHERE r.state = 'pending')::bigint AS pending_request_count,
     count(*) FILTER (WHERE r.state IN ('approved', 'answered'))::bigint AS approved_request_count,
     count(*) FILTER (WHERE r.state = 'denied')::bigint AS denied_request_count
-  FROM public.captain_turn_requests r
+  FROM captain_turn_requests r
   WHERE r.session_id = s.id AND r.kind <> 'prompt'
 ) request_stats ON true
 LEFT JOIN LATERAL (
   SELECT
     count(*) FILTER (WHERE a.kind = 'file.read')::bigint AS file_read_count,
     count(*) FILTER (WHERE a.kind IN ('file.write', 'file.edit', 'file.delete'))::bigint AS file_written_count
-  FROM public.captain_artifacts a
+  FROM captain_artifacts a
   WHERE a.session_id = s.id
     AND a.kind LIKE 'file.%'
 ) file_stats ON true;
 
-COMMENT ON VIEW public.captain_session_overview_compute IS
+COMMENT ON VIEW captain_session_overview_compute IS
   'Authoritative aggregate definition of captain_session_overview_rows; read only by rebuilds and tests.';
