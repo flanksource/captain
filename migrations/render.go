@@ -113,7 +113,7 @@ func definitionTarget(words []string) int {
 		}
 		return ""
 	}
-	kind := -1
+	var kind int
 	switch at(0) {
 	case "create":
 		kind = 1
