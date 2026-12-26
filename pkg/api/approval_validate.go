@@ -53,6 +53,9 @@ func grantWithin(grant, requested NativeSandboxPolicy) error {
 	if grant.Required != nil || grant.Commands != nil || grant.Credentials != nil || grant.Platform != nil {
 		return fmt.Errorf("a permissions grant may only carry filesystem and network, not commands, credentials, platform or required")
 	}
+	if grant.hasListMarkers() {
+		return fmt.Errorf("a permissions grant answers one request, so its lists take no $patch or $within")
+	}
 	if fs := grant.Filesystem; fs != nil {
 		if fs.Access != "" || len(fs.DeniedReadRoots) > 0 || len(fs.DeniedWriteRoots) > 0 || fs.IncludeSystemTemp != nil {
 			return fmt.Errorf("a filesystem grant may only list writableRoots and readableRoots")

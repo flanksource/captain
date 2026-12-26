@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/pb33f/ordered-map/v2"
@@ -44,15 +46,17 @@ type NativeSandboxPolicy struct {
 }
 
 type SandboxFilesystemPolicy struct {
-	Access            SandboxFilesystemAccess `json:"access,omitempty" yaml:"access,omitempty"`
-	WritableRoots     []string                `json:"writableRoots,omitempty" yaml:"writableRoots,omitempty"`
-	ReadableRoots     []string                `json:"readableRoots,omitempty" yaml:"readableRoots,omitempty"`
-	DeniedReadRoots   []string                `json:"deniedReadRoots,omitempty" yaml:"deniedReadRoots,omitempty"`
-	DeniedWriteRoots  []string                `json:"deniedWriteRoots,omitempty" yaml:"deniedWriteRoots,omitempty"`
-	IncludeSystemTemp *bool                   `json:"includeSystemTemp,omitempty" yaml:"includeSystemTemp,omitempty"`
+	SandboxListMarkers `yaml:",inline"`
+	Access             SandboxFilesystemAccess `json:"access,omitempty" yaml:"access,omitempty"`
+	WritableRoots      []string                `json:"writableRoots,omitempty" yaml:"writableRoots,omitempty"`
+	ReadableRoots      []string                `json:"readableRoots,omitempty" yaml:"readableRoots,omitempty"`
+	DeniedReadRoots    []string                `json:"deniedReadRoots,omitempty" yaml:"deniedReadRoots,omitempty"`
+	DeniedWriteRoots   []string                `json:"deniedWriteRoots,omitempty" yaml:"deniedWriteRoots,omitempty"`
+	IncludeSystemTemp  *bool                   `json:"includeSystemTemp,omitempty" yaml:"includeSystemTemp,omitempty"`
 }
 
 type SandboxNetworkPolicy struct {
+	SandboxListMarkers  `yaml:",inline"`
 	Access              SandboxNetworkAccess `json:"access,omitempty" yaml:"access,omitempty"`
 	AllowedDomains      []string             `json:"allowedDomains,omitempty" yaml:"allowedDomains,omitempty"`
 	DeniedDomains       []string             `json:"deniedDomains,omitempty" yaml:"deniedDomains,omitempty"`
@@ -65,14 +69,16 @@ type SandboxNetworkPolicy struct {
 }
 
 type SandboxCommandPolicy struct {
+	SandboxListMarkers  `yaml:",inline"`
 	ExcludedFromSandbox []string `json:"excludedFromSandbox,omitempty" yaml:"excludedFromSandbox,omitempty"`
 	AllowUnsandboxed    *bool    `json:"allowUnsandboxed,omitempty" yaml:"allowUnsandboxed,omitempty"`
 }
 
 type SandboxCredentialsPolicy struct {
-	DeniedFiles []string `json:"deniedFiles,omitempty" yaml:"deniedFiles,omitempty"`
-	DeniedEnv   []string `json:"deniedEnv,omitempty" yaml:"deniedEnv,omitempty"`
-	MaskedEnv   []string `json:"maskedEnv,omitempty" yaml:"maskedEnv,omitempty"`
+	SandboxListMarkers `yaml:",inline"`
+	DeniedFiles        []string `json:"deniedFiles,omitempty" yaml:"deniedFiles,omitempty"`
+	DeniedEnv          []string `json:"deniedEnv,omitempty" yaml:"deniedEnv,omitempty"`
+	MaskedEnv          []string `json:"maskedEnv,omitempty" yaml:"maskedEnv,omitempty"`
 }
 
 type SandboxPlatformPolicy struct {
@@ -126,13 +132,14 @@ func sandboxFilesystemPolicySchema() *jsonschema.Schema {
 	properties.Set("deniedReadRoots", stringArraySchema("Roots built-in tools cannot read"))
 	properties.Set("deniedWriteRoots", stringArraySchema("Roots built-in tools cannot write"))
 	properties.Set("includeSystemTemp", booleanSchema("Include system temporary directories in writable roots"))
+	setListMarkerSchemas(properties, "filesystem")
 	return objectSchema("Filesystem isolation", properties)
 }
 
 func sandboxNetworkPolicySchema() *jsonschema.Schema {
 	properties := jsonschema.NewProperties()
 	properties.Set("access", SandboxNetworkAccess("").JSONSchema())
-	properties.Set("allowedDomains", stringArraySchema("Allowed outbound domains"))
+	properties.Set("allowedDomains", stringArraySchema("Allowed outbound domains; in substrate mode, hosts the backend's egress or policy must list"))
 	properties.Set("deniedDomains", stringArraySchema("Denied outbound domains"))
 	properties.Set("allowedUnixSockets", stringArraySchema("Allowed Unix-domain socket paths"))
 	properties.Set("allowAllUnixSockets", booleanSchema("Allow every Unix-domain socket"))
@@ -140,6 +147,7 @@ func sandboxNetworkPolicySchema() *jsonschema.Schema {
 	properties.Set("allowedMachServices", stringArraySchema("Allowed macOS Mach services"))
 	properties.Set("httpProxyPort", portSchema("HTTP proxy port"))
 	properties.Set("socksProxyPort", portSchema("SOCKS proxy port"))
+	setListMarkerSchemas(properties, "network")
 	return objectSchema("Network isolation", properties)
 }
 
@@ -147,6 +155,7 @@ func sandboxCommandPolicySchema() *jsonschema.Schema {
 	properties := jsonschema.NewProperties()
 	properties.Set("excludedFromSandbox", stringArraySchema("Commands that run outside native process isolation"))
 	properties.Set("allowUnsandboxed", booleanSchema("Allow a provider to request unsandboxed command execution"))
+	setListMarkerSchemas(properties, "commands")
 	return objectSchema("Command isolation", properties)
 }
 
@@ -155,6 +164,7 @@ func sandboxCredentialsPolicySchema() *jsonschema.Schema {
 	properties.Set("deniedFiles", stringArraySchema("Credential files hidden from built-in tools"))
 	properties.Set("deniedEnv", stringArraySchema("Environment variables removed from built-in tools"))
 	properties.Set("maskedEnv", stringArraySchema("Environment variables masked in output"))
+	setListMarkerSchemas(properties, "credentials")
 	return objectSchema("Credential isolation", properties)
 }
 
@@ -220,7 +230,27 @@ func (p *NativeSandboxPolicy) Validate() error {
 			}
 		}
 	}
-	return nil
+	return p.validateLists()
+}
+
+// onlyAllowsDomains reports whether a policy sets nothing but the domains its network allows, and
+// how they merge.
+func (p NativeSandboxPolicy) onlyAllowsDomains() bool {
+	if p.Network != nil {
+		network := *p.Network
+		network.AllowedDomains = nil
+		network.Patch, network.Within = maps.Clone(network.Patch), maps.Clone(network.Within)
+		delete(network.Patch, "allowedDomains")
+		delete(network.Within, "allowedDomains")
+		if len(network.Patch)+len(network.Within) == 0 {
+			network.SandboxListMarkers = SandboxListMarkers{}
+		}
+		if !reflect.ValueOf(network).IsZero() {
+			return false
+		}
+		p.Network = nil
+	}
+	return reflect.ValueOf(p).IsZero()
 }
 
 // restrictsOnly reports whether a policy states at least one restriction and

@@ -83,7 +83,7 @@ func Substrate(cfg api.SandboxConfig) (api.Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &substrateSandbox{options: options}, nil
+	return &substrateSandbox{name: cfg.Name, options: options}, nil
 }
 
 func init() {
@@ -91,6 +91,8 @@ func init() {
 }
 
 type substrateSandbox struct {
+	// name is the backend's, for errors.
+	name    string
 	options options
 }
 
@@ -121,6 +123,10 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	spec := in.Resolved.Spec
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
 		return promptrun.Result{}, errors.New("sandbox substrate runs the whole run in its environment, where the caller's hooks can't run; set Input.HostData for the environment's program to rebuild them from")
+	}
+	egress, err := s.options.egressFor(spec)
+	if err != nil {
+		return promptrun.Result{}, fmt.Errorf("sandbox backend %q: %w", s.name, err)
 	}
 	// Read before the run's transcripts default to being kept here: whether the caller keeps its own
 	// decides whether this machine's home may be read for the session's.
@@ -174,7 +180,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 		return promptrun.Result{}, err
 	}
 	defer func() { _ = client.Close() }()
-	env, err := s.environment(ctx, client, run, in.BeforeEnvironment)
+	env, err := s.environment(ctx, client, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: egress, BeforeResume: in.BeforeEnvironment}, run)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
@@ -424,14 +430,14 @@ func (a Attachment) data() map[string]any {
 // environment is the run's environment: the one the caller keeps, opened with an empty run
 // directory, or else one created for the run, after sweeping what earlier runs left behind when
 // captain names it.
-func (s *substrateSandbox) environment(ctx context.Context, client *substrate.Client, run string, beforeResume func(context.Context, string) error) (*substrate.Env, error) {
+func (s *substrateSandbox) environment(ctx context.Context, client *substrate.Client, environment substrate.Environment, run string) (*substrate.Env, error) {
 	if !s.options.keep {
 		if s.options.environment == "" {
 			s.sweepNow(ctx, client)
 		}
-		return client.Create(ctx, substrate.Environment{ID: firstNonEmpty(s.options.environment, environmentPrefix+run), Egress: s.options.egress, BeforeResume: beforeResume})
+		return client.Create(ctx, environment)
 	}
-	env, err := client.Open(ctx, substrate.Environment{ID: s.options.environment, Egress: s.options.egress})
+	env, err := client.Open(ctx, environment)
 	if err != nil {
 		return nil, err
 	}

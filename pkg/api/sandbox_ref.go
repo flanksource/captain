@@ -21,7 +21,8 @@ type SandboxRef struct {
 	Mode SandboxKind `json:"mode,omitempty" yaml:"mode,omitempty"`
 	// Backend names a configured Docker or Git Agent backend.
 	Backend string `json:"backend,omitempty" yaml:"backend,omitempty"`
-	// Policy is translated into the active provider's native sandbox settings.
+	// Policy is translated into the active provider's native sandbox settings. Substrate takes only
+	// its network.allowedDomains: hosts the run asks to reach, layered over its backend's own policy.
 	Policy *NativeSandboxPolicy `json:"policy,omitempty" yaml:"policy,omitempty"`
 	// Agent optionally pins one enrolled agent of a Git Agent backend.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`
@@ -147,7 +148,10 @@ func (r SandboxRef) ValidateStructure() error {
 			return err
 		}
 	}
-	if r.Policy != nil && r.Mode != SandboxNative {
+	if r.Policy != nil && r.Mode == SandboxSubstrate && !r.Policy.onlyAllowsDomains() {
+		return fmt.Errorf("sandbox mode substrate takes only network.allowedDomains from a policy")
+	}
+	if r.Policy != nil && r.Mode != SandboxNative && r.Mode != SandboxSubstrate {
 		return fmt.Errorf("native policy requires sandbox mode native, got %q", r.Mode)
 	}
 	if r.Backend != "" && r.Mode != "" && r.Mode != SandboxDocker && r.Mode != SandboxGitAgent && r.Mode != SandboxSubstrate {

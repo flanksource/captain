@@ -36,6 +36,9 @@ type backendOptions struct {
 	Egress           []string            `json:"egress"`
 	Credentials      []credentialOptions `json:"credentials"`
 	Command          *[]string           `json:"command"`
+	// Policy is the layer beneath every run's sandbox policy: its network's allowedDomains are
+	// reached by a run that states none of its own, and its $within lists those a run may ask for.
+	Policy *api.NativeSandboxPolicy `json:"policy"`
 	// MaxLifetime is the longest a run may last. An environment of the backend's older than that
 	// was left behind by a caller that died, and is swept.
 	MaxLifetime string `json:"maxLifetime"`
@@ -94,10 +97,14 @@ func (c credentialOptions) credential() (substrate.Credential, error) {
 
 // options is a decoded substrate backend.
 type options struct {
-	codex   *codexSecret
-	client  substrate.Options
-	egress  substrate.Egress
-	command []string
+	codex  *codexSecret
+	client substrate.Options
+	egress substrate.Egress
+	// policy is the layer beneath a run's own.
+	policy *api.NativeSandboxPolicy
+	// runEgress is every host policy names, all that a run's may add to egress.
+	runEgress substrate.Egress
+	command   []string
 	// environment is the run's environment ID; empty names it after the run.
 	environment string
 	// keep runs in environment as the caller keeps it, opening it and leaving it running.
@@ -115,6 +122,81 @@ type options struct {
 	prepared string
 	// prepare runs in the prepared checkout before the run.
 	prepare []string
+}
+
+// egressFor is what the environment of a run of spec reaches: the backend's egress, and the hosts
+// the run's sandbox policy allows once merged over the backend's. Anyone who writes a preset or a
+// prompt can ask, so a host the backend names nowhere refuses the run.
+func (o options) egressFor(spec api.Spec) (substrate.Egress, error) {
+	const field = "sandbox.policy.network.allowedDomains"
+	beneath := api.SandboxRef{Mode: api.SandboxSubstrate, Policy: o.policy}
+	if spec.Sandbox != nil {
+		// A run that selected its backend by name states no mode, and only like modes merge.
+		ref := *spec.Sandbox
+		ref.Mode = api.SandboxSubstrate
+		spec.Sandbox = &ref
+	}
+	merged := api.Spec{Sandbox: &beneath}.Merge(spec).Sandbox
+	if merged.Policy == nil || merged.Policy.Network == nil {
+		return o.egress, nil
+	}
+	within, bounded, err := runBound(spec.Sandbox)
+	if err != nil {
+		return substrate.Egress{}, err
+	}
+	egress := o.egress
+	egress.Passthrough, egress.HTTP = slices.Clone(egress.Passthrough), slices.Clone(egress.HTTP)
+	for _, domain := range merged.Policy.Network.AllowedDomains {
+		var asked substrate.Egress
+		if err := addEgress(&asked, domain); err != nil {
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q: %w", field, domain, err)
+		}
+		switch {
+		case reaches(egress, asked):
+		case o.keep:
+			return substrate.Egress{}, fmt.Errorf("the run's %s %q can't be added to kept environment %s, whose egress was set when it was created", field, domain, o.environment)
+		case !reaches(o.runEgress, asked):
+			return substrate.Egress{}, fmt.Errorf("the run's %s asks for %q, which neither the backend's egress nor its policy lists", field, domain)
+		case bounded && !reaches(within, asked):
+			return substrate.Egress{}, fmt.Errorf("the backend's policy allows %q, which the run's sandbox.policy.network.$within does not list; state %s to choose among the backend's", domain, field)
+		default:
+			egress.Passthrough = append(egress.Passthrough, asked.Passthrough...)
+			egress.HTTP = append(egress.HTTP, asked.HTTP...)
+		}
+	}
+	return egress, nil
+}
+
+// runBound is the hosts the run's own $within lets its list name, and whether it has one. It is
+// compared as hosts, since it bounds the hosts the backend's policy gives the run too.
+func runBound(ref *api.SandboxRef) (within substrate.Egress, bounded bool, err error) {
+	if ref == nil || ref.Policy == nil || ref.Policy.Network == nil {
+		return within, false, nil
+	}
+	domains, bounded := ref.Policy.Network.Within["allowedDomains"]
+	for _, domain := range domains {
+		if err := addEgress(&within, domain); err != nil {
+			return within, bounded, fmt.Errorf("the run's sandbox.policy.network.$within.allowedDomains %q: %w", domain, err)
+		}
+	}
+	return within, bounded, nil
+}
+
+// reaches reports whether egress lets an environment reach all that asked does. A host a
+// credential is put into is reached over TLS on 443.
+func reaches(egress, asked substrate.Egress) bool {
+	for _, host := range asked.Passthrough {
+		if !slices.Contains(egress.Passthrough, host) && !(host.Port == 443 &&
+			slices.ContainsFunc(egress.Credentials, func(c substrate.Credential) bool { return c.Host == host.Host })) {
+			return false
+		}
+	}
+	for _, host := range asked.HTTP {
+		if !slices.Contains(egress.HTTP, host) {
+			return false
+		}
+	}
+	return true
 }
 
 // defaultMaxLifetime is a backend's maxLifetime when it sets none.
@@ -218,6 +300,9 @@ func decode(raw map[string]any) (options, error) {
 			return options{}, fmt.Errorf("egress %q: %w", entry, err)
 		}
 	}
+	if err := out.configurePolicy(in.Policy); err != nil {
+		return options{}, err
+	}
 	for i, named := range in.Credentials {
 		credential, err := named.credential()
 		if errors.Is(err, errCredentialHalfNamed) {
@@ -236,6 +321,42 @@ func decode(raw map[string]any) (options, error) {
 		return options{}, err
 	}
 	return out, nil
+}
+
+// configurePolicy takes the backend's own policy, the lowest layer of its runs'.
+func (o *options) configurePolicy(policy *api.NativeSandboxPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	if err := (api.SandboxRef{Mode: api.SandboxSubstrate, Policy: policy}).Validate(); err != nil {
+		return err
+	}
+	o.policy = policy
+	if policy.Network == nil {
+		return nil
+	}
+	if len(policy.Network.Patch) > 0 {
+		return errors.New("policy.network.$patch has no layer beneath the backend's to apply to; egress lists what every run reaches")
+	}
+	for _, named := range []struct {
+		key   string
+		hosts []string
+	}{
+		{"policy.network.allowedDomains", policy.Network.AllowedDomains},
+		{"policy.network.$within.allowedDomains", policy.Network.Within["allowedDomains"]},
+	} {
+		for _, entry := range named.hosts {
+			var host substrate.Egress
+			if err := addEgress(&host, entry); err != nil {
+				return fmt.Errorf("%s %q: %w", named.key, entry, err)
+			}
+			if !reaches(o.runEgress, host) {
+				o.runEgress.Passthrough = append(o.runEgress.Passthrough, host.Passthrough...)
+				o.runEgress.HTTP = append(o.runEgress.HTTP, host.HTTP...)
+			}
+		}
+	}
+	return nil
 }
 
 // addEgress adds what entry lets the environment reach: a host over TLS on 443, host:port over
