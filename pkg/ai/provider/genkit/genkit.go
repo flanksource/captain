@@ -105,7 +105,7 @@ func (p *Provider) Execute(ctx context.Context, req ai.Request) (*ai.Response, e
 	if p.provider == ai.Anthropic {
 		stream = func(ctx context.Context, _ *gkai.ModelResponseChunk) error { return ctx.Err() }
 	}
-	turns := newTurnLog(p.provider, p.cfg.Model.Name, nil)
+	turns := p.newTurnLog(req.Budget, nil)
 	opts, err := p.correlatedGenerateOptions(req, stream, nil, nil, turns)
 	if err != nil {
 		return nil, err
@@ -114,8 +114,13 @@ func (p *Provider) Execute(ctx context.Context, req ai.Request) (*ai.Response, e
 	if err != nil {
 		err = p.generationError(ctx, resp, err)
 		// A rejected answer rides back with the error, so schema repair can show
-		// the model what it got wrong.
-		if rejectedAnswer(resp, err) != "" {
+		// the model what it got wrong; a run its cost cap stopped has no answer, but
+		// what it spent does.
+		capped := errors.Is(err, ai.ErrBudgetExceeded)
+		if capped {
+			resp = &gkai.ModelResponse{}
+		}
+		if capped || rejectedAnswer(resp, err) != "" {
 			out := responseToResponse(ctx, resp, turns.total(), p.provider, p.cfg.Model.Name, start)
 			out.CostUSD = p.costUSD(out.Usage)
 			return out, err
@@ -299,7 +304,7 @@ func (p *Provider) ExecuteStream(ctx context.Context, req ai.Request) (<-chan ai
 		_ = send(ev)
 	}
 
-	turns := newTurnLog(p.provider, p.cfg.Model.Name, emit)
+	turns := p.newTurnLog(req.Budget, emit)
 	opts, err := p.correlatedGenerateOptions(req, cb, emit, correlation, turns)
 	if err != nil {
 		cancelEmit()
@@ -321,7 +326,7 @@ func (p *Provider) ExecuteStream(ctx context.Context, req ai.Request) (<-chan ai
 		// Every failure keeps what the generation cost; a rejected answer rides
 		// along as Text for schema repair.
 		fail := func(err error) {
-			ch <- ai.Event{Kind: ai.EventError, Error: err.Error(), Text: rejectedAnswer(resp, err), Model: p.cfg.Model.Name, Usage: usage, CostUSD: costUSD}
+			ch <- ai.Event{Kind: ai.EventError, Error: err.Error(), Text: rejectedAnswer(resp, err), Model: p.cfg.Model.Name, Usage: usage, CostUSD: costUSD, Raw: err}
 		}
 		if err != nil {
 			fail(p.generationError(ctx, resp, err))

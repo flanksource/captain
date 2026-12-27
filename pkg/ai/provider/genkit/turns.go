@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/provider/internal/costcap"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/google/uuid"
 
@@ -25,14 +26,16 @@ type turnLog struct {
 	provider *ai.ModelProvider
 	model    string
 	emit     func(ai.Event)
+	cap      costcap.Cap
 
 	mu       sync.Mutex
 	usage    ai.Usage
 	hasUsage bool
 }
 
-func newTurnLog(provider *ai.ModelProvider, model string, emit func(ai.Event)) *turnLog {
-	return &turnLog{provider: provider, model: model, emit: emit}
+func (p *Provider) newTurnLog(request api.Budget, emit func(ai.Event)) *turnLog {
+	model := p.cfg.Model.Name
+	return &turnLog{provider: p.provider, model: model, emit: emit, cap: costcap.New(request, p.cfg.Budget, p.provider, model)}
 }
 
 // total is every reply's usage summed, or nil when no reply reported any.
@@ -49,6 +52,11 @@ func (t *turnLog) total() *ai.Usage {
 func (t *turnLog) middleware(context.Context) (*gkai.Hooks, error) {
 	return &gkai.Hooks{
 		WrapModel: func(ctx context.Context, params *gkai.ModelParams, next gkai.ModelNext) (*gkai.ModelResponse, error) {
+			if usage := t.total(); usage != nil {
+				if err := t.cap.Check(*usage); err != nil {
+					return nil, err
+				}
+			}
 			if err := t.sent(params.Request.Messages); err != nil {
 				return nil, err
 			}

@@ -1,8 +1,10 @@
 package aichat
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -78,6 +80,35 @@ func (s *Service) configuredProviders(ctx context.Context) (map[string]bool, err
 		configured[provider] = true
 	}
 	return configured, nil
+}
+
+// refuseUnappliedSandbox refuses a turn whose external sandbox nothing would
+// apply, so that it cannot run outside that sandbox on this host. Chat builds
+// its provider here and never resolves the sandbox its spec declares: the only
+// external one in force is a command wrapper the provider config selects, and
+// a spec that declares one must name that same selection.
+func refuseUnappliedSandbox(spec api.Spec, config api.Config) error {
+	selected := config.SandboxSelection
+	if declared := spec.Sandbox; declared != nil && (declared.Backend != "" || isExternalSandbox(declared.Mode)) {
+		if selected == nil || declared.Mode != selected.Kind || (declared.Backend != "" && declared.Backend != selected.Name) {
+			return unappliedSandboxError(cmp.Or(declared.Backend, string(declared.Mode)))
+		}
+	}
+	if selected != nil && isExternalSandbox(selected.Kind) {
+		if descriptor, ok := api.SandboxFor(selected.Kind); !ok || !descriptor.Has(api.CapabilityWrapCommand) {
+			return unappliedSandboxError(string(selected.Kind))
+		}
+	}
+	return nil
+}
+
+func isExternalSandbox(kind api.SandboxKind) bool {
+	return kind != "" && kind != api.SandboxOff && kind != api.SandboxNative
+}
+
+func unappliedSandboxError(name string) error {
+	return RequestError(http.StatusBadRequest, fmt.Sprintf(
+		"sandbox %q would not be applied to this chat turn, which would run outside it on this host: chat only applies a sandbox that wraps the local agent command and that its provider config selects", name))
 }
 
 func (s *Service) prepareProviderConfig(ctx context.Context, config api.Config) (api.Config, error) {
