@@ -37,16 +37,7 @@ func LookupModelInfo(model string) (ModelInfo, bool) {
 
 func GetModelInfo(model string) (ModelInfo, bool) {
 	EnsureLoaded(LoadOptions{})
-	registryMu.RLock()
-	info, ok := registry[model]
-	registryMu.RUnlock()
-	if ok {
-		return info, true
-	}
-	// Lookup-on-miss: catalog ids that OpenRouter never lists (e.g.
-	// "claude-sonnet-4-6", every Gemini id) are still priced from the generated
-	// catalog's own rates.
-	return catalogInfo(model)
+	return LookupModelInfo(model)
 }
 
 // Contains reports whether model is an exact id in the pricing registry. Unlike
@@ -166,6 +157,11 @@ func CalculateCost(model string, inputTokens, outputTokens, reasoningTokens, cac
 			model, RegistrySize(), strings.Join(suggestions, ", "))
 	}
 
+	return info.Cost(inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens), nil
+}
+
+// Cost prices all token buckets at these rates without accessing the registry.
+func (info ModelInfo) Cost(inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens int) CostResult {
 	inputCost := float64(inputTokens) * info.InputPrice / 1_000_000
 	outputCost := float64(outputTokens) * info.OutputPrice / 1_000_000
 	reasoningCost := float64(reasoningTokens) * info.OutputPrice / 1_000_000
@@ -181,7 +177,7 @@ func CalculateCost(model string, inputTokens, outputTokens, reasoningTokens, cac
 	cost := inputCost + outputCost + reasoningCost + cacheReadCost + cacheWriteCost
 
 	return CostResult{
-		Model:            model,
+		Model:            info.ModelID,
 		InputTokens:      inputTokens,
 		OutputTokens:     outputTokens,
 		ReasoningTokens:  reasoningTokens,
@@ -193,7 +189,7 @@ func CalculateCost(model string, inputTokens, outputTokens, reasoningTokens, cac
 		CacheReadCost:    cacheReadCost,
 		CacheWriteCost:   cacheWriteCost,
 		TotalCost:        cost,
-	}, nil
+	}
 }
 
 func findSimilarModels(target string, topN int) []string {

@@ -120,7 +120,8 @@ func installedPricingIsFresh() bool {
 var fetchPricing = fetchOpenRouterPricing
 
 func fetchOpenRouterPricing() (map[string]*ModelInfo, error) {
-	resp, err := http.Get(openRouterAPIURL)
+	client := http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(openRouterAPIURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch OpenRouter pricing: %w", err)
 	}
