@@ -4,6 +4,7 @@
 package openaimock
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,6 +21,8 @@ type Options struct {
 	Addr string
 	// JournalPath mirrors every served request to a JSONL file.
 	JournalPath string
+	// Certificate serves HTTPS with it; nil serves plain HTTP.
+	Certificate *tls.Certificate
 	// Lenient answers an unmatched request with a bland reply instead of
 	// failing. The default (strict) returns aimock.MissStatus with a diagnostic
 	// naming the request and every unconsumed rule, so a scenario gap surfaces
@@ -64,7 +67,7 @@ func Start(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /v1/models", srv.handleModels)
 	mux.HandleFunc("/", srv.handleUnknown)
 
-	if err := srv.Listen(opts.Addr, mux, journal); err != nil {
+	if err := srv.Listen(aimock.ListenOptions{Addr: opts.Addr, Handler: mux, Journal: journal, Certificate: opts.Certificate}); err != nil {
 		journal.Close()
 		return nil, err
 	}
