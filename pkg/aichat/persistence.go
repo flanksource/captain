@@ -310,6 +310,7 @@ func (b *assistantMessageBuilder) apply(event api.Event) error {
 	case api.EventError:
 		b.terminalizeTools(event.Error)
 		b.message.Metadata = b.terminalMetadata.message(b.sessionID, b.model, false)
+		b.message.Metadata.recordSpend(event)
 		payload, err := json.Marshal(map[string]string{"error": event.Error})
 		if err != nil {
 			return err
@@ -466,11 +467,7 @@ func (b *assistantMessageBuilder) result(event api.Event) error {
 	}
 	b.message.Parts = append(b.message.Parts, UIPart{Type: dataType, Data: data})
 	b.message.Metadata = b.terminalMetadata.message(b.sessionID, b.model, event.Success)
-	b.message.Metadata.Cost = event.CostUSD
-	b.message.Metadata.Context = event.Context
-	if event.Usage != nil {
-		b.message.Metadata.Usage = usageMetadata(*event.Usage)
-	}
+	b.message.Metadata.recordSpend(event)
 	return nil
 }
 

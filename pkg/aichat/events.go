@@ -329,17 +329,17 @@ func (s *eventStream) result(event api.Event) error {
 		}
 	}
 	s.metadata = s.terminalMetadata.message(s.sessionID, s.model, event.Success)
-	s.metadata.Cost = event.CostUSD
-	s.metadata.Context = event.Context
-	if event.Usage != nil {
-		s.metadata.Usage = usageMetadata(*event.Usage)
-	}
+	s.metadata.recordSpend(event)
+	s.recordCosts()
+	s.terminal = true
+	return nil
+}
+
+func (s *eventStream) recordCosts() {
 	if s.costs != nil {
 		s.metadata.CostBreakdown = s.costs.Breakdown
 		s.metadata.ThreadCostUSD = s.costs.ThreadCostUSD
 	}
-	s.terminal = true
-	return nil
 }
 
 func (s *eventStream) validateApprovalCorrelation(approval *api.ToolApprovalState) error {
@@ -391,6 +391,15 @@ func approvalInputMatches(raw json.RawMessage, input map[string]any) bool {
 	return reflect.DeepEqual(stateInput, streamedInput)
 }
 
+// recordSpend adds what a terminal event says its turn used and cost.
+func (m *MessageMetadata) recordSpend(event api.Event) {
+	m.Cost = event.CostUSD
+	m.Context = event.Context
+	if event.Usage != nil {
+		m.Usage = usageMetadata(*event.Usage)
+	}
+}
+
 func usageMetadata(usage api.Usage) *UsageMetadata {
 	return &UsageMetadata{
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
@@ -410,6 +419,8 @@ func (s *eventStream) providerError(event api.Event) error {
 		return err
 	}
 	s.metadata = s.terminalMetadata.message(s.sessionID, s.model, false)
+	s.metadata.recordSpend(event)
+	s.recordCosts()
 	s.terminal = true
 	return s.writer.WritePart(Part{Type: "error", ErrorText: event.Error})
 }

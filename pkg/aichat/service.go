@@ -246,6 +246,9 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	if err != nil {
 		return RequestError(http.StatusServiceUnavailable, err.Error())
 	}
+	if err := refuseUnappliedSandbox(spec, config); err != nil {
+		return err
+	}
 	spec.Model = config.Model
 	resolved.Spec = spec
 	if err := enforceThreadRuntime(thread, config.Model); err != nil {

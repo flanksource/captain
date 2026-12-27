@@ -75,6 +75,9 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	if err != nil {
 		return false, err
 	}
+	if err := refuseUnappliedSandbox(continuation.Spec, config); err != nil {
+		return false, err
+	}
 	continuation.Spec.Model = config.Model
 	provider, err := s.resolver.Provider(ctx, config)
 	if err != nil {
