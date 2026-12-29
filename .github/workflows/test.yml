@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       shadow:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_DB: shadow
           POSTGRES_PASSWORD: shadow
