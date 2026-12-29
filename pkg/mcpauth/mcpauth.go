@@ -40,7 +40,8 @@ type Config struct {
 	// Name is what the sign-in service calls the host.
 	Name        string
 	RedirectURL string
-	HTTP        *http.Client
+	// HTTP is required for network requests. A nil client returns an error.
+	HTTP *http.Client
 }
 
 // Client is a registration with one sign-in service.
@@ -88,6 +89,8 @@ type Grant struct {
 	RefreshToken string `json:"refreshToken,omitempty"`
 	// ExpiresAt is zero when the sign-in service did not say.
 	ExpiresAt time.Time `json:"expiresAt,omitzero"`
+	// IssuedAt anchors the renewal margin to the original token lifetime.
+	IssuedAt time.Time `json:"issuedAt,omitzero"`
 }
 
 // Ended says that the person has to sign in again.

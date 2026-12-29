@@ -187,6 +187,120 @@ var _ = Describe("signing in to an MCP server", func() {
 	source := func(store Store) Source { return Source{Store: store, HTTP: p.Client()} }
 	expire := func(store *memory) { store.grant.ExpiresAt = time.Now() }
 
+	It("requires the host HTTP client for discovery and grant requests", func() {
+		store := signIn()
+		flow, _ := begin()
+		config.HTTP = nil
+		_, _, err := config.Begin(ctx, p.URL+"/mcp", Client{})
+		Expect(err).To(MatchError(ContainSubstring("HTTP client")))
+		_, err = config.Finish(ctx, flow, url.Values{"state": {flow.State}, "code": {"code-1"}})
+		Expect(err).To(MatchError(ContainSubstring("HTTP client")))
+		expire(store)
+		_, err = (Source{Store: store}).Token(ctx, "")
+		Expect(err).To(MatchError(ContainSubstring("HTTP client")))
+		Expect(store.grant.Revoke(ctx, nil)).To(MatchError(ContainSubstring("HTTP client")))
+	})
+
+	It("accepts HTTPS metadata on another origin identifying the MCP server", func() {
+		metadata := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(p.resource)
+		}))
+		DeferCleanup(metadata.Close)
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+metadata.URL+`/resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		DeferCleanup(target.Close)
+		p.resource["resource"] = target.URL
+		config.HTTP = metadata.Client()
+		flow, _, err := config.Begin(ctx, target.URL+"/mcp", Client{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(flow.Resource).To(Equal(target.URL))
+	})
+
+	It("returns a metadata timeout even if the root document is missing", func() {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusRequestTimeout)
+		})
+		target := httptest.NewServer(mux)
+		DeferCleanup(target.Close)
+		_, _, err := config.Begin(ctx, target.URL+"/mcp", Client{})
+		Expect(err).To(MatchError(ContainSubstring("HTTP 408")))
+	})
+
+	DescribeTable("compares origins by scheme, hostname and effective port", func(resource, address string, matches bool) {
+		target, err := url.Parse(address)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(covers(resource, target)).To(Equal(matches))
+	},
+		Entry("HTTPS", "https://example.com:443", "https://example.com/mcp", true),
+		Entry("HTTP", "http://[::1]", "http://[::1]:80/mcp", true),
+		Entry("different ports", "https://example.com", "https://example.com:8443/mcp", false),
+		Entry("different schemes", "https://example.com", "http://example.com/mcp", false),
+	)
+
+	It("does not redirect a token form or modify the host client", func() {
+		var reached bool
+		other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+		DeferCleanup(other.Close)
+		p.fail = func(w http.ResponseWriter) bool {
+			w.Header().Set("Location", other.URL)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return true
+		}
+		flow, _ := begin()
+		_, err := config.Finish(ctx, flow, url.Values{"state": {flow.State}, "code": {"code-1"}})
+		Expect(reached).To(BeFalse())
+		Expect(err).To(HaveOccurred())
+		Expect(config.HTTP.CheckRedirect).To(BeNil())
+	})
+
+	It("uses a non-refreshable token until its actual expiry", func() {
+		store := signIn()
+		store.grant.RefreshToken = ""
+		store.grant.ExpiresAt = time.Now().Add(30 * time.Second)
+		grant, err := source(store).Token(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(grant.AccessToken).To(Equal("access-1"))
+		expire(store)
+		_, err = source(store).Token(ctx, "")
+		Expect(err).To(MatchError(ErrSignInEnded))
+	})
+
+	It("reuses a short-lived token after renewal and storage", func() {
+		store := signIn()
+		expire(store)
+		calls := 0
+		p.fail = func(w http.ResponseWriter) bool {
+			calls++
+			_, _ = fmt.Fprint(w, `{"access_token":"short","token_type":"bearer","expires_in":30}`)
+			return true
+		}
+		for range 3 {
+			grant, err := source(store).Token(ctx, "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(grant.AccessToken).To(Equal("short"))
+			data, err := json.Marshal(grant)
+			Expect(err).NotTo(HaveOccurred())
+			store = &memory{}
+			Expect(json.Unmarshal(data, &store.grant)).To(Succeed())
+		}
+		Expect(calls).To(Equal(1))
+	})
+
+	It("keeps the rotated refresh token but rejects a repeated refused access token", func() {
+		store := signIn()
+		p.fail = func(w http.ResponseWriter) bool {
+			_, _ = fmt.Fprint(w, `{"access_token":"access-1","token_type":"bearer","refresh_token":"rotated"}`)
+			return true
+		}
+		grant, err := source(store).Token(ctx, "access-1")
+		Expect(err).To(HaveOccurred())
+		Expect(grant.AccessToken).To(BeEmpty())
+		Expect(store.grant.RefreshToken).To(Equal("rotated"))
+	})
+
 	It("registers, asks for what the server wants, and proves it began the sign-in", func() {
 		flow, query := begin()
 		Expect(query).To(Equal(url.Values{
