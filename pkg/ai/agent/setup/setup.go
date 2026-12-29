@@ -16,7 +16,9 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -95,14 +97,12 @@ func Relocates(c *shell.Checkout) bool {
 	if c == nil {
 		return false
 	}
-	if c.Worktree != nil && c.Worktree.Mode != "" && c.Worktree.Mode != shell.WorktreeNone {
-		return true
-	}
 	switch c.Mode {
 	case shell.CheckoutNone:
 		return false
 	case "":
-		return c.URL != "" || c.Path != ""
+		worktree := c.Worktree != nil && c.Worktree.Mode != "" && c.Worktree.Mode != shell.WorktreeNone
+		return worktree || c.URL != "" || c.Connection != "" || c.Path != ""
 	default:
 		return true
 	}
@@ -269,9 +269,10 @@ func (p *Plugin) Post(hc *agent.HookContext, _ agent.Phase) error {
 		}
 	}
 	if moved != nil {
-		verb := "removed"
-		if moved.keep || cleanup == nil {
-			verb = "kept"
+		// The cleanup of a checkout used in place, or of a setup that failed early, deletes nothing.
+		verb := "kept"
+		if _, err := os.Stat(moved.path); errors.Is(err, os.ErrNotExist) {
+			verb = "removed"
 		}
 		hc.Notify("[post-run] %s %s %s", verb, moved.kind, moved.path)
 	}
