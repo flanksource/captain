@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
+      checks: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -24,16 +24,14 @@ jobs:
         with:
           restore: false
       - name: Lint with Gavel
-        uses: flanksource/gavel@b23a955b382e4237915be28de57ed44ecfeb0df5 # v0.0.288
+        uses: flanksource/gavel@f98ed1362152d683782ba1dd74e92714a94af07f # v0.0.296
         with:
           # A cold golangci-lint run (no Go cache restore) takes ~5m, the
           # per-linter default, so give it headroom.
           args: lint golangci-lint --timeout 15m
-          version: v0.0.114
-          checks: "false" # needs a newer gavel than the version above
+          version: v0.0.296
           artifact-name: gavel-lint-results
-          comment-header: captain-gavel-lint
-          comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          check-name: Gavel / Lint
           fail-on-error: "true"
       - run: test -z "$(gofmt -l .)"
 
@@ -52,7 +50,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
-      pull-requests: write
+      checks: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -69,19 +67,17 @@ jobs:
       # pkg/cli/webapp is ignored: its vitest suite needs a sibling clicky-ui
       # checkout (a link: dependency), which does not exist on CI runners.
       - name: Test with Gavel
-        uses: flanksource/gavel@b23a955b382e4237915be28de57ed44ecfeb0df5 # v0.0.288
+        uses: flanksource/gavel@f98ed1362152d683782ba1dd74e92714a94af07f # v0.0.296
         with:
           # --test-timeout is the per-package deadline (gavel defaults to 5m).
           # pkg/ai/fixture drives real agent subprocesses and exceeded it on a
           # loaded runner, and a killed suite writes no ginkgo report, so one
           # slow package was reported as three failures.
           args: test --concurrency 1 --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
-          version: v0.0.114
-          checks: "false" # needs a newer gavel than the version above
+          version: v0.0.296
           timeout-minutes: 50
           artifact-name: gavel-test-results
-          comment-header: captain-gavel-test
-          comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          check-name: Gavel / Test
           fail-on-error: "true"
         env:
           TMPDIR: ${{ runner.temp }}
