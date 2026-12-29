@@ -302,7 +302,9 @@ func TestRelocates(t *testing.T) {
 	}{
 		{name: "nil"},
 		{name: "explicitly none", checkout: &shell.Checkout{Mode: shell.CheckoutNone, URL: "https://example.com/x.git"}},
+		{name: "explicitly none with a worktree", checkout: &shell.Checkout{Mode: shell.CheckoutNone, Worktree: &shell.Worktree{Mode: shell.WorktreeNew}}},
 		{name: "empty checkout"},
+		{name: "inferred remote from a connection", checkout: &shell.Checkout{Connection: "connection://repository"}, want: true},
 		{name: "inferred remote", checkout: &shell.Checkout{URL: "https://example.com/x.git"}, want: true},
 		{name: "inferred local", checkout: &shell.Checkout{Path: "/work/repo"}, want: true},
 		{name: "explicit local", checkout: &shell.Checkout{Mode: shell.CheckoutLocal}, want: true},
