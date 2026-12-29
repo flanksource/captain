@@ -16,7 +16,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       # gavel does its Go work itself, and gofmt needs only the toolchain.
@@ -24,12 +24,13 @@ jobs:
         with:
           restore: false
       - name: Lint with Gavel
-        uses: flanksource/gavel@4cd24bf5eedba3a70ecd9ee846a8d9943b027088 # v0.0.231
+        uses: flanksource/gavel@b23a955b382e4237915be28de57ed44ecfeb0df5 # v0.0.288
         with:
           # A cold golangci-lint run (no Go cache restore) takes ~5m, the
           # per-linter default, so give it headroom.
           args: lint golangci-lint --timeout 15m
           version: v0.0.114
+          checks: "false" # needs a newer gavel than the version above
           artifact-name: gavel-lint-results
           comment-header: captain-gavel-lint
           comment: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -53,13 +54,13 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-go
         id: setup-go
       - name: Cache embedded PostgreSQL
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/commons-db/bin
           key: embedded-postgres-${{ runner.os }}-${{ runner.arch }}
@@ -68,7 +69,7 @@ jobs:
       # pkg/cli/webapp is ignored: its vitest suite needs a sibling clicky-ui
       # checkout (a link: dependency), which does not exist on CI runners.
       - name: Test with Gavel
-        uses: flanksource/gavel@4cd24bf5eedba3a70ecd9ee846a8d9943b027088 # v0.0.231
+        uses: flanksource/gavel@b23a955b382e4237915be28de57ed44ecfeb0df5 # v0.0.288
         with:
           # --test-timeout is the per-package deadline (gavel defaults to 5m).
           # pkg/ai/fixture drives real agent subprocesses and exceeded it on a
@@ -76,6 +77,7 @@ jobs:
           # slow package was reported as three failures.
           args: test --concurrency 1 --timeout 45m --test-timeout 20m --ignore tests/e2e --ignore pkg/cli/webapp
           version: v0.0.114
+          checks: "false" # needs a newer gavel than the version above
           timeout-minutes: 50
           artifact-name: gavel-test-results
           comment-header: captain-gavel-test
@@ -91,7 +93,7 @@ jobs:
       # the key carries the commit so each main push refreshes the build cache.
       - name: Save Go cache
         if: ${{ !cancelled() && steps.setup-go.outputs.cache-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/go/pkg/mod
@@ -102,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-go
       # The suite builds both binaries with -trimpath under a 5m deadline meant
       # to catch hangs; a cold compile of cmd/captain alone can exceed it on a
@@ -114,10 +116,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-go
       - run: go build -o captain ./cmd/captain
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: captain
           path: captain
