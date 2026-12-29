@@ -2,6 +2,7 @@ package promptrun
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -130,6 +131,19 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 			Expect(properties).To(HaveKeyWithValue("maxResultTokens", HaveKeyWithValue("maximum", tc.want)))
 		}
 		Expect(api.Budget{MaxResultTokens: -1}.Validate()).To(HaveOccurred())
+	})
+
+	g.It("withholds oversized handler errors using the per-call budget", func() {
+		upstream := errors.New("upstream failure")
+		definition := api.ToolDefinition{
+			InputSchema: map[string]any{"properties": map[string]any{}},
+			Handler: func(context.Context, map[string]any) (any, error) { return nil, upstream },
+		}
+		Expect(limitCatalogResult(&definition, 4)).To(Succeed())
+		_, err := definition.Handler(context.Background(), nil)
+		Expect(err).To(BeIdenticalTo(upstream))
+		_, err = definition.Handler(context.Background(), map[string]any{"maxResultTokens": 3})
+		Expect(err).To(MatchError("tool error withheld: exceeds maxResultTokens"))
 	})
 
 	g.It("explains how to retry oversized results with celscript", func() {

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"sync"
+	"time"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -26,17 +28,49 @@ const (
 // MCPServer configures one external MCP server. Exactly one transport must be
 // set: Command for stdio, or URL for SSE/streamable HTTP.
 type MCPServer struct {
-	Name           string
-	Command        string
-	Args           []string
-	Env            []string
-	URL            string
-	Headers        map[string]string
-	StreamableHTTP bool
+	Name             string
+	Command          string
+	Args             []string
+	Env              []string
+	URL              string
+	Headers          map[string]string
+	StreamableHTTP   bool
+	IncludeTools     []string
+	ExcludeTools     []string
+	DiscoveryTimeout time.Duration
 }
 
 type MCPToolProviderOptions struct {
 	Servers []MCPServer
+}
+
+// Bound discovery requests separately from the transport's lifetime.
+func (s MCPServer) discoveryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.DiscoveryTimeout == 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, s.DiscoveryTimeout)
+}
+
+func (s MCPServer) includesTool(name string) (bool, error) {
+	included := len(s.IncludeTools) == 0
+	for _, pattern := range s.IncludeTools {
+		match, err := path.Match(pattern, name)
+		if err != nil {
+			return false, fmt.Errorf("invalid include pattern %q: %w", pattern, err)
+		}
+		included = included || match
+	}
+	for _, pattern := range s.ExcludeTools {
+		match, err := path.Match(pattern, name)
+		if err != nil {
+			return false, fmt.Errorf("invalid exclude pattern %q: %w", pattern, err)
+		}
+		if match {
+			return false, nil
+		}
+	}
+	return included, nil
 }
 
 // mcpClient is the slice of an MCP session this provider needs: list the
@@ -119,11 +153,20 @@ func (p *MCPToolProvider) load(ctx context.Context) (ToolSet, error) {
 		if err != nil {
 			return ToolSet{}, fmt.Errorf("connect MCP server %q: %w", server.Name, err)
 		}
-		tools, err := client.ListTools(ctx)
+		listCtx, cancel := server.discoveryContext(ctx)
+		tools, err := client.ListTools(listCtx)
+		cancel()
 		if err != nil {
 			return ToolSet{}, fmt.Errorf("discover MCP tools from server %q: %w", server.Name, err)
 		}
 		for _, tool := range tools {
+			included, err := server.includesTool(tool.Name)
+			if err != nil {
+				return ToolSet{}, fmt.Errorf("MCP server %q: %w", server.Name, err)
+			}
+			if !included {
+				continue
+			}
 			name := namespacedToolName(server.Name, tool.Name)
 			if prior, exists := seen[name]; exists {
 				return ToolSet{}, fmt.Errorf("duplicate MCP tool definition %q from servers %q and %q", name, prior, server.Name)
@@ -183,7 +226,9 @@ func dialMCPServer(ctx context.Context, server MCPServer) (mcpClient, error) {
 	request := mcp.InitializeRequest{}
 	request.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	request.Params.ClientInfo = mcp.Implementation{Name: mcpClientName, Version: mcpClientVersion}
-	if _, err := client.Initialize(ctx, request); err != nil {
+	initCtx, cancel := server.discoveryContext(ctx)
+	defer cancel()
+	if _, err := client.Initialize(initCtx, request); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize session: %w", err), client.Close())
 	}
 	return &mcpSession{client: client}, nil

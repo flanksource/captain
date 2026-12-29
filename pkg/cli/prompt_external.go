@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
+	"time"
+
 	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/mcp"
-	"maps"
-	"strings"
 )
 
 type externalCatalog struct {
@@ -52,7 +54,20 @@ func runExternalCatalog(ctx context.Context, name string, inv PromptInvocation) 
 	if !ok || cfg.Command == "" {
 		return result, fmt.Errorf("--mcp-catalog %q requires a registered stdio server", name)
 	}
-	server := aichat.MCPServer{Name: name, Command: cfg.Command, Args: cfg.Args}
+	if err := cfg.Validate(); err != nil {
+		return result, fmt.Errorf("--mcp-catalog %q: %w", name, err)
+	}
+	server := aichat.MCPServer{
+		Name: name, Command: cfg.Command, Args: cfg.Args,
+		IncludeTools: cfg.IncludeTools, ExcludeTools: cfg.ExcludeTools,
+		DiscoveryTimeout: time.Minute, // Clicky's default client timeout.
+	}
+	if cfg.Timeout != "" {
+		server.DiscoveryTimeout, err = time.ParseDuration(cfg.Timeout)
+		if err != nil {
+			return result, fmt.Errorf("--mcp-catalog %q timeout: %w", name, err)
+		}
+	}
 	for k, v := range cfg.Env {
 		server.Env = append(server.Env, k+"="+v)
 	}

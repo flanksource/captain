@@ -1090,7 +1090,8 @@
     "PromptMCP": {
       "properties": {
         "maxResultTokens": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0
         },
         "set": {
           "type": "object"

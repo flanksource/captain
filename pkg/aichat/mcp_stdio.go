@@ -19,8 +19,8 @@ type mcpProcess struct {
 	closeProcess func() error
 }
 
-func startMCPProcess(ctx context.Context, server MCPServer) (*mcpProcess, error) {
-	ctx, cancel := context.WithCancel(ctx)
+func startMCPProcess(parent context.Context, server MCPServer) (*mcpProcess, error) {
+	ctx, cancel := context.WithCancel(parent)
 	cmd := exec.CommandContext(ctx, server.Command, server.Args...)
 	cmd.Env = append(os.Environ(), server.Env...)
 	cmd.Stderr = os.Stderr
@@ -47,7 +47,12 @@ func startMCPProcess(ctx context.Context, server MCPServer) (*mcpProcess, error)
 		err := channel.Close()
 		timer := time.AfterFunc(2*time.Second, cancel)
 		defer timer.Stop()
-		return errors.Join(err, cmd.Wait())
+		waitErr := cmd.Wait()
+		// CommandContext reports cancellation even when SIGTERM was handled cleanly.
+		if errors.Is(waitErr, context.Canceled) && parent.Err() == nil && cmd.ProcessState.Success() {
+			waitErr = nil
+		}
+		return errors.Join(err, waitErr)
 	})}, nil
 }
 

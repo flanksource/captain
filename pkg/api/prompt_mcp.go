@@ -15,7 +15,7 @@ import (
 // permission model, and a host that does not provide the catalog fails the run.
 type PromptMCP struct {
 	// MaxResultTokens caps each tool response at this estimated number of tokens.
-	MaxResultTokens int `json:"maxResultTokens,omitempty" yaml:"maxResultTokens,omitempty"`
+	MaxResultTokens int `json:"maxResultTokens,omitempty" yaml:"maxResultTokens,omitempty" jsonschema:"minimum=0"`
 	// Set pins arguments on every listed tool: each key is removed from the
 	// exposed input schema and forced onto every call. An entry's own Set
 	// wins over it key by key.

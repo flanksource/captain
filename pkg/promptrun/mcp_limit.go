@@ -47,6 +47,9 @@ func limitCatalogResult(tool *api.ToolDefinition, ceiling int) error {
 		}
 		value, err := run(ctx, input)
 		if err != nil {
+			if (len(err.Error())+3)/4 > budget {
+				return nil, fmt.Errorf("tool error withheld: exceeds maxResultTokens")
+			}
 			return nil, err
 		}
 		data, err := json.Marshal(value)
