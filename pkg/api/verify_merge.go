@@ -33,8 +33,12 @@ func MergeReports(name string, reports ...VerifyReport) (VerifyReport, error) {
 	}
 
 	merged := VerifyReport{Kind: mergedKind(reports), Name: name, Iteration: iteration, Passed: true, Ran: true}
+	merged.Revision = reports[0].Revision
 	var reasons, feedback []string
 	for _, r := range reports {
+		if merged.Revision != nil && (r.Revision == nil || *merged.Revision != *r.Revision) {
+			merged.Revision = nil
+		}
 		merged.Tests = append(merged.Tests, reportNode(r))
 		merged.Checklist = append(merged.Checklist, r.Checklist...)
 		merged.Summary = AddSummaries(merged.Summary, r.Summary)

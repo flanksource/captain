@@ -14,6 +14,8 @@ import (
 // catalog's name. It only selects: the catalog owns the tools' behaviour and
 // permission model, and a host that does not provide the catalog fails the run.
 type PromptMCP struct {
+	// MaxResultTokens caps each tool response at this estimated number of tokens.
+	MaxResultTokens int `json:"maxResultTokens,omitempty" yaml:"maxResultTokens,omitempty"`
 	// Set pins arguments on every listed tool: each key is removed from the
 	// exposed input schema and forced onto every call. An entry's own Set
 	// wins over it key by key.
@@ -99,6 +101,9 @@ func (t *PromptMCPTool) UnmarshalYAML(value *yaml.Node) error {
 func ValidateMCP(catalogs map[string]PromptMCP) error {
 	for _, catalog := range sortedKeys(catalogs) {
 		selection := catalogs[catalog]
+		if selection.MaxResultTokens < 0 {
+			return fmt.Errorf("mcp.%s.maxResultTokens must not be negative", catalog)
+		}
 		if len(selection.Tools) == 0 {
 			return fmt.Errorf("mcp.%s: tools must list at least one tool to expose", catalog)
 		}

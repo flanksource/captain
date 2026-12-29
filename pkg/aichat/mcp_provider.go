@@ -172,7 +172,7 @@ func (p *MCPToolProvider) closeClientsLocked() error {
 // tools to publish, and failing at connect time attributes the failure to the
 // server that caused it.
 func dialMCPServer(ctx context.Context, server MCPServer) (mcpClient, error) {
-	channel, err := mcpTransport(server)
+	channel, err := mcpTransport(ctx, server)
 	if err != nil {
 		return nil, err
 	}
@@ -189,10 +189,10 @@ func dialMCPServer(ctx context.Context, server MCPServer) (mcpClient, error) {
 	return &mcpSession{client: client}, nil
 }
 
-func mcpTransport(server MCPServer) (transport.Interface, error) {
+func mcpTransport(ctx context.Context, server MCPServer) (transport.Interface, error) {
 	switch {
 	case server.Command != "":
-		return transport.NewStdio(server.Command, append([]string(nil), server.Env...), server.Args...), nil
+		return startMCPProcess(ctx, server)
 	case server.StreamableHTTP:
 		return transport.NewStreamableHTTP(server.URL, transport.WithHTTPHeaders(maps.Clone(server.Headers)))
 	default:

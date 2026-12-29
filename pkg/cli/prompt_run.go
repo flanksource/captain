@@ -51,6 +51,12 @@ func runPromptAction(ctx context.Context, id string, flags map[string]string) (P
 			return PromptRunResult{}, err
 		}
 		opts.InputFiles = inputFilesFromContext(ctx)
+		if name := flags["mcp-catalog"]; name != "" {
+			if promptUIFromContext(ctx) != nil {
+				return PromptRunResult{}, errors.New("--mcp-catalog requires a synchronous CLI run")
+			}
+			return runExternalCatalog(ctx, name, PromptInvocation{Reference: id, Options: opts})
+		}
 		if ui := promptUIFromContext(ctx); ui != nil {
 			return ui.run(ctx, id, opts)
 		}

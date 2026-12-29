@@ -177,6 +177,7 @@ type PromptRenderResult struct {
 // .prompt filepath, or registry id) is the prompt source; --prompt/-p and stdin
 // are alternatives.
 type PromptActionFlags struct {
+	MCPCatalog string `flag:"mcp-catalog" category:"Model runtime" help:"Bind a registered stdio MCP server as a catalog for a local prompt run"`
 	AIRuntimeOptions
 
 	Prompt         string   `flag:"prompt" clicky:"cli-file-read" help:"Prompt text, @file or @url to load it, or - for stdin; alternative to the positional" short:"p"`

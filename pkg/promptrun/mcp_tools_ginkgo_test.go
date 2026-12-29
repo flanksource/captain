@@ -111,6 +111,52 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		return api.ToolDefinition{}
 	}
 
+	g.It("inherits the preset result budget and lets the prompt and catalog override it", func() {
+		layers, err := api.RuntimePresetLayers(api.RuntimePresetResolveRequest{Selected: []string{"review"}, Presets: []api.RuntimePreset{{
+			ID: "review", Name: "review", Scope: api.SpecLayerGlobal, Spec: api.RuntimePresetSpec{Budget: api.Budget{MaxResultTokens: 20}},
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		for _, tc := range []struct{ prompt, catalog, want int }{{0, 0, 20}, {10, 0, 10}, {10, 5, 5}} {
+			spec := in.Resolved.Spec
+			spec.Budget.MaxResultTokens = tc.prompt
+			selection := spec.MCP["gavel"]
+			selection.MaxResultTokens = tc.catalog
+			spec.MCP["gavel"] = selection
+			in.Resolved, err = api.ResolveSpecLayers(api.ResolveSpecOptions{Layers: append(layers, api.PromptSpecLayer("review", spec))})
+			Expect(err).NotTo(HaveOccurred())
+			in.Config.Tools = nil
+			Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+			properties := tool("pr_status").InputSchema["properties"].(map[string]any)
+			Expect(properties).To(HaveKeyWithValue("maxResultTokens", HaveKeyWithValue("maximum", tc.want)))
+		}
+		Expect(api.Budget{MaxResultTokens: -1}.Validate()).To(HaveOccurred())
+	})
+
+	g.It("explains how to retry oversized results with celscript", func() {
+		definition := api.ToolDefinition{InputSchema: map[string]any{"properties": map[string]any{"celscript": map[string]any{"type": "string"}}}, Handler: func(context.Context, map[string]any) (any, error) { return "large response", nil }}
+		Expect(limitCatalogResult(&definition, 1)).To(Succeed())
+		_, err := definition.Handler(context.Background(), nil)
+		Expect(err).To(MatchError(ContainSubstring(`"celscript":"result`)))
+	})
+
+	g.It("bounds catalog results without forwarding the token budget", func() {
+		sel := in.Resolved.Spec.MCP["gavel"]
+		sel.MaxResultTokens = 10
+		in.Resolved.Spec.MCP["gavel"] = sel
+		Expect(bindMCPTools(context.Background(), &in)).To(Succeed())
+		status := tool("pr_status")
+		_, err := status.Handler(context.Background(), map[string]any{"maxResultTokens": float64(1)})
+		Expect(err).To(MatchError(ContainSubstring("exceeds maxResultTokens")))
+		for _, bad := range []any{0, 11, 1.5, "1"} {
+			_, err = status.Handler(context.Background(), map[string]any{"maxResultTokens": bad})
+			Expect(err).To(HaveOccurred())
+		}
+		data, err := status.Handler(context.Background(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(data).To(Equal("pr_status ok"))
+		Expect(catalog.calls["pr_status"]).To(HaveLen(2))
+		Expect(catalog.calls["pr_status"][0]).To(Equal(map[string]any{"cwd": worktree}))
+	})
 	g.It("exposes only the allowlisted catalog tools, after the host's own, with the prompt's policy per exposed name", func() {
 		catalog.policy = api.PermissionPolicy{{ToolMatch: api.ToolMatch{Name: api.MatchPatterns{"pr_merge"}}, Policy: api.ToolPolicyAsk}}
 		in.Config.Tools = []api.ToolDefinition{{Name: "host_tool", Handler: func(context.Context, map[string]any) (any, error) { return nil, nil }}}

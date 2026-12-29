@@ -53,6 +53,7 @@ runtimes:
 budget:
   cost: 0.50 # USD.
   maxTokens: 2000 # Per-call output limit; config.maxOutputTokens wins.
+  maxResultTokens: 6000 # Estimated tokens per MCP result. Use celscript to select fewer fields.
   maxTurns: 4 # Agent turns, not model tokens.
   timeout: 20m # Overall run duration.
 
@@ -123,6 +124,7 @@ func promptSpecHelpFields() []promptHelpField {
 		{"messages[].parts[].toolResult", "Tool result with toolCallId and either JSON output or an error. messages[] is mutually exclusive with prompt body fields and toolApproval."},
 		{"budget.cost", "Maximum spend in USD; zero means no ceiling."},
 		{"budget.maxTokens", "Maximum output tokens per call; zero uses the runtime default. config.maxOutputTokens wins when set."},
+		{"budget.maxResultTokens", "Default estimated tokens per MCP tool result, inherited from prompts and presets. Zero leaves results unlimited unless mcp.<catalog>.maxResultTokens is set. If a result is too large, retry with celscript to select fewer fields on supported tools."},
 		{"budget.maxTurns", "Maximum agent turns from 0 through 100; zero uses the runtime default."},
 		{"budget.timeout", "Overall run duration such as 30m; empty uses the caller default."},
 		{"memory.skills[]", "Additional skill or plugin directories to load."},
