@@ -52,9 +52,8 @@ func (c Config) discover(ctx context.Context, address string) (discovery, error)
 	}
 	candidates := []string{wellKnown(target, "oauth-protected-resource"), wellKnown(&url.URL{Scheme: target.Scheme, Host: target.Host}, "oauth-protected-resource")}
 	if challenge.metadata != "" {
-		named, err := url.Parse(challenge.metadata)
-		if err != nil || !sameOrigin(named, target) {
-			return discovery{}, fmt.Errorf("the MCP server names its metadata elsewhere: %q", challenge.metadata)
+		if _, err := secureURL(challenge.metadata); err != nil {
+			return discovery{}, fmt.Errorf("MCP server metadata: %w", err)
 		}
 		candidates = []string{challenge.metadata}
 	}
@@ -98,7 +97,7 @@ func (c Config) challenge(ctx context.Context, address string) (challenge, error
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
-	response, err := c.HTTP.Do(request)
+	response, err := doRequest(c.HTTP, request)
 	if err != nil {
 		return challenge{}, fmt.Errorf("reach the MCP server: %w", err)
 	}
@@ -209,7 +208,7 @@ func (c Config) firstJSON(ctx context.Context, addresses []string, into any) (bo
 		}
 		body, err := send(c.HTTP, request)
 		var refused *statusError
-		if errors.As(err, &refused) && refused.status >= 400 && refused.status < 500 && refused.status != http.StatusTooManyRequests {
+		if errors.As(err, &refused) && (refused.status == http.StatusNotFound || refused.status == http.StatusGone) {
 			continue
 		}
 		if err != nil {
@@ -230,10 +229,23 @@ type statusError struct {
 
 func (e *statusError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
 
+func doRequest(client *http.Client, request *http.Request) (*http.Response, error) {
+	if client == nil {
+		return nil, errors.New("MCP sign-in requires an HTTP client")
+	}
+	if request.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+		// Redirects can replay the entire form, including its credentials.
+		local := *client
+		local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return local.Do(request)
+	}
+	return client.Do(request)
+}
+
 // send returns the body of a successful answer; any other is a *statusError.
 func send(client *http.Client, request *http.Request) ([]byte, error) {
 	request.Header.Set("Accept", "application/json")
-	response, err := client.Do(request)
+	response, err := doRequest(client, request)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +285,20 @@ func secureURL(address string) (*url.URL, error) {
 }
 
 func sameOrigin(a, b *url.URL) bool {
-	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // covers says whether a resource identifier is for target: the same address, or

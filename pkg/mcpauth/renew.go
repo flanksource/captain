@@ -73,11 +73,18 @@ func (s Source) Token(ctx context.Context, refused string) (Grant, error) {
 	if grant.Ended() {
 		return Grant{}, ErrSignInEnded
 	}
+	if refused != "" && grant.AccessToken == refused {
+		return Grant{}, errors.New("the sign-in service returned the access token the MCP server refused")
+	}
 	return grant, nil
 }
 
 func (g Grant) usable(refused string) bool {
-	return g.AccessToken != refused && (g.ExpiresAt.IsZero() || time.Until(g.ExpiresAt) > renewBefore)
+	var margin time.Duration
+	if g.RefreshToken != "" {
+		margin = min(renewBefore, g.ExpiresAt.Sub(g.IssuedAt)/2)
+	}
+	return g.AccessToken != refused && (g.ExpiresAt.IsZero() || time.Until(g.ExpiresAt) > margin)
 }
 
 // renew returns the grant without its tokens once the service says that it is
@@ -129,7 +136,8 @@ func (s server) token(ctx context.Context, client *http.Client, form url.Values)
 	}
 	grant := Grant{server: s, AccessToken: answer.AccessToken, RefreshToken: answer.RefreshToken}
 	if answer.ExpiresIn > 0 {
-		grant.ExpiresAt = time.Now().Add(time.Duration(answer.ExpiresIn) * time.Second)
+		grant.IssuedAt = time.Now()
+		grant.ExpiresAt = grant.IssuedAt.Add(time.Duration(answer.ExpiresIn) * time.Second)
 	}
 	return grant, nil
 }
