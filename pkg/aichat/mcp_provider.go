@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"sync"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
@@ -33,6 +34,9 @@ type MCPServer struct {
 	URL            string
 	Headers        map[string]string
 	StreamableHTTP bool
+	// HTTPClient reaches a URL server, or nil for the default. With an
+	// mcpauth.Transport it calls the server as a person who signed in to it.
+	HTTPClient *http.Client
 }
 
 type MCPToolProviderOptions struct {
@@ -194,9 +198,17 @@ func mcpTransport(server MCPServer) (transport.Interface, error) {
 	case server.Command != "":
 		return transport.NewStdio(server.Command, append([]string(nil), server.Env...), server.Args...), nil
 	case server.StreamableHTTP:
-		return transport.NewStreamableHTTP(server.URL, transport.WithHTTPHeaders(maps.Clone(server.Headers)))
+		options := []transport.StreamableHTTPCOption{transport.WithHTTPHeaders(maps.Clone(server.Headers))}
+		if server.HTTPClient != nil {
+			options = append(options, transport.WithHTTPBasicClient(server.HTTPClient))
+		}
+		return transport.NewStreamableHTTP(server.URL, options...)
 	default:
-		return transport.NewSSE(server.URL, transport.WithHeaders(maps.Clone(server.Headers)))
+		options := []transport.ClientOption{transport.WithHeaders(maps.Clone(server.Headers))}
+		if server.HTTPClient != nil {
+			options = append(options, transport.WithHTTPClient(server.HTTPClient))
+		}
+		return transport.NewSSE(server.URL, options...)
 	}
 }
 
