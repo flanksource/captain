@@ -100,6 +100,9 @@ type ToolDefinition struct {
 	// DefaultPermission controls exposure: deny omits the tool, ask routes calls
 	// through Config.OnApproval, allow auto-runs, and auto defers to runtime policy.
 	DefaultPermission ToolPolicy
+	// AsksUser marks the tool the agent asks a person questions with. Set it only
+	// when somebody can answer: the agent is told to use it and wait.
+	AsksUser bool `json:",omitempty"`
 	// Operation is the clicky RPC operation this tool projects, when it projects
 	// one. It carries the originating entity, verb, scope, method and path as the
 	// typed model clicky already has, so a permission rule can select on them

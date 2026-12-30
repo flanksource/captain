@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/api"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -109,6 +110,7 @@ var _ = Describe("Codex Agent caller tools", func() {
 			map[string]any{"captain": map[string]any{
 				"url": "http://127.0.0.1:43210/mcp", "http_headers": map[string]string{"Authorization": "Bearer secret"},
 				"required": true, "enabled": true, "default_tools_approval_mode": "approve",
+				"tool_timeout_sec": int(callertools.ToolTimeout.Seconds()),
 			}},
 		),
 		Entry("is empty without caller tools", nil, map[string]any{}),

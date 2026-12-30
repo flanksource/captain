@@ -105,7 +105,7 @@ interface InitializeParams {
   monitorEvents?: string[];
   mcpServers?: Record<
     string,
-    { type: "http"; url: string; headers?: Record<string, string> }
+    { type: "http"; url: string; headers?: Record<string, string>; timeout?: number }
   >;
   // strictMcpConfig limits the session to mcpServers. Absent, the SDK also
   // loads every ambient server: .mcp.json, user settings, plugins.

@@ -129,6 +129,20 @@ func (s *Service) setThreadTitle(ctx context.Context, threadID string, update Ti
 	}
 }
 
+// conversationTools are the tools bound to one thread rather than to the
+// catalog. A chat with no caller tools gets none, and only a chat whose
+// approvals are durable can wait for the person to answer a question.
+func (s *Service) conversationTools(threadID string, definitions []api.ToolDefinition) []api.ToolDefinition {
+	if threadID == "" || len(definitions) == 0 || s.options.Threads == nil {
+		return nil
+	}
+	tools := []api.ToolDefinition{s.sessionTitleTool(threadID)}
+	if s.options.Authority != nil {
+		tools = append(tools, askUserTool())
+	}
+	return tools
+}
+
 // sessionTitleTool lets the model name the conversation it is in. It is bound
 // to one thread and injected per request, so it never appears in the catalog
 // the user manages tool preferences against.

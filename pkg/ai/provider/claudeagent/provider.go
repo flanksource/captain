@@ -525,11 +525,13 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 	}
 
 	return initializeParams{
-		Cwd:                req.Cwd(),
-		Model:              bridgeModel(p.model),
-		Effort:             req.Effort,
-		SystemPrompt:       req.Prompt.System,
-		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions("AskUserQuestion", brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny)}, "\n\n"),
+		Cwd:          req.Cwd(),
+		Model:        bridgeModel(p.model),
+		Effort:       req.Effort,
+		SystemPrompt: req.Prompt.System,
+		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
+			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.cfg.Tools,
+		})}, "\n\n"),
 		AllowedTools:       allowed,
 		DisallowedTools:    disallowed,
 		AdditionalDirs:     req.Permissions.CleanDirectories(),

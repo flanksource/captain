@@ -34,6 +34,11 @@ const (
 	// through clients that cannot attach MCP request metadata. The runtime
 	// removes it before policy, schema validation, and handler execution.
 	ToolUseIDInputKey = "__captain_tool_use_id"
+	// ToolTimeout is how long Claude and Codex are told to wait for a caller tool.
+	// Both give up on an HTTP tool after about a minute by default, which one
+	// waiting on a person outlasts; the runtime and the run's budget already bound
+	// every call.
+	ToolTimeout = 24 * time.Hour
 )
 
 // Options defines one private caller-tool capability.
