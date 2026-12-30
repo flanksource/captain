@@ -17,6 +17,20 @@ import (
 )
 
 var _ = Describe("Claude Agent caller tools", func() {
+	It("does not recommend a question tool denied by request preferences", func() {
+		provider, err := New(ai.Config{Tools: []api.ToolDefinition{{
+			Name: "ask_user", AsksUser: true, DefaultPermission: api.ToolPolicyAsk,
+			Handler: func(context.Context, map[string]any) (any, error) { return nil, nil },
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(provider.Close)
+		request := ai.Request{ToolPreferences: api.ToolPreferences{"ask_user": api.ToolPolicyDeny}}
+		Expect(provider.prepareCallerTools(request)).To(Succeed())
+		params, err := provider.initializeParams(request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(params.AppendSystemPrompt).To(ContainSubstring("This run cannot receive answers"))
+	})
+
 	It("injects a request-scoped HTTP MCP endpoint", func() {
 		provider := &Provider{
 			model: "claude-sonnet-5",

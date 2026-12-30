@@ -47,7 +47,8 @@ func askUserTool() api.ToolDefinition {
 			},
 		},
 		ReadOnlyHint: &readOnly, DefaultPermission: api.ToolPolicyAsk, AsksUser: true,
-		Handler: answeredQuestions,
+		Questions: api.TerminalQuestionsFromInput,
+		Handler:   answeredQuestions,
 	}
 }
 
@@ -65,20 +66,6 @@ func answeredQuestions(_ context.Context, input map[string]any) (any, error) {
 		out[i] = map[string]any{"question": answer.Question.Text, "answer": answer.Choices}
 	}
 	return map[string]any{askUserAnswers: out}, nil
-}
-
-// typedApproval turns an ask_user call into the question request hosts render a
-// form for. Every other tool is approved as it was raised.
-func typedApproval(request api.ApprovalRequest) (api.ApprovalRequest, error) {
-	if request.Tool != AskUserToolName {
-		return request, nil
-	}
-	questions, err := api.TerminalQuestionsFromInput(request.Input)
-	if err != nil {
-		return request, fmt.Errorf("%s: %w", AskUserToolName, err)
-	}
-	request.Kind, request.Questions = api.ApprovalKindQuestion, questions
-	return request, nil
 }
 
 // answeredInput is the input an approved ask_user call runs with: the questions

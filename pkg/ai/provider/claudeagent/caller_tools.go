@@ -45,6 +45,7 @@ func (p *Provider) prepareCallerTools(req ai.Request) error {
 	endpoint := runtime.Endpoint()
 	p.callerToolsRuntime = runtime
 	p.callerTools = &endpoint
+	p.servedTools = definitions
 	return nil
 }
 

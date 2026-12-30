@@ -232,8 +232,8 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	// Bound to this thread and appended after resolution: the conversation's own
 	// name is not a preference the user manages. Chats that carry no caller tools
 	// at all stay that way — they are named from their opening message instead.
-	if conversation := s.conversationTools(chat.ThreadID, definitions); len(conversation) > 0 {
-		definitions = append(definitions, conversation...)
+	if chat.ThreadID != "" && len(definitions) > 0 && s.options.Threads != nil {
+		definitions = append(definitions, s.conversationTools(chat.ThreadID, set.Definitions, "")...)
 		appendSessionTitleInstruction(&spec)
 	}
 	config := profile.ProviderConfig
