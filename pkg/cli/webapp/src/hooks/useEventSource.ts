@@ -1,5 +1,10 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 
+/**
+ * `reconnecting` is a dropped connection the browser retries by itself.
+ * `closed` means the browser gave up, as it does when the server refuses the
+ * stream; closing the stream on unmount reports nothing.
+ */
 export type SSEStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
 export interface UseEventSourceOptions {
@@ -73,22 +78,32 @@ function subscribeToEventSource(
 
   eventSource.onopen = () => setStatus("open");
   eventSource.onmessage = (event) => dispatch("message", event.data);
-  eventSource.onerror = () => {
-    if (!closed) setStatus("reconnecting");
+  eventSource.onerror = (event) => {
+    if (closed || isFrame(event)) return;
+    setStatus(eventSource.readyState === EventSource.CLOSED ? "closed" : "reconnecting");
   };
 
   const listeners = (eventsKey ? eventsKey.split(",") : []).map((name) => {
-    const handler = (event: MessageEvent) => dispatch(name, event.data);
-    eventSource.addEventListener(name, handler as EventListener);
+    const handler = (event: Event) => {
+      if (isFrame(event)) dispatch(name, event.data);
+    };
+    eventSource.addEventListener(name, handler);
     return { name, handler };
   });
 
   return () => {
     closed = true;
     for (const { name, handler } of listeners) {
-      eventSource.removeEventListener(name, handler as EventListener);
+      eventSource.removeEventListener(name, handler);
     }
     eventSource.close();
-    setStatus("closed");
   };
+}
+
+/**
+ * A frame the server sent, as opposed to a connection error: both arrive as an
+ * `error` event when the frame is named `error`, and only the frame has data.
+ */
+function isFrame(event: Event): event is MessageEvent<string> {
+  return "data" in event && typeof event.data === "string";
 }

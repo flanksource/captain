@@ -3,6 +3,7 @@ import {
   useEffect,
   useReducer,
   useRef,
+  type Dispatch,
   type MutableRefObject,
 } from "react";
 import type {
@@ -10,7 +11,7 @@ import type {
   SessionUIMessage,
   SpecPermissionMode,
 } from "@flanksource/clicky-ui/ai";
-import { useEventSource } from "./useEventSource";
+import { useEventSource, type SSEStatus } from "./useEventSource";
 import { parseVerifyFrame, type VerifyFrame } from "../types/verifyReport";
 
 /** Immediate response of the async prompt "run" action. */
@@ -65,6 +66,7 @@ export interface ChatCapabilities {
   followUp: boolean;
   resume: boolean;
   setPermissionMode: boolean;
+  setModel?: boolean;
 }
 
 export interface ChatQueuedMessage {
@@ -91,6 +93,8 @@ export interface ChatStateFrame {
   summary?: PromptRunSummary;
   permissionMode?: SpecPermissionMode;
   permissionModes?: SpecPermissionMode[];
+  /** The model the run answers with now. */
+  model?: string;
 }
 
 export interface PromptRunFrame extends PromptRunHandle {
@@ -149,12 +153,22 @@ export interface PromptRunStreamState {
   verify: VerifyFrame | null;
   workspace?: RunWorkspaceFrame;
   approvals?: RunApprovalFrame[];
+  /** Set while the server refuses the stream; only an unknown run ends it. */
+  refusal?: StreamRefusal;
+}
+
+export interface StreamRefusal {
+  notFound: boolean;
+  message: string;
 }
 
 const PROMPT_RUN_BASE = "/api/captain/prompt/runs";
+const REFUSED_RETRY_MS = 3000;
 
 type PromptRunStreamReducerState = PromptRunStreamState & {
   done: boolean;
+  /** Holds a refused stream closed until it is tried again. */
+  paused?: boolean;
 };
 
 type PromptRunStreamAction =
@@ -172,7 +186,9 @@ type PromptRunStreamAction =
   | { type: "error"; summary: PromptRunSummary }
   | { type: "verify"; verify: VerifyFrame }
   | { type: "verify-error"; message: string }
-  | { type: "stream-handler-error"; message: string };
+  | { type: "stream-handler-error"; message: string }
+  | { type: "refused"; refusal: StreamRefusal }
+  | { type: "retry" };
 
 type MessageIndex = {
   byId: Map<string, SessionUIMessage>;
@@ -201,7 +217,19 @@ function streamReducer(
         approvals: undefined,
       };
     case "run":
-      return { ...state, run: action.run };
+      // The first frame of a connection: an earlier refusal is over.
+      return state.refusal
+        ? { ...state, run: action.run, refusal: undefined, error: undefined }
+        : { ...state, run: action.run };
+    case "refused":
+      return {
+        ...state,
+        refusal: action.refusal,
+        error: action.refusal.message,
+        ...(action.refusal.notFound ? { status: "error", done: true } : { paused: true }),
+      };
+    case "retry":
+      return { ...state, paused: false };
     case "workspace":
       return { ...state, workspace: action.workspace };
     case "approvals":
@@ -371,11 +399,14 @@ export function usePromptRunStream(
     [update],
   );
 
+  const onStatus = useRefusedStream(runID, basePath, Boolean(state.paused), update);
+
   useEventSource(url, {
-    enabled: Boolean(url) && !state.done,
+    enabled: Boolean(url) && !state.done && !state.paused,
     events: ["run", "entry", "state", "done", "error", "verify", "workspace", "approvals"],
     onEvent,
     onError,
+    onStatus,
   });
 
   return {
@@ -388,7 +419,51 @@ export function usePromptRunStream(
     verify: state.verify,
     ...(state.workspace ? { workspace: state.workspace } : {}),
     ...(state.approvals ? { approvals: state.approvals } : {}),
+    ...(state.refusal ? { refusal: state.refusal } : {}),
   };
+}
+
+/**
+ * Explains a stream the browser gave up on, which EventSource does without
+ * saying why, and tries it again unless the server does not know the run.
+ */
+function useRefusedStream(
+  runID: string | undefined,
+  basePath: string,
+  paused: boolean,
+  dispatch: Dispatch<PromptRunStreamAction>,
+) {
+  const current = useRef(runID);
+  current.current = runID;
+
+  useEffect(() => {
+    if (!paused) return;
+    const timer = setTimeout(() => dispatch({ type: "retry" }), REFUSED_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [dispatch, paused]);
+
+  return useCallback(
+    (status: SSEStatus) => {
+      if (status !== "closed" || !runID) return;
+      void explainRefusal(`${basePath}/${encodeURIComponent(runID)}`).then((refusal) => {
+        if (current.current === runID) dispatch({ type: "refused", refusal });
+      });
+    },
+    [basePath, dispatch, runID],
+  );
+}
+
+async function explainRefusal(runURL: string): Promise<StreamRefusal> {
+  const retrying = (message: string) => ({ notFound: false, message: `${message} Retrying.` });
+  try {
+    const response = await fetch(runURL);
+    if (response.status === 404) return { notFound: true, message: "This run was not found." };
+    if (response.ok) return retrying("The server refused this run's event stream.");
+    const status = [`HTTP ${response.status}`, (await response.text()).trim()].filter(Boolean).join(" ");
+    return retrying(`Could not open this run's event stream: ${status}.`);
+  } catch (error) {
+    return retrying(`Could not reach the server for this run: ${describeError(error)}.`);
+  }
 }
 
 function getMessageIndex(

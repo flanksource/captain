@@ -26,6 +26,8 @@ export type RunMonitorProps = {
   exitMode: RunExitMode;
   /** Why the run ended, when it failed. */
   error?: string;
+  /** Why the page is not following a run that has not ended. */
+  notice?: string;
   /** Continues the session from a terminal once the page can no longer. */
   resumeCommand?: string;
   chat?: SessionChatComposerProps;
@@ -52,6 +54,7 @@ export function RunMonitor({
   session,
   exitMode,
   error,
+  notice,
   resumeCommand,
   chat,
   pendingTools,
@@ -68,6 +71,8 @@ export function RunMonitor({
   showTheme = true,
 }: RunMonitorProps) {
   const ended = isEnded(run.phase);
+  // There is no run to start another after, or a command to wait for.
+  const offerNewRun = run.phase === "missing" || (ended && exitMode === "detached" && run.phase !== "disconnected");
   const [showChanges, setShowChanges] = useState(false);
   const gitPanel = useMemo(
     () => (
@@ -109,7 +114,7 @@ export function RunMonitor({
         onShowChanges={() => setShowChanges(true)}
         {...(!ended && onStop ? { onStop } : {})}
         {...(run.phase === "idle" && onFinish ? { onFinish } : {})}
-        {...(ended && exitMode === "detached" && run.phase !== "disconnected" && onNewRun ? { onNewRun } : {})}
+        {...(offerNewRun && onNewRun ? { onNewRun } : {})}
       />
       {members && members.length > 1 && (
         <MemberTabs members={members} active={activeMember} onSelect={onSelectMember} />
@@ -123,7 +128,12 @@ export function RunMonitor({
           {...(resumeCommand ? { resumeCommand } : {})}
         />
       )}
-      {run.phase === "starting" ? (
+      {notice && !ended && (
+        <p role="status" className="shrink-0 border-b border-amber-500/50 bg-amber-500/10 py-density-3 text-sm">
+          <span className={`block px-density-4 ${MONITOR_WIDTH}`}>{notice}</span>
+        </p>
+      )}
+      {run.phase === "missing" && !session.messages?.length ? null : run.phase === "starting" ? (
         <p className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           Preparing the {workspace.worktree ? "worktree" : "directory"} and starting the agent…
         </p>
@@ -217,6 +227,7 @@ function EndNotice({
 
 function endHeadline(phase: RunPhase, exitMode: RunExitMode) {
   if (phase === "disconnected") return "The captain command has exited. This page no longer updates.";
+  if (phase === "missing") return "This run was not found.";
   if (exitMode === "detached") {
     return { finished: "Run finished.", failed: "Run failed.", stopped: "Run stopped." }[phase as "finished"];
   }

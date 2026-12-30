@@ -19,6 +19,7 @@ const PHASE: Record<RunPhase, { label: string; dot: string }> = {
   failed: { label: "Failed", dot: "bg-destructive" },
   stopped: { label: "Stopped", dot: "bg-muted-foreground" },
   disconnected: { label: "Disconnected", dot: "bg-muted-foreground" },
+  missing: { label: "Not found", dot: "bg-muted-foreground" },
 };
 
 export function PhaseDot({ phase }: { phase: RunPhase }) {
@@ -109,7 +110,11 @@ export function RunHeader({
   onNewRun?: () => void;
 }) {
   return (
-    <Bar width={MONITOR_WIDTH} second={<WorkspaceLine workspace={workspace} git={git} onShowChanges={onShowChanges} />}>
+    <Bar
+      width={MONITOR_WIDTH}
+      // A run that does not exist works nowhere.
+      second={run.phase === "missing" ? null : <WorkspaceLine workspace={workspace} git={git} onShowChanges={onShowChanges} />}
+    >
       <h1 className="min-w-0 truncate text-sm font-semibold">{run.title}</h1>
       <span role="status" className="inline-flex shrink-0 items-center gap-density-1 text-xs">
         <PhaseDot phase={run.phase} />
