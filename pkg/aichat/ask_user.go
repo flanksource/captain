@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,6 +51,30 @@ func askUserTool() api.ToolDefinition {
 		Questions: api.TerminalQuestionsFromInput,
 		Handler:   answeredQuestions,
 	}
+}
+
+// AskUserTool is ask_user for a host that puts the questions to the person
+// itself: the call waits in ask, not in an approval, so no permission mode
+// answers it and no approval broker is needed.
+func AskUserTool(ask api.ApprovalFunc) api.ToolDefinition {
+	tool := askUserTool()
+	tool.DefaultPermission = api.ToolPolicyAllow
+	tool.Handler = func(ctx context.Context, input map[string]any) (any, error) {
+		request, err := tool.ApprovalRequest(input, "", "")
+		if err != nil {
+			return nil, err
+		}
+		request.LegacyContract = false
+		decision, err := ask(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		if !decision.Allow {
+			return nil, fmt.Errorf("the user did not answer: %s", cmp.Or(decision.Message, "they declined the questions"))
+		}
+		return answeredQuestions(ctx, answeredInput(input, decision.UpdatedInput))
+	}
+	return tool
 }
 
 func answeredQuestions(_ context.Context, input map[string]any) (any, error) {

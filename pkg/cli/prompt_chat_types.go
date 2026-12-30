@@ -26,6 +26,8 @@ type ChatStateFrame struct {
 	// the postures its runtime honours.
 	PermissionMode  api.PermissionMode   `json:"permissionMode,omitempty"`
 	PermissionModes []api.PermissionMode `json:"permissionModes,omitempty"`
+	// Model is the model the run answers with now.
+	Model string `json:"model,omitempty"`
 }
 
 type PromptRunFrame struct {
@@ -95,6 +97,15 @@ type ChatPermissionModeResponse struct {
 	PermissionMode api.PermissionMode `json:"permissionMode"`
 }
 
+type ChatModelRequest struct {
+	Model string `json:"model"`
+}
+
+type ChatModelResponse struct {
+	RunID string `json:"runId"`
+	Model string `json:"model"`
+}
+
 type ChatMessageResponse struct {
 	RunID        string           `json:"runId,omitempty"`
 	MessageID    string           `json:"messageId"`
@@ -128,7 +139,23 @@ func chatCapabilitiesForRuntime(provider *api.ModelProvider, mode api.RuntimeMod
 		FollowUp:          caps.Interrupt && caps.Resume,
 		Resume:            caps.Resume,
 		SetPermissionMode: caps.SetPermissionMode,
+		SetModel:          caps.SetModel,
 	}
+}
+
+// personCapabilities is what the person may do with a chat on the runtime: its
+// capabilities, less the controls the run's tool permissions deny them.
+func personCapabilities(provider *api.ModelProvider, mode api.RuntimeMode, tools api.Tools) ChatCapabilities {
+	capabilities := chatCapabilitiesForRuntime(provider, mode)
+	capabilities.SetPermissionMode = capabilities.SetPermissionMode && tools.AllowsPersonControl(provider, api.ToolSetPermissionMode)
+	capabilities.SetModel = capabilities.SetModel && tools.AllowsPersonControl(provider, api.ToolSetModel)
+	return capabilities
+}
+
+// renderedCapabilities is personCapabilities for a run that has yet to start.
+func renderedCapabilities(rendered PromptRenderResult) ChatCapabilities {
+	p, _ := api.ProviderByName(rendered.Provider)
+	return personCapabilities(p, api.RuntimeMode(rendered.Mode), rendered.Input.Permissions.Tools)
 }
 
 // chatCapabilitiesFor resolves the runtime from a rendered result's provider and

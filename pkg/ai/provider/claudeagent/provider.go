@@ -46,6 +46,8 @@ const (
 	methodShutdown   = "shutdown"
 	// methodSetPermissionMode switches the live query's posture (Query.setPermissionMode).
 	methodSetPermissionMode = "set_permission_mode"
+	// methodSetModel switches the live query's model (Query.setModel).
+	methodSetModel = "set_model"
 )
 
 // methodCanUseTool is the server→client request agent.ts sends to broker a
@@ -105,8 +107,9 @@ var newAgentProcess = func(provider *Provider) (*exec.Process, error) {
 
 // Provider drives a supervised Claude Agent SDK process over JSON-RPC.
 type Provider struct {
-	model string
-	cfg   ai.Config
+	modelMu sync.RWMutex // guards model, which SetModel changes mid-session
+	model   string
+	cfg     ai.Config
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -128,6 +131,10 @@ type Provider struct {
 
 	activeMu sync.Mutex
 	active   *turnState
+
+	// reportedCost is the part of the SDK session's running cost that delivered
+	// results have carried. It belongs to the notification goroutine.
+	reportedCost float64
 
 	sessMu    sync.Mutex
 	sessionID string
@@ -175,11 +182,18 @@ func New(cfg ai.Config) (*Provider, error) {
 	return provider, nil
 }
 
-func (p *Provider) GetModel() string          { return p.model }
+func (p *Provider) GetModel() string {
+	p.modelMu.RLock()
+	defer p.modelMu.RUnlock()
+	return p.model
+}
 func (p *Provider) GetRuntime() ai.Runtime    { return ai.RuntimeOf(ai.Anthropic, ai.ModeAgent) }
 func (p *Provider) SupportsCallerTools() bool { return true }
 
-var _ api.ToolCapableProvider = (*Provider)(nil)
+var (
+	_ api.ToolCapableProvider     = (*Provider)(nil)
+	_ api.ModelSwitchableProvider = (*Provider)(nil)
+)
 
 // Execute drains its own ExecuteStream into a buffered ai.Response. When the
 // request carries a structured-output schema, the validated JSON the SDK
@@ -247,7 +261,7 @@ func (p *Provider) Execute(ctx context.Context, req ai.Request) (*ai.Response, e
 
 	resp := &ai.Response{
 		Text:            text.String(),
-		Model:           p.model,
+		Model:           p.GetModel(),
 		Runtime:         ai.RuntimeOf(ai.Anthropic, ai.ModeAgent),
 		Usage:           usage,
 		Duration:        time.Since(start),
@@ -502,7 +516,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 	}
 
 	approvalMode := "auto"
-	disallowed := tools.DenyList()
+	disallowed := req.Permissions.Tools.ClaudeDenyList(tools)
 	if brokered {
 		approvalMode = "ask"
 	} else {
@@ -528,7 +542,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 
 	return initializeParams{
 		Cwd:          req.Cwd(),
-		Model:        bridgeModel(p.model),
+		Model:        bridgeModel(p.GetModel()),
 		Effort:       req.Effort,
 		SystemPrompt: req.Prompt.System,
 		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{

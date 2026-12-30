@@ -184,9 +184,10 @@ export function runBody(value: AIPromptRunValue, detail: PromptDetail): Record<s
 }
 
 export function runPhase(
-  stream: Pick<PromptRunStreamState, "status" | "summary" | "error" | "chatState" | "messages">,
+  stream: Pick<PromptRunStreamState, "status" | "summary" | "error" | "chatState" | "messages" | "refusal">,
   serverGone: boolean,
 ): RunPhase {
+  if (stream.refusal?.notFound) return "missing";
   if (stream.status === "done") return "finished";
   if (stream.status === "error") return (stream.summary?.error ?? stream.error) === "stopped" ? "stopped" : "failed";
   if (serverGone) return "disconnected";
@@ -211,33 +212,44 @@ export function elapsedLabel(milliseconds: number) {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+const usable = (mode: RuntimeCatalogFamily["modes"][number]) =>
+  !mode.disabled && (mode.availability?.state ?? "available") === "available";
+
+const familiesOf = (catalog: RuntimeCatalogFamily[], provider?: string) =>
+  provider ? catalog.filter((family) => family.provider === provider) : catalog;
+
+/** Why `mode` cannot run here on `provider`, or on any when it is unknown. */
+export function unavailableMode(mode: string | undefined, catalog: RuntimeCatalogFamily[], provider?: string) {
+  const entries = familiesOf(catalog, provider).flatMap((family) => family.modes.filter((entry) => entry.mode === mode));
+  if (!mode || entries.some(usable)) return undefined;
+  const why = entries[0]?.availability;
+  return [`This run asks for ${mode} mode, which is not available here.`, why?.reason, why?.remediation].filter(Boolean).join(" ");
+}
+
 /**
- * `value` with every mode that cannot run here replaced by one that can, and why.
- * The runtime picker cannot show a mode no provider offers. Undefined when nothing
- * can run at all.
+ * `value` with every mode that cannot run here replaced by one of its provider's
+ * that can, and why. Undefined when nothing can run at all.
  */
 export function withAvailableModes(
   value: AIPromptRunValue,
   catalog: RuntimeCatalogFamily[],
+  providerOf: (model?: string) => string | undefined = () => undefined,
 ): { value: AIPromptRunValue; notices: string[] } | undefined {
-  const usable = (mode: RuntimeCatalogFamily["modes"][number]) =>
-    !mode.disabled && (mode.availability?.state ?? "available") === "available";
   const fallback = catalog.flatMap((family) => family.modes).find(usable)?.mode;
   if (!fallback) return undefined;
   const notices = new Set<string>();
-  const available = <T extends { mode?: string }>(runtime: T): T => {
-    const { mode } = runtime;
-    if (!mode || catalog.some((family) => family.modes.some((entry) => entry.mode === mode && usable(entry)))) return runtime;
-    const family = catalog.find((entry) => entry.modes.some((candidate) => candidate.mode === mode));
+  const available = <T extends { model?: string; mode?: string }>(runtime: T): T => {
+    const provider = providerOf(runtime.model);
+    const why = unavailableMode(runtime.mode, catalog, provider);
+    if (!why) return runtime;
+    const family = familiesOf(catalog, provider).find((entry) => entry.modes.some((candidate) => candidate.mode === runtime.mode));
     // API mode has no agent tools and its own billing, so another local mode comes first.
     const candidates = family?.modes.filter(usable) ?? [];
-    const replacement = (candidates.find((entry) => entry.mode !== "api") ?? candidates[0])?.mode ?? fallback;
-    const why = family?.modes.find((entry) => entry.mode === mode)?.availability;
-    notices.add(
-      [`This run asks for ${mode} mode, which is not available here.`, why?.reason, why?.remediation, `Using ${replacement} mode instead.`]
-        .filter(Boolean)
-        .join(" "),
-    );
+    // A model cannot run on another provider's mode, so one with none left keeps its own.
+    const replacement =
+      (candidates.find((entry) => entry.mode !== "api") ?? candidates[0])?.mode ?? (provider ? undefined : fallback);
+    if (!replacement) return runtime;
+    notices.add(`${why} Using ${replacement} mode instead.`);
     return { ...runtime, mode: replacement };
   };
   return {

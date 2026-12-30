@@ -11,6 +11,7 @@
 //     prompt {uuid, text, attachments?} -> reply {accepted:true}
 //     interrupt          -> reply {}
 //     set_permission_mode {mode} -> reply {} (applies to the live query)
+//     set_model {model}  -> reply {} (applies from the next response)
 //     shutdown           -> reply {} then exit
 //   server -> client notifications:
 //     session/init   {session_id, model, tools}
@@ -422,6 +423,27 @@ async function handleSetPermissionMode(
   }
 }
 
+async function handleSetModel(id: JsonRpcId, params: { model?: string }) {
+  if (!activeQuery) {
+    replyError(id, -32002, "not initialized");
+    return;
+  }
+  if (!params.model) {
+    replyError(id, -32602, "set_model requires a model");
+    return;
+  }
+  try {
+    await activeQuery.setModel(params.model);
+    reply(id, {});
+  } catch (err) {
+    replyError(
+      id,
+      -32603,
+      `set_model failed: ${(err as Error)?.message || err}`,
+    );
+  }
+}
+
 function handleShutdown(id: JsonRpcId) {
   if (turns) {
     turns.end();
@@ -476,6 +498,9 @@ rl.on("line", (line) => {
         id,
         (req.params as { mode?: Options["permissionMode"] }) || {},
       );
+      break;
+    case "set_model":
+      handleSetModel(id, (req.params as { model?: string }) || {});
       break;
     case "shutdown":
       handleShutdown(id);

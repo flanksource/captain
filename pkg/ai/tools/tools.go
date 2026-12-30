@@ -347,6 +347,10 @@ func resolveDefinitionPolicies(definitions []api.ToolDefinition, opts ResolveOpt
 		if definition.AsksUser && definition.NeedsApproval() && policy == ToolPolicyAllow {
 			policy = ToolPolicyAsk
 		}
+		// One whose handler asks the person itself needs no approval to ask.
+		if definition.AsksUser && definition.DefaultPermission == ToolPolicyAllow && policy == ToolPolicyAsk {
+			policy = ToolPolicyAllow
+		}
 		policies[definition.Name] = policy
 	}
 	return policies, nil

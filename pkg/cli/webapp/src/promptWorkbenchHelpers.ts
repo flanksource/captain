@@ -1,6 +1,7 @@
 import type { ComboboxOption } from "@flanksource/clicky-ui/components";
 import type { ChatModel } from "@flanksource/clicky-ui/chat";
 import type { PromptSelectionSummary, PromptSummary } from "./promptData";
+import { SCRATCH_PROMPT_ID } from "./promptDetailState";
 import { namedPromptSummary, type NamedPrompt } from "./promptNames";
 
 const SOURCE_GROUP_ORDER = ["embedded", "local", "executed"];
@@ -33,18 +34,19 @@ export function promptOptions(
   return [...all]
     .sort(
       (a, b) =>
-        sourceRank(a.sourceKind) - sourceRank(b.sourceKind) ||
-        a.name.localeCompare(b.name),
+        sourceRank(a) - sourceRank(b) || a.name.localeCompare(b.name),
     )
     .map((prompt) => ({
       value: prompt.id,
       label: prompt.name,
-      group: prompt.sourceKind,
+      // The scratch prompt leads the list on its own, with no source to name.
+      ...(prompt.id === SCRATCH_PROMPT_ID ? {} : { group: prompt.sourceKind }),
       title: prompt.description || prompt.relPath,
     }));
 }
 
-function sourceRank(sourceKind: string) {
+function sourceRank({ id, sourceKind }: PromptSelectionSummary) {
+  if (id === SCRATCH_PROMPT_ID) return -1;
   const rank = SOURCE_GROUP_ORDER.indexOf(sourceKind);
   return rank === -1 ? SOURCE_GROUP_ORDER.length : rank;
 }

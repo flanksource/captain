@@ -31,6 +31,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/tools/exectool"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptcontext"
+	"github.com/flanksource/captain/pkg/runclock"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/commons-db/workspace"
 	"github.com/flanksource/commons/logger"
@@ -260,7 +261,7 @@ func execute(ctx context.Context, in Input, rec *Recorder) (Result, bool, error)
 		logger.Warnf("promptrun: %s", warning)
 	}
 	in.Config.Model = admission.model
-	ctx, cancel := context.WithTimeout(ctx, admission.timeout)
+	ctx, cancel := runclock.WithTimeout(ctx, admission.timeout)
 	defer cancel()
 	if err := bindApprovals(ctx, &in, rec); err != nil {
 		return Result{}, false, err

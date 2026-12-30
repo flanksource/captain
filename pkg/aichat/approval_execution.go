@@ -69,7 +69,7 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	if continuation.pendingAskUser == api.ApprovalKindQuestion {
 		definitions = slices.DeleteFunc(definitions, namedAskUser)
 	}
-	definitions = append(definitions, s.conversationTools(threadID, set.Definitions, continuation.pendingAskUser)...)
+	definitions = append(definitions, s.conversationTools(threadID, set.Definitions, continuation.Spec, continuation.pendingAskUser)...)
 	config := profile.ProviderConfig
 	config.Model = continuation.Spec.Model
 	config.Budget = continuation.Spec.Budget

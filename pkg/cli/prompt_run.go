@@ -132,15 +132,13 @@ func launchRendered(ctx context.Context, launch promptLaunch) (PromptRunResult, 
 	}
 	// A sandbox that runs whole runs is handed them only by promptrun.Run, which a chat's provider
 	// bypasses, and its environment can't resume a session for a follow-up: launch it as a run.
-	if chat && promptrun.RunsWhole(rendered.Config) {
+	// A prompt with nothing to generate has no conversation either.
+	if chat && (promptrun.RunsWhole(rendered.Config) || rendered.Input.IsVerifyOnly()) {
 		chat, launch.Chat = false, false
 	}
 	if chat {
 		if rendered.Input.Prompt.HasSchema() {
 			return PromptRunResult{}, errors.New("chat mode does not support structured-output prompts")
-		}
-		if workflowConfigured(rendered.Input.Workflow) {
-			return PromptRunResult{}, errors.New("chat mode does not support workflow-backed prompts")
 		}
 		if len(rendered.Input.MCP) > 0 {
 			return PromptRunResult{}, errors.New("chat mode does not support prompts that select mcp catalog tools")
@@ -182,7 +180,7 @@ func launchAsyncRun(launch promptLaunch) (PromptRunResult, error) {
 	}
 	stream.onComplete = launch.OnComplete
 	stream.onReplace = func(fallback PromptRenderResult) { rendered = fallback }
-	capabilities := chatCapabilitiesFor(rendered.Provider, rendered.Mode)
+	capabilities := renderedCapabilities(rendered)
 	stream.setRun(PromptRunFrame{
 		RunID: runID, Name: rendered.Name, Prompt: rendered.Input.Prompt.User, StartedAt: time.Now(), Status: "running", Chat: chat, Model: rendered.Model,
 		Provider: rendered.Provider, Mode: rendered.Mode, Capabilities: capabilities,

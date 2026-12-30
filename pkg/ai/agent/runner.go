@@ -23,6 +23,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/tracing"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/captain/pkg/runclock"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/merge"
 )
@@ -101,7 +102,7 @@ func (r *Runner[T]) run(ctx context.Context, scope Scope, trace *tracing.Run) (R
 	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		ctx, cancel = runclock.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	resp := &ai.Response{Workspace: &api.Workspace{Repo: r.Repo, Cwd: r.Cwd}}

@@ -59,6 +59,24 @@ AI chat asks through the `ask_user` caller tool. The turn waits on a durable `qu
 
 HTTP runs use their host's configured broker and never inherit the server process's terminal. An explicitly supplied `Config.OnApproval` callback remains authoritative. Answered or refused native question calls are resolved by their tool-call IDs; an outstanding native question cannot make a foreground run succeed.
 
+## The run page
+
+`captain prompt run --ui` shows a run's approvals and questions on its page, whether or not the run is a chat. Claude Agent asks with its native question tool. Codex app-server asks with the `ask_user` caller tool in every permission mode, so `auto` still waits for the person. The setup page says so when the chosen runtime cannot ask. The run's timeout does not count down while a request is open.
+
+A chat runs a prompt's workflow after every turn, so its checks and commits always cover the current files. When a check fails after its retries, the chat stays open for a follow-up. Finishing it then reports the last verdict.
+
+## Who may ask, and who may switch
+
+Three `permissions.tools` names are enforced by Captain itself, so they mean the same on every runtime:
+
+| Name | `deny` | Unset | `allow` |
+| --- | --- | --- | --- |
+| `ask_user` | The agent cannot ask questions | It can, when somebody is there to answer | Same as unset |
+| `set_permission_mode` | The person cannot switch the live run's permission mode | The person can, the agent cannot | Claude may also enter plan mode itself |
+| `set_model` | The person cannot switch the live run's model | The person can, the agent cannot | Same as unset |
+
+`AskUserQuestion` and `request_user_input` count as `ask_user`. A denied switch is hidden on the run page and refused by the server. Claude's own `EnterPlanMode` is denied unless `EnterPlanMode` or `set_permission_mode` is allowed.
+
 ## Migrating from `CanUseTool`
 
 The approval callback was renamed and widened. The old names remain as deprecated aliases until the unified-approval Phase 6.

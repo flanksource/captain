@@ -45,6 +45,11 @@ type turnState struct {
 	// approval Codex raises for it names the item but carries no files.
 	fileChangesMu sync.Mutex
 	fileChanges   map[string]json.RawMessage
+
+	// req is the turn's request, which a turn that carries on with a late
+	// answer runs under too.
+	req       ai.Request
+	questions asyncQuestions
 }
 
 // ids returns the thread and turn the turn runs in, once they are known.

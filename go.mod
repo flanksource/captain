@@ -18,8 +18,8 @@ require (
 	github.com/flanksource/clicky/cache/swr v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
 	github.com/flanksource/commons v1.67.3
-	github.com/flanksource/commons-db v0.1.171
-	github.com/flanksource/commons-db/recordstore v0.1.171
+	github.com/flanksource/commons-db v0.1.180
+	github.com/flanksource/commons-db/recordstore v0.1.180
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
 	github.com/flanksource/commons-db/recordstore/parquet v0.1.128
 	github.com/flanksource/deps v1.0.72
@@ -161,8 +161,8 @@ require (
 	github.com/extism/go-sdk v1.7.1 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
-	github.com/flanksource/commons-db/cmd/query v0.1.171 // indirect
-	github.com/flanksource/commons-db/tracing v0.1.171 // indirect
+	github.com/flanksource/commons-db/cmd/query v0.1.180 // indirect
+	github.com/flanksource/commons-db/tracing v0.1.180 // indirect
 	github.com/flanksource/gavel/sdk v0.1.1 // indirect
 	github.com/flanksource/gomplate/v4 v4.0.15 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
@@ -175,6 +175,7 @@ require (
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/go-git/go-billy/v5 v5.9.0 // indirect
 	github.com/go-git/go-git/v5 v5.19.2 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.7 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
@@ -318,6 +319,7 @@ require (
 	github.com/skeema/knownhosts v1.3.2 // indirect
 	github.com/sosodev/duration v1.4.0 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
+	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
 	github.com/superfly/ltx v0.5.2 // indirect
 	github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834 // indirect
 	github.com/tetratelabs/wazero v1.11.0 // indirect

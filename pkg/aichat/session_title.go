@@ -132,12 +132,14 @@ func (s *Service) setThreadTitle(ctx context.Context, threadID string, update Ti
 
 // conversationTools keeps the host's ask_user intact, including when policy
 // hides it. A suspended call retains its original identity across catalog changes.
-func (s *Service) conversationTools(threadID string, catalog []api.ToolDefinition, pending api.ApprovalKind) []api.ToolDefinition {
+// The built-in one is offered only when the chat's tool permissions let the agent ask.
+func (s *Service) conversationTools(threadID string, catalog []api.ToolDefinition, spec api.Spec, pending api.ApprovalKind) []api.ToolDefinition {
 	tools := []api.ToolDefinition{s.sessionTitleTool(threadID)}
 	if s.options.Authority == nil || pending == api.ApprovalKindTool {
 		return tools
 	}
-	if pending == api.ApprovalKindQuestion || !slices.ContainsFunc(catalog, namedAskUser) {
+	offered := spec.Permissions.Tools.AllowsQuestions(spec.Provider) && !slices.ContainsFunc(catalog, namedAskUser)
+	if pending == api.ApprovalKindQuestion || offered {
 		tools = append(tools, askUserTool())
 	}
 	return tools

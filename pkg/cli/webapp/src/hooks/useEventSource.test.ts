@@ -8,9 +8,13 @@ import { useEventSource } from "./useEventSource";
  */
 class MockEventSource {
   static instances: MockEventSource[] = [];
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: (() => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  readyState = 0;
   closed = false;
   private readonly listeners = new Map<
     string,
@@ -36,9 +40,21 @@ class MockEventSource {
   }
 
   emit(name: string, data: string) {
-    const event = { data } as MessageEvent;
+    const event = { type: name, data } as MessageEvent;
+    // A frame named `error` reaches the onerror handler too, as in a browser.
+    if (name === "error") this.onerror?.(event);
     for (const handler of this.listeners.get(name) ?? []) {
       handler(event);
+    }
+  }
+
+  /** A connection error: an `error` event without data, to both kinds of handler. */
+  fail(readyState: number) {
+    this.readyState = readyState;
+    const event = new Event("error");
+    this.onerror?.(event);
+    for (const handler of this.listeners.get("error") ?? []) {
+      handler(event as MessageEvent);
     }
   }
 }
@@ -103,6 +119,44 @@ describe("useEventSource", () => {
     });
     expect(onEvent).toHaveBeenCalledWith("entry", "fine");
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  function subscribe() {
+    const onEvent = vi.fn();
+    const onStatus = vi.fn();
+    const view = renderHook(() =>
+      useEventSource("http://test/stream", { events: ["error"], onEvent, onStatus }),
+    );
+    return { onEvent, onStatus, view, source: MockEventSource.instances[0]! };
+  }
+
+  it("forwards a server's error frame without reporting a lost connection", () => {
+    const { onEvent, onStatus, source } = subscribe();
+
+    act(() => source.emit("error", '{"error":"boom"}'));
+
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith("error", '{"error":"boom"}');
+    expect(onStatus).not.toHaveBeenCalledWith("reconnecting");
+  });
+
+  it.each([
+    ["a dropped connection the browser retries", MockEventSource.CONNECTING, "reconnecting"],
+    ["a stream the server refused", MockEventSource.CLOSED, "closed"],
+  ])("reports %s as a status, not as an error event", (_, readyState, status) => {
+    const { onEvent, onStatus, source } = subscribe();
+
+    act(() => source.fail(readyState));
+
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(onStatus).toHaveBeenLastCalledWith(status);
+  });
+
+  it("does not report closed when it closes the stream itself", () => {
+    const { onStatus, view } = subscribe();
+
+    view.unmount();
+
+    expect(onStatus).not.toHaveBeenCalledWith("closed");
   });
 
   it("wraps the default message dispatch the same way", () => {

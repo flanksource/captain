@@ -1,6 +1,7 @@
 package promptrun
 
 import (
+	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
@@ -61,6 +62,29 @@ func FailureReason(verdicts []agent.VerifyResult) string {
 		return last.Report.Reason
 	}
 	return "verification failed"
+}
+
+// maxFailureOutput bounds the check output FailureDetail quotes: a verifier
+// keeps up to a megabyte for the agent, far more than an error message holds.
+const maxFailureOutput = 8 << 10
+
+// FailureDetail is FailureReason followed by the check that failed and the tail
+// of its output, for a reader who has nothing else to diagnose the run from;
+// empty when the run passed.
+func FailureDetail(verdicts []agent.VerifyResult) string {
+	reason := FailureReason(verdicts)
+	if reason == "" {
+		return ""
+	}
+	report := verdicts[len(verdicts)-1].Report
+	if report == nil {
+		return reason
+	}
+	output := strings.TrimSpace(report.Feedback)
+	if len(output) > maxFailureOutput {
+		output = "…" + strings.ToValidUTF8(output[len(output)-maxFailureOutput:], "")
+	}
+	return strings.TrimSpace(reason + "\n\n" + report.Name + "\n" + output)
 }
 
 // FinalReport is the run's verdict: everything the last round judged, as one

@@ -298,6 +298,13 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 			environment[name] = getenv(name)
 		}
 	}
+	for _, adapter := range cliAdapters() {
+		for _, login := range adapter.logins {
+			if login.homeEnv != "" {
+				environment[login.homeEnv] = getenv(login.homeEnv)
+			}
+		}
+	}
 	probe.Getenv = func(name string) string { return environment[name] }
 
 	if probe.credentials.supplied {
@@ -374,7 +381,7 @@ func freezeAuthProbe(probe AuthProbe) AuthProbe {
 	files := map[string]frozenFileState{}
 	for _, adapter := range cliAdapters() {
 		for _, login := range adapter.logins {
-			path := filepath.Join(probe.Home, login.rel)
+			path := login.path(probe)
 			if _, captured := files[path]; captured {
 				continue
 			}
@@ -449,6 +456,19 @@ func hostMetadataIdentity(path string) string {
 type loginFile struct {
 	rel   string // path relative to the user's home directory
 	label string // human label, e.g. "codex login"
+	// homeEnv names the variable that moves the CLI's directory, the first
+	// element of rel. The CLI then reads its login only from there.
+	homeEnv string
+}
+
+func (l loginFile) path(probe AuthProbe) string {
+	if l.homeEnv != "" {
+		if home := probe.Getenv(l.homeEnv); home != "" {
+			_, file, _ := strings.Cut(filepath.ToSlash(l.rel), "/")
+			return filepath.Join(home, file)
+		}
+	}
+	return filepath.Join(probe.Home, l.rel)
 }
 
 // CLI modes of a family share login files even when they use different binaries.
@@ -465,7 +485,7 @@ func cliAdapters() map[string]cliAdapter {
 			},
 		},
 		OpenAI.Name: {
-			logins: []loginFile{{rel: filepath.Join(".codex", "auth.json"), label: "codex login"}},
+			logins: []loginFile{{rel: filepath.Join(".codex", "auth.json"), label: "codex login", homeEnv: "CODEX_HOME"}},
 		},
 		Google.Name: {
 			logins: []loginFile{
@@ -531,7 +551,7 @@ func resolveAdapterFrozen(runtime Runtime, p AuthProbe) AdapterStatus {
 		}
 		if !st.Authenticated && runtime.Mode.Kind() == "cli" {
 			for _, lf := range cliAdapters()[runtime.Provider].logins {
-				full := filepath.Join(p.Home, lf.rel)
+				full := lf.path(p)
 				if p.FileExists(full) {
 					st.Authenticated = true
 					st.AuthMethod = lf.label
