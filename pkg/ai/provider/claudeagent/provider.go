@@ -145,6 +145,7 @@ type Provider struct {
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
+	servedTools        []api.ToolDefinition
 }
 
 // New builds a claude-agent provider. The supervised process is started lazily
@@ -169,6 +170,7 @@ func New(cfg ai.Config) (*Provider, error) {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneHeaders(cfg.CallerTools.Headers)
 		provider.callerTools = &endpoint
+		provider.servedTools = cfg.Tools
 	}
 	return provider, nil
 }
@@ -530,7 +532,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		Effort:       req.Effort,
 		SystemPrompt: req.Prompt.System,
 		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
-			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.cfg.Tools,
+			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.servedTools,
 		})}, "\n\n"),
 		AllowedTools:       allowed,
 		DisallowedTools:    disallowed,

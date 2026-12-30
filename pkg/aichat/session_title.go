@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -129,19 +130,20 @@ func (s *Service) setThreadTitle(ctx context.Context, threadID string, update Ti
 	}
 }
 
-// conversationTools are the tools bound to one thread rather than to the
-// catalog. A chat with no caller tools gets none, and only a chat whose
-// approvals are durable can wait for the person to answer a question.
-func (s *Service) conversationTools(threadID string, definitions []api.ToolDefinition) []api.ToolDefinition {
-	if threadID == "" || len(definitions) == 0 || s.options.Threads == nil {
-		return nil
-	}
+// conversationTools keeps the host's ask_user intact, including when policy
+// hides it. A suspended call retains its original identity across catalog changes.
+func (s *Service) conversationTools(threadID string, catalog []api.ToolDefinition, pending api.ApprovalKind) []api.ToolDefinition {
 	tools := []api.ToolDefinition{s.sessionTitleTool(threadID)}
-	if s.options.Authority != nil {
+	if s.options.Authority == nil || pending == api.ApprovalKindTool {
+		return tools
+	}
+	if pending == api.ApprovalKindQuestion || !slices.ContainsFunc(catalog, namedAskUser) {
 		tools = append(tools, askUserTool())
 	}
 	return tools
 }
+
+func namedAskUser(tool api.ToolDefinition) bool { return tool.Name == AskUserToolName }
 
 // sessionTitleTool lets the model name the conversation it is in. It is bound
 // to one thread and injected per request, so it never appears in the catalog

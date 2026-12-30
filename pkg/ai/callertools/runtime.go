@@ -273,12 +273,13 @@ func (r *Runtime) handler(definition api.ToolDefinition) server.ToolHandlerFunc 
 			if r.onApproval == nil {
 				return mcp.NewToolResultError("tool approval is required but no approval broker is configured"), nil
 			}
+			approval, err := definition.ApprovalRequest(input, toolUseID, r.sessionID)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			approval.ToolUseIDGenerated = generatedToolUseID
 			approvalCtx, approvalCancel := context.WithTimeout(callCtx, r.approvalTimeout)
-			decision, err := r.onApproval(approvalCtx, api.ApprovalRequest{
-				Tool: definition.Name, Input: input, ToolUseID: toolUseID,
-				ToolUseIDGenerated: generatedToolUseID, SessionID: r.sessionID,
-				Kind: api.ApprovalKindTool, LegacyContract: true,
-			})
+			decision, err := r.onApproval(approvalCtx, approval)
 			approvalCancel()
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil

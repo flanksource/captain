@@ -13,6 +13,20 @@ import (
 )
 
 var _ = Describe("Codex Agent caller tools", func() {
+	It("does not recommend a question tool denied by request preferences", func() {
+		provider, err := NewCodexAppServer(ai.Config{Tools: []api.ToolDefinition{{
+			Name: "ask_user", AsksUser: true, DefaultPermission: api.ToolPolicyAsk,
+			Handler: func(context.Context, map[string]any) (any, error) { return nil, nil },
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(provider.Close)
+		request := ai.Request{ToolPreferences: api.ToolPreferences{"ask_user": api.ToolPolicyDeny}}
+		Expect(provider.prepareCallerTools(request)).To(Succeed())
+		turn := provider.beginTurn(request)
+		defer provider.turnMu.Unlock()
+		Expect(turn.Prompt.AppendSystem).To(ContainSubstring("This run cannot receive answers"))
+	})
+
 	It("injects the same request-scoped MCP endpoint on start and resume", func() {
 		endpoint := &api.CallerToolEndpoint{
 			Name: "captain", URL: "http://127.0.0.1:43210/mcp",

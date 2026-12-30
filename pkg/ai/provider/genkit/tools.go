@@ -172,20 +172,17 @@ func (p *Provider) runTool(
 	}
 
 	if def.NeedsApproval() && !gkai.IsToolResumed(ctx) {
+		request, err := def.ApprovalRequest(args, callID, p.cfg.SessionID)
+		if err != nil {
+			return p.toolError(def.Name, callID, err, emit, correlation)
+		}
 		if emit != nil {
-			emit(ai.Event{Kind: ai.EventPermission, Tool: def.Name, Input: args, ToolCallID: callID, Model: p.cfg.Model.Name})
+			emit(ai.Event{Kind: ai.EventPermission, Request: &request, Tool: def.Name, Input: args, ToolCallID: callID, Model: p.cfg.Model.Name})
 		}
 		if p.cfg.OnApproval == nil {
 			return nil, gkai.NewToolInterruptError(map[string]any{"approvalRequired": true})
 		}
-		decision, err := p.cfg.OnApproval(ctx, api.ApprovalRequest{
-			Tool:           def.Name,
-			Input:          args,
-			ToolUseID:      callID,
-			SessionID:      p.cfg.SessionID,
-			Kind:           api.ApprovalKindTool,
-			LegacyContract: true,
-		})
+		decision, err := p.cfg.OnApproval(ctx, request)
 		if err != nil {
 			return p.toolDenied(def.Name, callID, err.Error(), emit, correlation)
 		}
@@ -203,17 +200,20 @@ func (p *Provider) runTool(
 
 	out, err := def.Handler(ctx, args)
 	if err != nil {
-		if emitErr := p.emitToolResult(ai.Event{Kind: ai.EventToolResult, Tool: def.Name, ToolCallID: callID, Success: false, Text: err.Error(), Model: p.cfg.Model.Name}, emit, correlation); emitErr != nil {
-			return nil, emitErr
-		}
-		// Feed the error back as the tool result rather than aborting the turn.
-		return map[string]any{"error": err.Error()}, nil
+		return p.toolError(def.Name, callID, err, emit, correlation)
 	}
 
 	if err := p.emitToolResult(ai.Event{Kind: ai.EventToolResult, Tool: def.Name, ToolCallID: callID, Success: true, Text: toolOutputText(out), Model: p.cfg.Model.Name}, emit, correlation); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func (p *Provider) toolError(name, callID string, err error, emit func(ai.Event), correlation *toolEventCorrelation) (any, error) {
+	if emitErr := p.emitToolResult(ai.Event{Kind: ai.EventToolResult, Tool: name, ToolCallID: callID, Success: false, Text: err.Error(), Model: p.cfg.Model.Name}, emit, correlation); emitErr != nil {
+		return nil, emitErr
+	}
+	return map[string]any{"error": err.Error()}, nil
 }
 
 // toolDenied emits a failed EventToolResult and returns the deny reason to the

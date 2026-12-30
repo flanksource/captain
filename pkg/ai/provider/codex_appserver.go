@@ -70,6 +70,7 @@ type CodexAppServer struct {
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
+	servedTools        []api.ToolDefinition
 }
 
 const (
@@ -91,6 +92,7 @@ func NewCodexAppServer(cfg ai.Config) (*CodexAppServer, error) {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneStringMap(cfg.CallerTools.Headers)
 		provider.callerTools = &endpoint
+		provider.servedTools = cfg.Tools
 	}
 	return provider, nil
 }
@@ -182,9 +184,6 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		}
 	}
 	req = c.beginTurn(req)
-	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
-		Native: "request_user_input", NativeAvailable: c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan, Tools: c.cfg.Tools,
-	})}, "\n\n")
 	if err := c.ensureStarted(ctx, codexHome); err != nil {
 		c.turnMu.Unlock()
 		return nil, err
@@ -271,6 +270,9 @@ func (c *CodexAppServer) beginTurn(req ai.Request) ai.Request {
 	c.posture = postureFor(req)
 	c.mu.Unlock()
 	c.rememberRunLabels(req)
+	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
+		Native: "request_user_input", NativeAvailable: c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan, Tools: c.servedTools,
+	})}, "\n\n")
 	return req
 }
 
@@ -573,6 +575,7 @@ func (c *CodexAppServer) prepareCallerTools(req ai.Request) error {
 	endpoint := runtime.Endpoint()
 	c.callerToolsRuntime = runtime
 	c.callerTools = &endpoint
+	c.servedTools = definitions
 	return nil
 }
 

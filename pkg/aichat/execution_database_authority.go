@@ -324,7 +324,16 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 	if err := execution.updateSessionActivity(ctx, database.SessionActivityWorking); err != nil {
 		return nil, err
 	}
-	return &ApprovalContinuation{Execution: execution, Spec: spec}, nil
+	continuation := &ApprovalContinuation{Execution: execution, Spec: spec}
+	for _, request := range requests {
+		if request.Request["tool"] == AskUserToolName {
+			continuation.pendingAskUser = api.ApprovalKindTool
+			if request.Request["kind"] == string(api.ApprovalKindQuestion) {
+				continuation.pendingAskUser = api.ApprovalKindQuestion
+			}
+		}
+	}
+	return continuation, nil
 }
 
 func (a *DatabaseExecutionAuthority) budgetAdmission(ctx context.Context, dimensions map[string]string, models []api.Model) (*budgets.Admission, error) {
@@ -383,7 +392,7 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		case database.TurnRequestStateApproved:
 			decision.Action = api.ToolApprovalApprove
 			updated := request.Response["updatedInput"]
-			if pending.Tool == AskUserToolName {
+			if pending.Tool == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion) {
 				answered, err := answeredDecisionInput(pending.Input, updated)
 				if err != nil {
 					return nil, err

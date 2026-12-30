@@ -51,21 +51,13 @@ func (e *databaseExecution) createProviderApproval(ctx context.Context, event ap
 	if event.ToolCallID == "" || event.Tool == "" {
 		return nil, fmt.Errorf("provider approval requires a tool call ID and tool name")
 	}
-	typed, err := typedApproval(api.ApprovalRequest{
-		Tool: event.Tool, Input: event.Input, ToolUseID: event.ToolCallID, Kind: api.ApprovalKindTool,
-	})
-	// Questions that cannot be read stay a plain approval: failing here would end
-	// the turn, while the tool reports the problem for the model to correct.
-	if err != nil {
-		serviceLog.Warnf("chat question: %v", err)
-	}
 	input := database.CreateToolApprovalRequestInput{
 		SessionID: e.session.ID, TurnID: e.turn.ID, PromptRunID: e.run.ID, ModelCallID: e.modelCallID,
 		ToolCallID: event.ToolCallID, Tool: event.Tool, Input: event.Input,
 		RequestedBy: "provider", ExpiresAt: time.Now().Add(approval.ProviderTimeout),
 	}
-	if typed.Kind == api.ApprovalKindQuestion {
-		input.Approval = &typed
+	if event.Request != nil && event.Request.Kind == api.ApprovalKindQuestion {
+		input.Approval = event.Request
 	}
 	request, err := e.db.CreateToolApprovalRequest(ctx, input)
 	if err != nil {

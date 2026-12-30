@@ -3,6 +3,7 @@ package aichat
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,8 +66,10 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	if err != nil {
 		return false, err
 	}
-	// The suspended turn was offered these, whatever the catalog holds now.
-	definitions = append(definitions, s.sessionTitleTool(threadID), askUserTool())
+	if continuation.pendingAskUser == api.ApprovalKindQuestion {
+		definitions = slices.DeleteFunc(definitions, namedAskUser)
+	}
+	definitions = append(definitions, s.conversationTools(threadID, set.Definitions, continuation.pendingAskUser)...)
 	config := profile.ProviderConfig
 	config.Model = continuation.Spec.Model
 	config.Budget = continuation.Spec.Budget

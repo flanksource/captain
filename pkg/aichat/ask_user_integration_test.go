@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/captain/pkg/aichat"
@@ -15,13 +16,12 @@ import (
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/flanksource/commons-db/dbtest"
-	"github.com/google/uuid"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-func questionService(ctx context.Context, name, apiURL string) *aichat.Service {
+func questionService(ctx context.Context, name, apiURL string, tools aichat.ToolProvider) *aichat.Service {
 	testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_ask_" + name})
 	db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
 	Expect(err).NotTo(HaveOccurred())
@@ -35,36 +35,62 @@ func questionService(ctx context.Context, name, apiURL string) *aichat.Service {
 		Profile: aichat.RuntimeProfileProviderFunc(func(context.Context, ...aichat.RuntimeProfileOption) (aichat.RuntimeProfile, error) {
 			return aichat.RuntimeProfile{ProviderConfig: api.Config{APIURL: apiURL, APIKey: aimock.DummyKey}}, nil
 		}),
-		Tools: aichat.StaticToolProvider([]api.ToolDefinition{{
-			Name: "accounts_list", DefaultPermission: api.ToolPolicyAllow,
-			Handler: func(context.Context, map[string]any) (any, error) { return []string{}, nil },
-		}}),
+		Tools: tools,
 	})
 }
 
 var _ = Describe("Chat questions", func() {
-	It("keeps the turn alive when an API model asks an unreadable question", func(ctx SpecContext) {
-		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_ask_malformed"})
-		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(db.Close)
-		authority, err := aichat.NewDatabaseExecutionAuthority(db)
-		Expect(err).NotTo(HaveOccurred())
-		execution, err := authority.Begin(ctx, aichat.ExecutionRequest{
-			ThreadID: uuid.NewString(), RequestID: "request-malformed", Title: "Accounts",
-			Spec: api.Spec{Model: withCaps(api.Model{Name: "gemini", Mode: api.ModeAPI})},
-		})
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(execution.Close)
+	accounts := aichat.StaticToolProvider([]api.ToolDefinition{{
+		Name: "accounts_list", DefaultPermission: api.ToolPolicyAllow,
+		Handler: func(context.Context, map[string]any) (any, error) { return []string{}, nil },
+	}})
 
-		event, err := execution.Observe(ctx, api.Event{
-			Kind: api.EventPermission, Tool: aichat.AskUserToolName, ToolCallID: "call-1",
-			Input: map[string]any{"questions": []any{map[string]any{"text": ""}}},
-		})
-
-		Expect(err).NotTo(HaveOccurred())
-		Expect(event.ApprovalID).NotTo(BeEmpty())
+	It("resumes the host's ask_user as an ordinary tool with its original input", func(ctx SpecContext) {
+		runtime := lifecycleRuntime{model: api.Model{Name: "gpt-5", Mode: api.ModeAPI},
+			protocol: aimock.SectionOpenAI, scenario: "chat-question-flows.yaml"}
+		mock := startLifecycleMock(runtime)
+		DeferCleanup(mock.server.Close)
+		calls := make(chan map[string]any, 1)
+		host := aichat.StaticToolProvider([]api.ToolDefinition{{
+			Name: aichat.AskUserToolName, DefaultPermission: api.ToolPolicyAsk,
+			Handler: func(_ context.Context, input map[string]any) (any, error) {
+				calls <- input
+				return "host response", nil
+			},
+		}})
+		server := httptest.NewServer(questionService(ctx, "host", mock.apiURL, host).Handler())
+		DeferCleanup(server.Close)
+		client := server.Client()
+		thread := createLifecycleSession(ctx, client, server.URL, "Host")
+		result := sendLifecycleChat(ctx, client, server.URL, thread.ID, runtime.model, nil, "host", "Ask which account to update")
+		Expect(result.status).To(Equal(http.StatusOK), string(result.body))
+		pending := getLifecycleSession(ctx, client, server.URL, thread.ID).Requests
+		Expect(pending).To(HaveLen(1))
+		url := server.URL + "/api/chat/sessions/" + thread.ID + "/approvals/" + pending[0].ID
+		decision := postLifecycleJSON(ctx, client, http.MethodPost, url, map[string]any{"approved": true})
+		Expect(decision.status).To(Equal(http.StatusOK), string(decision.body))
+		Expect(calls).To(Receive(And(HaveKey("questions"), Not(HaveKey("answers")))))
 	})
+
+	DescribeTable("returns malformed questions to the model without creating an approval",
+		func(ctx SpecContext, runtime lifecycleRuntime) {
+			mock := startLifecycleMock(runtime)
+			DeferCleanup(mock.server.Close)
+			server := httptest.NewServer(questionService(ctx, runtime.name, mock.apiURL, accounts).Handler())
+			DeferCleanup(server.Close)
+			client := server.Client()
+			thread := createLifecycleSession(ctx, client, server.URL, "Question")
+			result := sendLifecycleChat(ctx, client, server.URL, thread.ID, runtime.model, nil, "malformed", "Ask an unreadable question")
+			Expect(result.status).To(Equal(http.StatusOK), string(result.body))
+			Expect(getLifecycleSession(ctx, client, server.URL, thread.ID).Requests).To(BeEmpty())
+			Expect(lifecycleRequestsJSON(mock.server.Requests())).To(ContainSubstring("question 1"))
+			Expect(string(result.body)).To(And(ContainSubstring(`"type":"tool-output-error"`), ContainSubstring(`"success":true`)))
+		},
+		Entry("OpenAI", lifecycleRuntime{name: "bad_openai", model: api.Model{Name: "gpt-5", Mode: api.ModeAPI},
+			protocol: aimock.SectionOpenAI, scenario: "chat-question-flows.yaml"}),
+		Entry("Anthropic", lifecycleRuntime{name: "bad_anthropic", model: api.Model{Name: "claude-sonnet-4-6", Mode: api.ModeAPI},
+			protocol: aimock.SectionAnthropic, scenario: "chat-question-flows.yaml"}),
+	)
 
 	DescribeTable("asks through ask_user and continues with the person's answer",
 		func(ctx SpecContext, runtime lifecycleRuntime) {
@@ -81,7 +107,14 @@ var _ = Describe("Chat questions", func() {
 			GinkgoT().Setenv(api.MonitorHooksEnv, "off")
 			mock := startLifecycleMock(runtime)
 			DeferCleanup(mock.server.Close)
-			server := httptest.NewServer(questionService(ctx, runtime.name, mock.apiURL).Handler())
+			var catalogRemoved atomic.Bool
+			tools := aichat.ToolProviderFunc(func(ctx context.Context) (aichat.ToolSet, error) {
+				if catalogRemoved.Load() {
+					return aichat.ToolSet{}, nil
+				}
+				return accounts.ToolSet(ctx)
+			})
+			server := httptest.NewServer(questionService(ctx, runtime.name, mock.apiURL, tools).Handler())
 			DeferCleanup(server.Close)
 			client := server.Client()
 			thread := createLifecycleSession(ctx, client, server.URL, "Question")
@@ -100,6 +133,8 @@ var _ = Describe("Chat questions", func() {
 			Expect(string(raw)).To(ContainSubstring(`"kind":"question"`))
 			approval := server.URL + "/api/chat/sessions/" + thread.ID + "/approvals/" + pending.Requests[0].ID
 
+			// The built-in question must still resume when the host catalog disappears.
+			catalogRemoved.Store(true)
 			answer := func(answers map[string]any) httpResult {
 				return postLifecycleJSON(ctx, client, http.MethodPost, approval,
 					map[string]any{"approved": true, "updatedInput": map[string]any{"answers": answers}})
