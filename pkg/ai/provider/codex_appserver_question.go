@@ -35,6 +35,9 @@ func (c *CodexAppServer) handleUserInput(raw json.RawMessage) (map[string]any, e
 	if c.cfg.OnApproval == nil {
 		return nil, fmt.Errorf("codex question request needs a question broker (Config.OnApproval)")
 	}
+	if !c.currentPosture().run.Permissions.Tools.AllowsQuestions(api.OpenAI) {
+		return nil, fmt.Errorf("codex question %s refused: permissions.tools denies questions", request.ItemID)
+	}
 	ts, err := c.approvalTurn(raw)
 	if err != nil {
 		return nil, fmt.Errorf("codex question request: %w", err)

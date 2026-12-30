@@ -1,6 +1,8 @@
 package promptrun_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -31,6 +33,20 @@ var _ = Describe("verdict helpers", func() {
 			Expect(promptrun.FailureReason([]agent.VerifyResult{{Valid: true, Report: &passed}})).To(BeEmpty())
 			Expect(promptrun.FailureReason([]agent.VerifyResult{{Valid: false, Report: &failed}})).To(Equal("go test failed"))
 			Expect(promptrun.FailureReason([]agent.VerifyResult{{Valid: false}})).To(Equal("verification failed"))
+		})
+	})
+
+	Describe("FailureDetail", func() {
+		It("names the check and quotes the tail of its output, and is empty for a pass", func() {
+			loud := failed
+			loud.Feedback = strings.Repeat("x", 1<<20) + "\nTestFoo: boom"
+			detail := promptrun.FailureDetail([]agent.VerifyResult{{Valid: false, Report: &loud}})
+			Expect(detail).To(HavePrefix("go test failed\n\nverify:go test\n…x"))
+			Expect(detail).To(HaveSuffix("\nTestFoo: boom"))
+			Expect(len(detail)).To(BeNumerically("<", 10<<10))
+
+			Expect(promptrun.FailureDetail([]agent.VerifyResult{{Valid: true, Report: &passed}})).To(BeEmpty())
+			Expect(promptrun.FailureDetail([]agent.VerifyResult{{Valid: false}})).To(Equal("verification failed"))
 		})
 	})
 

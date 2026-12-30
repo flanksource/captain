@@ -62,7 +62,7 @@ func TestBuildClaudeCLIArgs(t *testing.T) {
 	// sorted rather than in caller order — order is not meaningful to claude, and
 	// a stable order keeps the command line reproducible.
 	requireFlagValue(t, args, "--allowedTools", "Grep,Read")
-	requireFlagValue(t, args, "--disallowedTools", "Bash")
+	requireFlagValue(t, args, "--disallowedTools", "Bash,EnterPlanMode")
 	requireFlagValue(t, args, "--plugin-dir", "/skills/a")
 	requireFlagValue(t, args, "--mcp-config", `{"mcpServers":{}}`)
 	requireHasArg(t, args, "--strict-mcp-config")
@@ -108,7 +108,7 @@ func TestBuildClaudeCLIArgsTranslatesPortableToolNames(t *testing.T) {
 		t.Fatalf("buildClaudeCLIArgs: %v", err)
 	}
 	defer cleanup()
-	requireFlagValue(t, args, "--disallowedTools", "Bash,BashOutput,KillShell,Monitor")
+	requireFlagValue(t, args, "--disallowedTools", "Bash,BashOutput,EnterPlanMode,KillShell,Monitor")
 	requireFlagValue(t, args, "--allowedTools", "Bash(git log:*),Glob,Grep")
 	if want := `permissions.tools "NotATool" deny is ignored: anthropic cli has no tool it names`; !strings.Contains(logs.String(), want) {
 		t.Errorf("log output missing %q\n--- output ---\n%s", want, logs.String())

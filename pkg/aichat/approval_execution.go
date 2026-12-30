@@ -65,6 +65,11 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	if err != nil {
 		return false, err
 	}
+	// The suspended turn was offered these, whatever the catalog holds now.
+	definitions = append(definitions, s.sessionTitleTool(threadID))
+	if continuation.Spec.Permissions.Tools.AllowsQuestions(continuation.Spec.Provider) {
+		definitions = append(definitions, askUserTool())
+	}
 	config := profile.ProviderConfig
 	config.Model = continuation.Spec.Model
 	config.Budget = continuation.Spec.Budget

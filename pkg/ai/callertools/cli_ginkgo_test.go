@@ -95,7 +95,7 @@ var _ = Describe("Caller tools for a CLI run", func() {
 		env := run.CodexEnv()
 		Expect(env).To(HaveLen(1))
 		Expect(env[0]).To(HavePrefix("CAPTAIN_CALLER_TOOLS_AUTHORIZATION=Bearer cap_session-1."))
-		table := `{url="` + endpointURL(run) + `",env_http_headers={"Authorization"="CAPTAIN_CALLER_TOOLS_AUTHORIZATION"},required=true,enabled=true,default_tools_approval_mode="approve"}`
+		table := `{url="` + endpointURL(run) + `",env_http_headers={"Authorization"="CAPTAIN_CALLER_TOOLS_AUTHORIZATION"},required=true,enabled=true,default_tools_approval_mode="approve",tool_timeout_sec=86400}`
 		Expect(merged).To(Equal("mcp_servers.captain=" + table))
 		Expect(replaced).To(Equal("mcp_servers={captain=" + table + "}"))
 	}, SpecTimeout(10*time.Second))

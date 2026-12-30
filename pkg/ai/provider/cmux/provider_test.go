@@ -92,7 +92,7 @@ func TestExecuteLaunchesClaudeWithTranslatedToolLists(t *testing.T) {
 	if _, _, err := p.execute(context.Background(), req, r); !errors.Is(err, stop) {
 		t.Fatalf("execute() error = %v, want the launch to reach send", err)
 	}
-	for _, want := range []string{"--disallowedTools Bash,BashOutput,KillShell,Monitor", "--allowedTools Read"} {
+	for _, want := range []string{"--disallowedTools Bash,BashOutput,EnterPlanMode,KillShell,Monitor", "--allowedTools Read"} {
 		if !strings.Contains(launched, want) {
 			t.Errorf("agent command %q does not contain %q", launched, want)
 		}

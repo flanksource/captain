@@ -18,8 +18,8 @@ import "net/http"
 //   - POST /{runId}/approvals/{approvalId} answers a tool the run's `approvals`
 //     frame lists (RunApprovalAnswer), under `captain prompt run --ui`.
 //   - POST /{runId}/finish ends an idle chat run as successful.
-//   - POST /{runId}/stop stops the run; POST /{runId}/message, /interrupt and
-//     /permission-mode drive a chat run (see prompt_chat_http.go).
+//   - POST /{runId}/stop stops the run; POST /{runId}/message, /interrupt,
+//     /permission-mode and /model drive a chat run (see prompt_chat_http.go).
 //
 // A run is started by the prompt entity's `run` action (RegisterPromptEntity,
 // served by the host's clicky rpc executor: POST <prefix>/prompt/run?id=<prompt
@@ -39,5 +39,6 @@ func PromptRunHandler() http.Handler {
 	mux.Handle("GET /{runId}/git", handlePromptRunGit(promptRuns))
 	mux.Handle("GET /{runId}/git/diff", handlePromptRunGitDiff(promptRuns))
 	mux.Handle("POST /{runId}/permission-mode", handlePromptRunControl(promptChats, switchChatPermissionMode))
+	mux.Handle("POST /{runId}/model", handlePromptRunControl(promptChats, switchChatModel))
 	return mux
 }

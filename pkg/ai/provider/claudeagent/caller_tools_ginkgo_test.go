@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/exec"
 
@@ -154,7 +155,7 @@ var _ = Describe("Claude Agent caller tools", func() {
 		endpoint := provider.callerTools
 		Expect(params.StrictMCPConfig).To(BeTrue())
 		Expect(params.MCPServers).To(Equal(map[string]callerToolServer{
-			endpoint.Name: {Type: "http", URL: endpoint.URL, Headers: endpoint.Headers},
+			endpoint.Name: {Type: "http", URL: endpoint.URL, Headers: endpoint.Headers, Timeout: callertools.ToolTimeout.Milliseconds()},
 		}))
 	})
 })

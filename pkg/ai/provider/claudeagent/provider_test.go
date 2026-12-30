@@ -69,7 +69,7 @@ func TestProvider_InitializeParamsTranslatesPortableToolNames(t *testing.T) {
 		"NotATool": api.ToolPolicyDeny,
 	}}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"Bash", "BashOutput", "Edit", "KillShell", "Monitor", "MultiEdit", "NotebookEdit", "AskUserQuestion"}, params.DisallowedTools)
+	assert.Equal(t, []string{"Bash", "BashOutput", "Edit", "EnterPlanMode", "KillShell", "Monitor", "MultiEdit", "NotebookEdit", "AskUserQuestion"}, params.DisallowedTools)
 	assert.Equal(t, []string{"Read"}, params.AllowedTools)
 	assert.Contains(t, logs.String(), `permissions.tools "NotATool" deny is ignored: anthropic agent has no tool it names`)
 }
@@ -476,7 +476,8 @@ func TestProvider_TurnOutlastsItsBackgroundAgents(t *testing.T) {
 		{Kind: ai.EventText, Text: "subagent reported"},
 		{Kind: ai.EventResult},
 	}, got, "the main turn's first result must not end the stream while its subagent runs")
-	// Usage is per settled turn and sums; cost_usd is the query's running total.
+	// Usage is per settled turn and sums; the SDK's cost_usd (0.01, then 0.03) is
+	// a running total, so the turn cost its last value.
 	assert.Equal(t, &ai.Usage{InputTokens: 20, OutputTokens: 10}, result.Usage)
 	assert.InDelta(t, 0.03, result.CostUSD, 1e-9)
 }

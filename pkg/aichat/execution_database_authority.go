@@ -207,6 +207,9 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		}
 		expectedTurnID = &parsed
 	}
+	if err := a.requireAnswers(ctx, approvalID, resolution); err != nil {
+		return nil, err
+	}
 	request, err := approval.Resolve(ctx, a.db, approval.ResolveInput{
 		RequestID: approvalID, SessionID: sessionID, ExpectedTurnID: expectedTurnID,
 		Approved: resolution.Approved, UpdatedInput: resolution.UpdatedInput, ResolvedBy: "chat", Reason: resolution.Reason,
@@ -346,6 +349,22 @@ func databaseAttributions(input []budgets.Attribution) []database.BudgetAttribut
 	return out
 }
 
+// requireAnswers refuses to approve a question without answering it. Once
+// recorded, the approval could not take an answer later.
+func (a *DatabaseExecutionAuthority) requireAnswers(ctx context.Context, approvalID uuid.UUID, resolution ToolApprovalResolution) error {
+	if !resolution.Approved || resolution.UpdatedInput[askUserAnswers] != nil {
+		return nil
+	}
+	request, err := a.db.GetTurnRequest(ctx, approvalID)
+	if err != nil {
+		return err
+	}
+	if request.Request["tool"] == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion) {
+		return fmt.Errorf("%w: a question needs updatedInput.%s", approval.ErrInvalidResolution, askUserAnswers)
+	}
+	return nil
+}
+
 func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {
 	byCall := make(map[string]database.TurnRequest, len(requests))
 	for _, request := range requests {
@@ -363,7 +382,15 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		switch request.State {
 		case database.TurnRequestStateApproved:
 			decision.Action = api.ToolApprovalApprove
-			if updated := request.Response["updatedInput"]; updated != nil {
+			updated := request.Response["updatedInput"]
+			if pending.Tool == AskUserToolName {
+				answered, err := answeredDecisionInput(pending.Input, updated)
+				if err != nil {
+					return nil, err
+				}
+				updated = answered
+			}
+			if updated != nil {
 				encoded, err := json.Marshal(updated)
 				if err != nil {
 					return nil, fmt.Errorf("encode approval %s updated input: %w", request.ID, err)

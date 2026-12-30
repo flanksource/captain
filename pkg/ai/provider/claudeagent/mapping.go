@@ -34,8 +34,8 @@ func sessionState(params json.RawMessage) string {
 }
 
 // mergeResult folds a later settled turn's result into the one held for the
-// captain turn. Usage is per settled turn and sums; cost_usd is the query's
-// running total, so the latest wins.
+// captain turn. Usage and cost are each per settled turn (see sinceReported), so
+// both sum.
 func mergeResult(held *ai.Event, next ai.Event) ai.Event {
 	if held == nil {
 		return next
@@ -57,13 +57,17 @@ func mergeResult(held *ai.Event, next ai.Event) ai.Event {
 	if merged.SessionID == "" {
 		merged.SessionID = held.SessionID
 	}
+	merged.CostUSD = held.CostUSD + next.CostUSD
+	merged.Input = maps.Clone(next.Input)
+	if merged.Input == nil {
+		merged.Input = map[string]any{}
+	}
 	if turns, _ := held.Input["num_turns"].(int); turns > 0 {
 		later, _ := next.Input["num_turns"].(int)
-		merged.Input = maps.Clone(next.Input)
-		if merged.Input == nil {
-			merged.Input = map[string]any{}
-		}
 		merged.Input["num_turns"] = turns + later
+	}
+	if merged.CostUSD > 0 {
+		merged.Input["total_cost_usd"] = merged.CostUSD
 	}
 	merged.Raw = resultToolUse(merged, merged.SessionID)
 	return merged

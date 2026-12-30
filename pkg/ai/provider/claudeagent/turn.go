@@ -128,17 +128,17 @@ func (p *Provider) runTurn(ctx context.Context, req ai.Request, events chan ai.E
 		p.clearActive()
 	}()
 
-	if err := ai.ValidateAttachmentCompatibility([]api.Model{{Name: p.model, Provider: api.Anthropic, Mode: api.ModeAgent}}, req.Prompt.Attachments); err != nil {
-		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.model})
+	if err := ai.ValidateAttachmentCompatibility([]api.Model{{Name: p.GetModel(), Provider: api.Anthropic, Mode: api.ModeAgent}}, req.Prompt.Attachments); err != nil {
+		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.GetModel()})
 		return
 	}
 	params, err := buildPromptParams(req, promptID)
 	if err != nil {
-		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.model})
+		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.GetModel()})
 		return
 	}
 	if _, err := p.rpc.Call(ctx, methodPrompt, params); err != nil {
-		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: fmt.Sprintf("claude-agent prompt failed: %v", err), Model: p.model})
+		emit(ctx, events, ai.Event{Kind: ai.EventError, Error: fmt.Sprintf("claude-agent prompt failed: %v", err), Model: p.GetModel()})
 		return
 	}
 
@@ -153,13 +153,13 @@ func (p *Provider) runTurn(ctx context.Context, req ai.Request, events chan ai.E
 			return
 		case <-ctx.Done():
 			p.interrupt()
-			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: "claude-agent: context cancelled", Model: p.model})
+			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: "claude-agent: context cancelled", Model: p.GetModel()})
 			return
 		case <-p.baseCtx.Done():
-			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: "claude-agent: provider closed", Model: p.model})
+			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: "claude-agent: provider closed", Model: p.GetModel()})
 			return
 		case <-p.procExited:
-			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: p.withProcessOutput("claude-agent: process exited mid-turn"), Model: p.model})
+			emit(context.Background(), events, ai.Event{Kind: ai.EventError, Error: p.withProcessOutput("claude-agent: process exited mid-turn"), Model: p.GetModel()})
 			return
 		}
 	}
@@ -169,7 +169,7 @@ func (p *Provider) runTurn(ctx context.Context, req ai.Request, events chan ai.E
 // jsonrpc read loop goroutine, so it must not block indefinitely: sends select
 // on the turn's quit and the provider's base context.
 func (p *Provider) onNotification(method string, params json.RawMessage) {
-	ev, ok := mapNotification(method, params, p.model)
+	ev, ok := mapNotification(method, params, p.GetModel())
 	var bindErr error
 	if ok && ev.SessionID != "" {
 		bindErr = p.rememberSession(ev.SessionID)
@@ -181,7 +181,7 @@ func (p *Provider) onNotification(method string, params json.RawMessage) {
 	if bindErr != nil {
 		log.Errorf("claude-agent: session %s has no control socket: %v", ev.SessionID, bindErr)
 		if ts != nil {
-			p.deliver(ts, ai.Event{Kind: ai.EventError, Error: fmt.Sprintf("claude-agent: session control socket: %v", bindErr), Model: p.model})
+			p.deliver(ts, ai.Event{Kind: ai.EventError, Error: fmt.Sprintf("claude-agent: session control socket: %v", bindErr), Model: p.GetModel()})
 		}
 	}
 	if ts == nil {
@@ -195,11 +195,15 @@ func (p *Provider) onNotification(method string, params json.RawMessage) {
 		// the session goes idle.
 		consumed, err := consumedPrompts(params)
 		if err != nil {
-			p.deliver(ts, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.model})
+			p.deliver(ts, ai.Event{Kind: ai.EventError, Error: err.Error(), Model: p.GetModel()})
 			ts.abort()
 			return
 		}
-		ts.settled(ev, ok && !ts.interrupting.Load(), consumed)
+		keep := ok && !ts.interrupting.Load()
+		if keep {
+			ev = p.sinceReported(ev)
+		}
+		ts.settled(ev, keep, consumed)
 		return
 	case notifySessionState:
 		if sessionState(params) != sessionIdle {
@@ -220,6 +224,22 @@ func (p *Provider) onNotification(method string, params json.RawMessage) {
 	if ok {
 		p.deliver(ts, ev)
 	}
+}
+
+// sinceReported turns the SDK session's running cost on a result into what was
+// spent since the last result, so adding up results counts nothing twice.
+func (p *Provider) sinceReported(ev ai.Event) ai.Event {
+	total := ev.CostUSD
+	if total == 0 {
+		return ev
+	}
+	if total < p.reportedCost {
+		p.reportedCost = 0
+	}
+	ev.CostUSD, p.reportedCost = total-p.reportedCost, total
+	ev.Input["total_cost_usd"] = ev.CostUSD
+	ev.Raw = resultToolUse(ev, ev.SessionID)
+	return ev
 }
 
 // endTurn delivers the turn's held result, if any, then drains it.
@@ -421,6 +441,28 @@ func (p *Provider) SetPermissionMode(ctx context.Context, mode api.PermissionMod
 	if _, err := p.rpc.Call(ctx, methodSetPermissionMode, map[string]string{"mode": string(mode)}); err != nil {
 		return fmt.Errorf("claude-agent set_permission_mode failed: %w", err)
 	}
+	return nil
+}
+
+// SetModel switches the live SDK session's model, from its next response.
+func (p *Provider) SetModel(ctx context.Context, model string) error {
+	if strings.TrimSpace(model) == "" {
+		return fmt.Errorf("claude-agent: model is required")
+	}
+	select {
+	case <-p.initDone:
+		if p.initErr != nil {
+			return fmt.Errorf("claude-agent: provider not started: %w", p.initErr)
+		}
+	default:
+		return fmt.Errorf("claude-agent: provider not started")
+	}
+	if _, err := p.rpc.Call(ctx, methodSetModel, map[string]string{"model": bridgeModel(model)}); err != nil {
+		return fmt.Errorf("claude-agent set_model failed: %w", err)
+	}
+	p.modelMu.Lock()
+	p.model = model
+	p.modelMu.Unlock()
 	return nil
 }
 

@@ -41,6 +41,15 @@ var _ = Describe("Claude Agent permission mode switch", func() {
 		Expect(os.ReadFile(marker)).To(Equal([]byte("set_permission_mode auto")))
 	})
 
+	It("switches the running SDK session's model", func() {
+		provider := startedProvider(ai.Config{Model: api.Model{Name: testModel}})
+
+		Expect(provider.SetModel(context.Background(), "claude-opus-5-6")).To(Succeed())
+
+		Expect(os.ReadFile(marker)).To(Equal([]byte("set_model claude-opus-5-6")))
+		Expect(provider.GetModel()).To(Equal("claude-opus-5-6"))
+	})
+
 	It("refuses before the SDK session has been initialized", func() {
 		provider, err := New(ai.Config{Model: api.Model{Name: testModel}})
 		Expect(err).NotTo(HaveOccurred())
