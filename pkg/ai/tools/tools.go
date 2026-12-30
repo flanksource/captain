@@ -342,6 +342,11 @@ func resolveDefinitionPolicies(definitions []api.ToolDefinition, opts ResolveOpt
 		if err != nil {
 			return nil, err
 		}
+		// Asking is how this tool gets its answers, so a rule that allows it, as
+		// one for read-only tools does, cannot skip the question. A deny still does.
+		if definition.AsksUser && definition.DefaultPermission == ToolPolicyAsk && policy == ToolPolicyAllow {
+			policy = ToolPolicyAsk
+		}
 		policies[definition.Name] = policy
 	}
 	return policies, nil

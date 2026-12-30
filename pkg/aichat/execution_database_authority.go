@@ -207,6 +207,9 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		}
 		expectedTurnID = &parsed
 	}
+	if err := a.requireAnswers(ctx, approvalID, resolution); err != nil {
+		return nil, err
+	}
 	request, err := approval.Resolve(ctx, a.db, approval.ResolveInput{
 		RequestID: approvalID, SessionID: sessionID, ExpectedTurnID: expectedTurnID,
 		Approved: resolution.Approved, UpdatedInput: resolution.UpdatedInput, ResolvedBy: "chat", Reason: resolution.Reason,
@@ -344,6 +347,22 @@ func databaseAttributions(input []budgets.Attribution) []database.BudgetAttribut
 		out = append(out, database.BudgetAttribution{RuleID: attribution.RuleID, GroupValues: attribution.GroupValues})
 	}
 	return out
+}
+
+// requireAnswers refuses to approve a question without answering it. Once
+// recorded, the approval could not take an answer later.
+func (a *DatabaseExecutionAuthority) requireAnswers(ctx context.Context, approvalID uuid.UUID, resolution ToolApprovalResolution) error {
+	if !resolution.Approved || resolution.UpdatedInput[askUserAnswers] != nil {
+		return nil
+	}
+	request, err := a.db.GetTurnRequest(ctx, approvalID)
+	if err != nil {
+		return err
+	}
+	if request.Request["tool"] == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion) {
+		return fmt.Errorf("%w: a question needs updatedInput.%s", approval.ErrInvalidResolution, askUserAnswers)
+	}
+	return nil
 }
 
 func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {

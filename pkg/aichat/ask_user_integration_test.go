@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/session"
 	"github.com/flanksource/commons-db/dbtest"
+	"github.com/google/uuid"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,6 +43,29 @@ func questionService(ctx context.Context, name, apiURL string) *aichat.Service {
 }
 
 var _ = Describe("Chat questions", func() {
+	It("keeps the turn alive when an API model asks an unreadable question", func(ctx SpecContext) {
+		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_ask_malformed"})
+		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		authority, err := aichat.NewDatabaseExecutionAuthority(db)
+		Expect(err).NotTo(HaveOccurred())
+		execution, err := authority.Begin(ctx, aichat.ExecutionRequest{
+			ThreadID: uuid.NewString(), RequestID: "request-malformed", Title: "Accounts",
+			Spec: api.Spec{Model: withCaps(api.Model{Name: "gemini", Mode: api.ModeAPI})},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(execution.Close)
+
+		event, err := execution.Observe(ctx, api.Event{
+			Kind: api.EventPermission, Tool: aichat.AskUserToolName, ToolCallID: "call-1",
+			Input: map[string]any{"questions": []any{map[string]any{"text": ""}}},
+		})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(event.ApprovalID).NotTo(BeEmpty())
+	})
+
 	DescribeTable("asks through ask_user and continues with the person's answer",
 		func(ctx SpecContext, runtime lifecycleRuntime) {
 			if runtime.agent {
@@ -82,6 +106,8 @@ var _ = Describe("Chat questions", func() {
 			}
 			refused := answer(map[string]any{"Which colour?": "Red"})
 			Expect(refused.status).To(Equal(http.StatusBadRequest), string(refused.body))
+			unanswered := postLifecycleJSON(ctx, client, http.MethodPost, approval, map[string]any{"approved": true})
+			Expect(unanswered.status).To(Equal(http.StatusBadRequest), string(unanswered.body))
 			Eventually(func(g Gomega) {
 				decision := answer(map[string]any{"Which account?": "Savings"})
 				g.Expect(decision.status).To(Equal(http.StatusOK), string(decision.body))
