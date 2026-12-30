@@ -54,8 +54,10 @@ func (e *databaseExecution) createProviderApproval(ctx context.Context, event ap
 	typed, err := typedApproval(api.ApprovalRequest{
 		Tool: event.Tool, Input: event.Input, ToolUseID: event.ToolCallID, Kind: api.ApprovalKindTool,
 	})
+	// Questions that cannot be read stay a plain approval: failing here would end
+	// the turn, while the tool reports the problem for the model to correct.
 	if err != nil {
-		return nil, err
+		serviceLog.Warnf("chat question: %v", err)
 	}
 	input := database.CreateToolApprovalRequestInput{
 		SessionID: e.session.ID, TurnID: e.turn.ID, PromptRunID: e.run.ID, ModelCallID: e.modelCallID,
