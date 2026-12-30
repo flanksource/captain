@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/clicky/jsonrpc"
 )
 
 // codexPermissionProfile is the RequestPermissionProfile of

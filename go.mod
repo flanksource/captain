@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/coder/websocket v1.8.14
 	github.com/firebase/genkit/go v1.13.1
-	github.com/flanksource/clicky v1.21.139
+	github.com/flanksource/clicky v1.21.140
 	github.com/flanksource/clicky/aichat v1.21.135
 	github.com/flanksource/clicky/cache/swr v1.21.135
 	github.com/flanksource/clicky/valkey v1.21.135
@@ -22,9 +22,10 @@ require (
 	github.com/flanksource/commons-db/recordstore v0.1.180
 	github.com/flanksource/commons-db/recordstore/duckdb v0.1.128
 	github.com/flanksource/commons-db/recordstore/parquet v0.1.128
-	github.com/flanksource/deps v1.0.63
-	github.com/flanksource/gavel v0.0.231
+	github.com/flanksource/deps v1.0.72
+	github.com/flanksource/gavel v0.0.296
 	github.com/flanksource/sandbox-runtime v1.0.2
+	github.com/flanksource/sqlglot-go v1.7.38
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gliderlabs/ssh v0.3.8
 	github.com/golang-jwt/jwt/v5 v5.3.1
@@ -91,7 +92,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/Masterminds/squirrel v1.5.4 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
-	github.com/ProtonMail/go-crypto v1.3.0 // indirect
+	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/TomOnTime/utfutil v1.0.0 // indirect
 	github.com/agext/levenshtein v1.2.3 // indirect
 	github.com/agnivade/levenshtein v1.2.1 // indirect
@@ -166,7 +167,6 @@ require (
 	github.com/flanksource/gomplate/v4 v4.0.15 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 // indirect
-	github.com/flanksource/sqlglot-go v1.7.15 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/ghodss/yaml v1.0.0 // indirect

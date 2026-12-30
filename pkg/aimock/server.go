@@ -4,6 +4,7 @@
 package aimock
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -80,11 +81,21 @@ type Base struct {
 	journal *Journal
 }
 
-// Listen binds a server on addr ("" or ":0" picks a free loopback port) and
-// starts serving handler. It mirrors mcpproxy.Start: an explicit net.Listen so
+// ListenOptions is what a Base serves, and where.
+type ListenOptions struct {
+	// Addr is the listen address; empty picks a free loopback port.
+	Addr    string
+	Handler http.Handler
+	Journal *Journal
+	// Certificate serves HTTPS with it; nil serves plain HTTP.
+	Certificate *tls.Certificate
+}
+
+// Listen binds a server and starts serving. It mirrors mcpproxy.Start: an explicit net.Listen so
 // the port is known and bound to loopback, wrapped in httptest.Server for the
 // lifecycle.
-func (b *Base) Listen(addr string, handler http.Handler, journal *Journal) error {
+func (b *Base) Listen(opts ListenOptions) error {
+	addr := opts.Addr
 	if addr == "" {
 		addr = "127.0.0.1:0"
 	}
@@ -92,9 +103,14 @@ func (b *Base) Listen(addr string, handler http.Handler, journal *Journal) error
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
-	b.journal = journal
-	b.server = &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
-	b.server.Start()
+	b.journal = opts.Journal
+	b.server = &httptest.Server{Listener: listener, Config: &http.Server{Handler: opts.Handler}}
+	if opts.Certificate == nil {
+		b.server.Start()
+		return nil
+	}
+	b.server.TLS = &tls.Config{Certificates: []tls.Certificate{*opts.Certificate}, MinVersion: tls.VersionTLS12}
+	b.server.StartTLS()
 	return nil
 }
 

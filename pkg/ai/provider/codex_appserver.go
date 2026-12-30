@@ -13,12 +13,12 @@ import (
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/observation"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/codexhome"
 	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/clicky/exec"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -74,6 +74,7 @@ type CodexAppServer struct {
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
+	servedTools        []api.ToolDefinition
 }
 
 const (
@@ -95,6 +96,7 @@ func NewCodexAppServer(cfg ai.Config) (*CodexAppServer, error) {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneStringMap(cfg.CallerTools.Headers)
 		provider.callerTools = &endpoint
+		provider.servedTools = cfg.Tools
 	}
 	return provider, nil
 }
@@ -203,10 +205,6 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		}
 	}
 	req = c.beginTurn(req)
-	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
-		Native: "request_user_input", Tools: c.cfg.Tools,
-		NativeAvailable: c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan && req.Permissions.Tools.AllowsQuestions(api.OpenAI),
-	})}, "\n\n")
 	if err := c.ensureStarted(ctx, codexHome); err != nil {
 		c.turnMu.Unlock()
 		return nil, err
@@ -294,6 +292,11 @@ func (c *CodexAppServer) beginTurn(req ai.Request) ai.Request {
 	c.posture = postureFor(req)
 	c.mu.Unlock()
 	c.rememberRunLabels(req)
+	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
+		Native: "request_user_input", Tools: c.servedTools,
+		NativeAvailable:         c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan && req.Permissions.Tools.AllowsQuestions(api.OpenAI),
+		CallerApprovalAvailable: c.cfg.CallerTools != nil || c.cfg.OnApproval != nil,
+	})}, "\n\n")
 	return req
 }
 
@@ -358,10 +361,10 @@ func (c *CodexAppServer) ensureStarted(ctx context.Context, codexHome codexhome.
 		Task:          c.taskIdentity(),
 		OnStarted: func(p *exec.Process) {
 			process = p
-			rpc := jsonrpc.New(p.Stdin(), p.StdoutReader(), true, jsonrpc.Handlers{
+			rpc := jsonrpc.New(jsonrpc.Options{Out: p.Stdin(), In: p.StdoutReader(), OmitVersion: true, Handlers: jsonrpc.Handlers{
 				OnNotification: c.handleNotification,
 				OnRequest:      c.handleApproval,
-			})
+			}})
 			rpcDone := make(chan struct{})
 			go func() { _ = rpc.Run(context.Background()); close(rpcDone) }()
 			c.mu.Lock()
@@ -600,6 +603,7 @@ func (c *CodexAppServer) prepareCallerTools(req ai.Request) error {
 	endpoint := runtime.Endpoint()
 	c.callerToolsRuntime = runtime
 	c.callerTools = &endpoint
+	c.servedTools = definitions
 	return nil
 }
 

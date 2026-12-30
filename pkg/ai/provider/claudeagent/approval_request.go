@@ -6,9 +6,9 @@ import (
 	"net/url"
 
 	"github.com/flanksource/captain/pkg/ai"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/clicky/jsonrpc"
 )
 
 // canUseToolParams is the agent.ts can_use_tool request payload.

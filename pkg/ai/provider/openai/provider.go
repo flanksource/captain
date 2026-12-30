@@ -6,12 +6,14 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/observation"
+	"github.com/flanksource/captain/pkg/ai/provider/internal/costcap"
 	"github.com/flanksource/captain/pkg/api"
 
 	openaisdk "github.com/openai/openai-go"
@@ -93,7 +95,16 @@ func (p *Provider) Execute(ctx context.Context, req ai.Request) (*ai.Response, e
 			text.WriteString(event.Text)
 		case ai.EventError:
 			if streamErr, ok := event.Raw.(error); ok {
-				return nil, fmt.Errorf("openai responses: %w", streamErr)
+				err := fmt.Errorf("openai responses: %w", streamErr)
+				// A run its cost cap stopped has no answer, but what it spent rides
+				// back with the error.
+				if errors.Is(err, ai.ErrBudgetExceeded) && event.Usage != nil {
+					return &ai.Response{
+						Model: p.model, Runtime: p.GetRuntime(), Usage: *event.Usage,
+						CostUSD: event.CostUSD, Duration: time.Since(start),
+					}, err
+				}
+				return nil, err
 			}
 			return nil, fmt.Errorf("openai responses: %s", event.Error)
 		case ai.EventResult:
@@ -165,6 +176,7 @@ type spend struct {
 
 func (p *Provider) run(ctx context.Context, req ai.Request, state *requestState, out chan<- ai.Event, spent *spend) error {
 	usageComplete := true
+	limit := costcap.New(req.Budget, p.cfg.Budget, ai.OpenAI, p.model)
 	for _, message := range requestTurns(req) {
 		p.emitTurn(ctx, out, message, nil)
 	}
@@ -177,6 +189,9 @@ func (p *Provider) run(ctx context.Context, req ai.Request, state *requestState,
 		state.resume = nil
 	}
 	for turn := 0; turn < maxToolTurns; turn++ {
+		if err := limit.Check(spent.usage); err != nil {
+			return err
+		}
 		state.params.Input.OfInputItemList = state.history
 		response, err := p.streamResponse(ctx, state.params, req.Prompt.HasSchema(), out)
 		if err != nil {

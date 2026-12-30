@@ -26,11 +26,11 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/callertools"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/session/control"
 	"github.com/flanksource/captain/pkg/session/hook"
 	"github.com/flanksource/clicky/exec"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -152,6 +152,7 @@ type Provider struct {
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
+	servedTools        []api.ToolDefinition
 }
 
 // New builds a claude-agent provider. The supervised process is started lazily
@@ -176,6 +177,7 @@ func New(cfg ai.Config) (*Provider, error) {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneHeaders(cfg.CallerTools.Headers)
 		provider.callerTools = &endpoint
+		provider.servedTools = cfg.Tools
 	}
 	return provider, nil
 }
@@ -440,10 +442,10 @@ func (p *Provider) onChildStarted(child *exec.Process, req ai.Request) {
 		return
 	}
 
-	rpc := jsonrpc.New(stdin, stdout, false, jsonrpc.Handlers{
+	rpc := jsonrpc.New(jsonrpc.Options{Out: stdin, In: stdout, Handlers: jsonrpc.Handlers{
 		OnNotification: p.onNotification,
 		OnRequest:      p.onRequest,
-	})
+	}})
 	p.rpc = rpc
 	go func() { _ = rpc.Run(p.baseCtx) }()
 
@@ -544,7 +546,8 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		Effort:       req.Effort,
 		SystemPrompt: req.Prompt.System,
 		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
-			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.cfg.Tools,
+			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.servedTools,
+			CallerApprovalAvailable: p.cfg.CallerTools != nil || brokered,
 		})}, "\n\n"),
 		AllowedTools:       allowed,
 		DisallowedTools:    disallowed,

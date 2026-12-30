@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
+	"github.com/flanksource/clicky/jsonrpc"
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"

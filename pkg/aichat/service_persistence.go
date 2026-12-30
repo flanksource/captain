@@ -62,7 +62,8 @@ func (s *Service) persistEvent(ctx context.Context, threadID string, event api.E
 			return fmt.Errorf("persist provider session: %w", err)
 		}
 	}
-	if event.Kind != api.EventResult {
+	// A turn can fail after its model calls were paid for, and that spend counts.
+	if event.Kind != api.EventResult && (event.Kind != api.EventError || event.Usage == nil) {
 		return nil
 	}
 	usage := TurnUsage{Context: event.Context, CostUSD: event.CostUSD}

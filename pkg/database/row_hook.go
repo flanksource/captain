@@ -23,7 +23,7 @@ const (
 // RowHookSignature is the argument list a hook function must declare:
 // (p_table text, p_op text, p_id uuid, p_session_id uuid,
 // p_root_session_id uuid, p_prompt_run_id uuid) RETURNS void. The arguments
-// are the captain_row_change identity (see 90_row_hooks.sql).
+// are the captain_row_change identity (see definitions/triggers_row_hooks.sql).
 const RowHookSignature = "(text, text, uuid, uuid, uuid, uuid)"
 
 // RowHook declares that Function is called, inside the writing transaction,

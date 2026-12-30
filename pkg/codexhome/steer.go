@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
+	"github.com/flanksource/clicky/jsonrpc"
 )
 
 type Steering struct {

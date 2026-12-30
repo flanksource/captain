@@ -15,7 +15,7 @@ var _ = Describe("a chat's question tool", func() {
 			spec := api.Spec{Model: api.Model{Provider: api.OpenAI}, Permissions: api.Permissions{Tools: tools}}
 
 			var names []string
-			for _, tool := range service.conversationTools("thread-1", []api.ToolDefinition{{Name: "search"}}, spec) {
+			for _, tool := range service.conversationTools("thread-1", []api.ToolDefinition{{Name: "search"}}, spec, "") {
 				names = append(names, tool.Name)
 			}
 

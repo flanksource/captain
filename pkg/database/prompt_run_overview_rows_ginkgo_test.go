@@ -202,7 +202,7 @@ var _ = Describe("captain_prompt_run_overview_rows", Ordered, func() {
 	})
 
 	It("keeps its rows when the migration bundle is applied again or 89 re-runs", func(ctx SpecContext) {
-		Expect(Migrate(ctx, dsn)).To(Succeed(), "Atlas plans a drop for the undeclared table; the bundle must filter it")
+		Expect(Migrate(ctx, dsn)).To(Succeed(), "a steady-state apply must leave the derived rows alone")
 		expectInSync(ctx, "a steady-state apply", 2)
 
 		exec(ctx, `DELETE FROM schema_migration_scripts WHERE path = '89_prompt_run_overview_rows.sql'`)
@@ -226,7 +226,7 @@ var _ = Describe("captain_prompt_run_overview_rows", Ordered, func() {
 
 	It("reads 50 runs by id from the table without re-aggregating their children", func(ctx SpecContext) {
 		ids := seedOverviewLoad(ctx, raw, 1000, 30)
-		legacy, err := os.ReadFile("../../migrations/69_view_prompt_run_overview.sql")
+		legacy, err := os.ReadFile("testdata/legacy_prompt_run_overview.sql")
 		Expect(err).NotTo(HaveOccurred())
 		exec(ctx, strings.ReplaceAll(string(legacy), "public.captain_prompt_run_overview", "public.captain_prompt_run_overview_legacy"))
 		exec(ctx, `ANALYZE`)

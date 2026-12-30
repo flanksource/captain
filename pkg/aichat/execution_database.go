@@ -159,12 +159,8 @@ func (e *databaseExecution) startCallerTools(ctx context.Context, provider *api.
 			return e.db.ValidateCallerToolCredential(ctx, credentialID)
 		},
 		OnApproval: func(ctx context.Context, request api.ApprovalRequest) (api.ApprovalDecision, error) {
-			request, err := typedApproval(request)
-			if err != nil {
-				return api.ApprovalDecision{}, err
-			}
 			decision, err := e.approvalBroker(credentialID).OnApproval(ctx, request)
-			if err == nil && decision.Allow && request.Kind == api.ApprovalKindQuestion {
+			if err == nil && decision.Allow && request.Tool == AskUserToolName && request.Kind == api.ApprovalKindQuestion {
 				decision.UpdatedInput = answeredInput(request.Input, decision.UpdatedInput)
 			}
 			return decision, err

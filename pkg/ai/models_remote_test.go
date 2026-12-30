@@ -319,8 +319,8 @@ func TestFetchGeminiModels_StripsModelsPrefix(t *testing.T) {
 		if got := r.Header.Get("x-goog-api-key"); got != "g-test" {
 			t.Errorf("x-goog-api-key = %q", got)
 		}
-		if r.URL.RawQuery != "" {
-			t.Errorf("API key must not be present in URL query: %q", r.URL.RawQuery)
+		if r.URL.RawQuery != "pageSize=1000" {
+			t.Errorf("query = %q, want only the page size and never the API key", r.URL.RawQuery)
 		}
 		// Both ids must be preferred registry models: the release-date fallback
 		// reads Catalog(), which only carries preferred entries.

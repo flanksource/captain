@@ -37,8 +37,9 @@ type ToolApprovalResolution struct {
 }
 
 type ApprovalContinuation struct {
-	Execution Execution
-	Spec      api.Spec
+	pendingAskUser api.ApprovalKind
+	Execution      Execution
+	Spec           api.Spec
 }
 
 // ExecutionAuthority admits turns before provider launch and resolves approval

@@ -344,7 +344,7 @@ func resolveDefinitionPolicies(definitions []api.ToolDefinition, opts ResolveOpt
 		}
 		// Asking is how this tool gets its answers, so a rule that allows it, as
 		// one for read-only tools does, cannot skip the question. A deny still does.
-		if definition.AsksUser && definition.DefaultPermission == ToolPolicyAsk && policy == ToolPolicyAllow {
+		if definition.AsksUser && definition.NeedsApproval() && policy == ToolPolicyAllow {
 			policy = ToolPolicyAsk
 		}
 		// One whose handler asks the person itself needs no approval to ask.

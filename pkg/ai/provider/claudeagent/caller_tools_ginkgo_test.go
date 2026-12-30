@@ -17,6 +17,26 @@ import (
 )
 
 var _ = Describe("Claude Agent caller tools", func() {
+	DescribeTable("selects a usable question channel", func(policy api.ToolPolicy, preferences api.ToolPreferences, endpoint *api.CallerToolEndpoint, expected string) {
+		provider, err := New(ai.Config{CallerTools: endpoint, Tools: []api.ToolDefinition{{
+			Name: "ask_user", AsksUser: true, DefaultPermission: policy,
+			Handler: func(context.Context, map[string]any) (any, error) { return nil, nil },
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(provider.Close)
+		request := ai.Request{ToolPreferences: preferences}
+		Expect(provider.prepareCallerTools(request)).To(Succeed())
+		params, err := provider.initializeParams(request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(params.AppendSystemPrompt).To(ContainSubstring(expected))
+	},
+		Entry("denied by request preferences", api.ToolPolicyAllow, api.ToolPreferences{"ask_user": api.ToolPolicyDeny}, nil, "This run cannot receive answers"),
+		Entry("requires approval without a broker", api.ToolPolicyAsk, nil, nil, "This run cannot receive answers"),
+		Entry("external endpoint handles approvals", api.ToolPolicyAsk, nil, &api.CallerToolEndpoint{
+			Name: "captain", URL: "http://127.0.0.1:43210/mcp", Headers: map[string]string{"Authorization": "Bearer test"},
+		}, "use ask_user and wait"),
+	)
+
 	It("injects a request-scoped HTTP MCP endpoint", func() {
 		provider := &Provider{
 			model: "claude-sonnet-5",

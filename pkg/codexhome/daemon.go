@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/google/uuid"
 )
 
@@ -63,7 +63,7 @@ func withDaemon(ctx context.Context, home string, run func(*jsonrpc.Client) erro
 	defer cancel()
 	conn.SetReadLimit(jsonrpc.MaxFrameBytes)
 	stream := &daemonStream{ctx: ctx, conn: conn}
-	client := jsonrpc.New(stream, stream, true, jsonrpc.Handlers{})
+	client := jsonrpc.New(jsonrpc.Options{Out: stream, In: stream, OmitVersion: true})
 	done := make(chan error, 1)
 	go func() { done <- client.Run(ctx) }()
 	if err = initializeDaemon(ctx, client); err == nil {
