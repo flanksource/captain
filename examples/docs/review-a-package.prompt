@@ -1,0 +1,13 @@
+---
+name: Review a package
+model: agent:sonnet
+permissions:
+  access: read-only
+budget:
+  timeout: 10m
+input:
+  default:
+    target: pkg/cli
+---
+{{role "user"}}
+Review {{target}} for correctness. Report findings with file paths and lines.

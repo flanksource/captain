@@ -1,0 +1,11 @@
+---
+model: claude-sonnet-5
+mode: cli
+permissions:
+  mode: default
+---
+{{role "system"}}
+You are running on the Claude CLI. Keep the answer concise.
+{{role "user"}}
+Handle:
+{{task}}

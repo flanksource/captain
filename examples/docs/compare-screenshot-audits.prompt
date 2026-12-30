@@ -1,0 +1,10 @@
+---
+name: Compare screenshot audits
+runtimes:
+  - api:gemini-3.5-flash:high
+  - model: claude-sonnet-5
+    mode: agent
+    effort: medium
+---
+{{role "user"}}
+Review the attached screenshot.

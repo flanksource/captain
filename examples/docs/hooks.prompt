@@ -1,0 +1,17 @@
+---
+model: jev-latest
+mode: api
+tools:
+  load_issue:
+    description: Load the issue without its earlier classification, or skip it when it is unchanged
+    readonly: true
+    exec: acme-cli issue load
+input:
+  schema:
+    file: string
+    force?: boolean
+  hooks:
+    - tool: load_issue
+      with: {source: jira}
+---
+{{issue}}

@@ -1,0 +1,17 @@
+---
+model: api:haiku
+hook:
+  on: plan.revision   # the event; see prompt.context below for the other one
+  mode: prepend       # replace | prepend | append
+  field: tldr         # optional: a string field of output.schema; omitted uses the response text
+output:
+  schema:
+    type: object
+    required: [tldr]
+    properties:
+      tldr: { type: string }
+---
+{{role "user"}}
+Summarize {{title}}:
+
+{{{plan}}}

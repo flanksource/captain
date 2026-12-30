@@ -1,0 +1,8 @@
+---
+model: claude-sonnet-4-6
+presets: [Plan]
+budget:
+  maxTurns: 7
+---
+{{role "user"}}
+Review the diff in {{path}}.
