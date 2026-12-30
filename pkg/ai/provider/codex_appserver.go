@@ -272,6 +272,7 @@ func (c *CodexAppServer) beginTurn(req ai.Request) ai.Request {
 	c.rememberRunLabels(req)
 	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
 		Native: "request_user_input", NativeAvailable: c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan, Tools: c.servedTools,
+		CallerApprovalAvailable: c.cfg.CallerTools != nil || c.cfg.OnApproval != nil,
 	})}, "\n\n")
 	return req
 }

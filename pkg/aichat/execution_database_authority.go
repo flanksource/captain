@@ -250,7 +250,8 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		Codec: run.ProviderCheckpoint.Codec, Version: run.ProviderCheckpoint.Version,
 		Payload: append([]byte(nil), run.ProviderCheckpoint.Payload...),
 	}
-	decisions, err := approvalDecisions(state, requests)
+	continuation := &ApprovalContinuation{}
+	decisions, err := continuation.approvalDecisions(state, requests)
 	if err != nil {
 		return nil, err
 	}
@@ -324,15 +325,7 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 	if err := execution.updateSessionActivity(ctx, database.SessionActivityWorking); err != nil {
 		return nil, err
 	}
-	continuation := &ApprovalContinuation{Execution: execution, Spec: spec}
-	for _, request := range requests {
-		if request.Request["tool"] == AskUserToolName {
-			continuation.pendingAskUser = api.ApprovalKindTool
-			if request.Request["kind"] == string(api.ApprovalKindQuestion) {
-				continuation.pendingAskUser = api.ApprovalKindQuestion
-			}
-		}
-	}
+	continuation.Execution, continuation.Spec = execution, spec
 	return continuation, nil
 }
 
@@ -374,7 +367,7 @@ func (a *DatabaseExecutionAuthority) requireAnswers(ctx context.Context, approva
 	return nil
 }
 
-func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {
+func (continuation *ApprovalContinuation) approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {
 	byCall := make(map[string]database.TurnRequest, len(requests))
 	for _, request := range requests {
 		byCall[request.ToolCallID] = request
@@ -385,6 +378,12 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		if !ok {
 			return nil, fmt.Errorf("approval state tool call %q has no durable turn request", pending.ToolCallID)
 		}
+		isQuestion := pending.Tool == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion)
+		if isQuestion {
+			continuation.pendingAskUser = api.ApprovalKindQuestion
+		} else if pending.Tool == AskUserToolName {
+			continuation.pendingAskUser = api.ApprovalKindTool
+		}
 		decision := api.ToolApprovalDecision{
 			ApprovalID: request.ID.String(), ToolCallID: pending.ToolCallID, Tool: pending.Tool,
 		}
@@ -392,7 +391,7 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		case database.TurnRequestStateApproved:
 			decision.Action = api.ToolApprovalApprove
 			updated := request.Response["updatedInput"]
-			if pending.Tool == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion) {
+			if isQuestion {
 				answered, err := answeredDecisionInput(pending.Input, updated)
 				if err != nil {
 					return nil, err

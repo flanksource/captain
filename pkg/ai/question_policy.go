@@ -13,11 +13,13 @@ type QuestionChannel struct {
 	NativeAvailable bool
 	// Tools are the run's caller tools. One that asks a person replaces Native.
 	Tools []api.ToolDefinition
+	// CallerApprovalAvailable includes approvals handled by an external endpoint.
+	CallerApprovalAvailable bool
 }
 
 func (c QuestionChannel) tool() string {
 	for _, tool := range c.Tools {
-		if tool.AsksUser {
+		if tool.AsksUser && (!tool.NeedsApproval() || c.CallerApprovalAvailable) {
 			return tool.Name
 		}
 	}
