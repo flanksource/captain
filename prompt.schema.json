@@ -387,6 +387,12 @@
         },
         "onePassword": {
           "type": "string"
+        },
+        "oidc": {
+          "$ref": "#/$defs/OIDCSource"
+        },
+        "connection": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -864,6 +870,173 @@
         "$ref": "#/$defs/Model"
       },
       "type": "array"
+    },
+    "OIDCAzureIdentity": {
+      "properties": {
+        "clientID": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCAzureTarget": {
+      "properties": {
+        "tenantID": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "authority": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCEC2Instance": {
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCEKSPodIdentity": {
+      "properties": {
+        "region": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCExchange": {
+      "properties": {
+        "issuer": {
+          "type": "string"
+        },
+        "tokenURL": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "clientSecretRef": {
+          "$ref": "#/$defs/SecretKeySelector"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCGCPIdentity": {
+      "properties": {},
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCGCPTarget": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "serviceAccount": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCIdentity": {
+      "properties": {
+        "audience": {
+          "type": "string"
+        },
+        "serviceAccount": {
+          "$ref": "#/$defs/OIDCServiceAccount"
+        },
+        "eksPodIdentity": {
+          "$ref": "#/$defs/OIDCEKSPodIdentity"
+        },
+        "spiffe": {
+          "$ref": "#/$defs/OIDCSPIFFE"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPIdentity"
+        },
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureIdentity"
+        },
+        "ec2Instance": {
+          "$ref": "#/$defs/OIDCEC2Instance"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCSPIFFE": {
+      "properties": {
+        "tokenFile": {
+          "type": "string"
+        },
+        "socket": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCServiceAccount": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tokenFile": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "OIDCSource": {
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/OIDCIdentity"
+        },
+        "exchange": {
+          "$ref": "#/$defs/OIDCExchange"
+        },
+        "gcp": {
+          "$ref": "#/$defs/OIDCGCPTarget"
+        },
+        "azure": {
+          "$ref": "#/$defs/OIDCAzureTarget"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
     },
     "OpenSearchConnection": {
       "properties": {
