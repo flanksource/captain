@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
 	. "github.com/onsi/ginkgo/v2"
@@ -40,7 +41,8 @@ var _ = Describe("the run page's configured defaults", func() {
 	request := func(prompt, body string) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		target := "/api/captain/prompt/ui/defaults?" + url.Values{"prompt": {prompt}}.Encode()
-		handlePromptUIDefaults(dir)(response, httptest.NewRequest(http.MethodPost, target, strings.NewReader(body)))
+		ctx := ContextWithPromptSources(context.Background(), PromptSources{Dirs: []string{dir}})
+		handlePromptUIDefaults(dir)(response, httptest.NewRequest(http.MethodPost, target, strings.NewReader(body)).WithContext(ctx))
 		return response
 	}
 	defaults := func(prompt, body string) PromptUIDefaults {
@@ -51,11 +53,16 @@ var _ = Describe("the run page's configured defaults", func() {
 		Expect(json.Unmarshal(response.Body.Bytes(), &out)).To(Succeed())
 		return out
 	}
+	writePrompt := func(name, content string) string {
+		GinkgoHelper()
+		Expect(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)).To(Succeed())
+		root, err := promptlib.ResolveDir(dir, "")
+		Expect(err).NotTo(HaveOccurred())
+		return encodePromptID("local", hashPromptDir(root), name)
+	}
 	savedPrompt := func(frontmatter string) string {
 		GinkgoHelper()
-		path := filepath.Join(dir, "review.prompt")
-		Expect(os.WriteFile(path, []byte("---\n"+frontmatter+"\n---\nReview it.\n"), 0o600)).To(Succeed())
-		return path
+		return writePrompt("review.prompt", "---\n"+frontmatter+"\n---\nReview it.\n")
 	}
 
 	It("are what captain configure saved for a one-off prompt", func() {
@@ -85,8 +92,7 @@ var _ = Describe("the run page's configured defaults", func() {
 	It("say so when no model is configured, except for a prompt that only verifies", func() {
 		configure("")
 		Expect(defaults("", `{}`)).To(And(HaveField("MissingModel", true), HaveField("VerifyOnly", false)))
-		verifyOnly := filepath.Join(dir, "check.prompt")
-		Expect(os.WriteFile(verifyOnly, []byte("---\nworkflow:\n  verify:\n    commands: [\"true\"]\n---\n"), 0o600)).To(Succeed())
+		verifyOnly := writePrompt("check.prompt", "---\nworkflow:\n  verify:\n    commands: [\"true\"]\n---\n")
 		Expect(defaults(verifyOnly, `{}`)).To(And(HaveField("MissingModel", false), HaveField("VerifyOnly", true)))
 	})
 
@@ -117,5 +123,16 @@ var _ = Describe("the run page's configured defaults", func() {
 
 	It("answer an unknown prompt with an error", func() {
 		Expect(request("nope", `{}`).Code).To(Equal(http.StatusUnprocessableEntity))
+	})
+
+	It("read only a listed prompt, never a path the request names", func() {
+		outside := filepath.Join(GinkgoT().TempDir(), "outside.prompt")
+		Expect(os.WriteFile(outside, []byte("---\nmodel: claude-sonnet-5\n---\nOutside.\n"), 0o600)).To(Succeed())
+		savedPrompt("model: claude-sonnet-5")
+		for _, path := range []string{outside, filepath.Join(dir, "review.prompt")} {
+			response := request(path, `{}`)
+			Expect(response.Code).To(Equal(http.StatusUnprocessableEntity), path)
+			Expect(response.Body.String()).To(ContainSubstring("not found"))
+		}
 	})
 })

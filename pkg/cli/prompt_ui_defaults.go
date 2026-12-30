@@ -43,6 +43,21 @@ func handlePromptUIDefaults(dir string) http.HandlerFunc {
 	}
 }
 
+// listedPromptRecord finds a prompt by the id it is listed under. Unlike
+// resolvePromptRecord it takes no path, which a request must not choose.
+func listedPromptRecord(ctx context.Context, id string) (promptRecord, error) {
+	records, err := listPromptRecords(ctx)
+	if err != nil {
+		return promptRecord{}, err
+	}
+	for _, record := range records {
+		if record.ID == id {
+			return record, nil
+		}
+	}
+	return promptRecord{}, fmt.Errorf("prompt %q not found", id)
+}
+
 // promptUIDefaults layers the choices as a render does, but renders the
 // template without variables and never runs its input hooks.
 func promptUIDefaults(ctx context.Context, id string, request PromptRenderRequest, dir string) (PromptUIDefaults, error) {
@@ -52,7 +67,7 @@ func promptUIDefaults(ctx context.Context, id string, request PromptRenderReques
 	}
 	record, content := draftPromptRecord(), ephemeralPromptContent()
 	if strings.TrimSpace(id) != "" {
-		if record, err = resolvePromptRecord(ctx, promptRecordOptions{ID: id, Config: &saved}); err != nil {
+		if record, err = listedPromptRecord(ctx, strings.TrimSpace(id)); err != nil {
 			return PromptUIDefaults{}, err
 		}
 		if content, err = readPromptContent(record); err != nil {
