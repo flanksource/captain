@@ -31,8 +31,8 @@ var _ = Describe("Resolving a tool through the permission layers", func() {
 		}
 	}
 
-	It("still asks through a question tool that a rule allows, and drops one that a rule denies", func() {
-		question := api.ToolDefinition{Name: "ask_user", Handler: noop, AsksUser: true, ReadOnlyHint: &truth, DefaultPermission: api.ToolPolicyAsk}
+	DescribeTable("still asks through a question tool that a rule allows, and drops one that a rule denies", func(permission api.ToolPolicy) {
+		question := api.ToolDefinition{Name: "ask_user", Handler: noop, AsksUser: true, ReadOnlyHint: &truth, DefaultPermission: permission}
 		resolve := func(policy api.ToolPolicy) []api.ToolDefinition {
 			resolved, err := tools.ResolveDefinitions([]api.ToolDefinition{question}, tools.ResolveOptions{Policy: api.PermissionPolicy{
 				{ToolMatch: api.ToolMatch{ReadOnly: &truth}, Policy: policy},
@@ -43,7 +43,10 @@ var _ = Describe("Resolving a tool through the permission layers", func() {
 
 		Expect(resolve(api.ToolPolicyAllow)).To(ConsistOf(HaveField("DefaultPermission", api.ToolPolicyAsk)))
 		Expect(resolve(api.ToolPolicyDeny)).To(BeEmpty())
-	})
+	},
+		Entry("canonical ask", api.ToolPolicyAsk),
+		Entry("normalized ask", api.ToolPolicy(" ASK ")),
+	)
 
 	resolveOne := func(definition api.ToolDefinition, opts tools.ResolveOptions) (api.ToolPolicy, error) {
 		resolved, err := tools.ResolveDefinitions([]api.ToolDefinition{definition}, opts)

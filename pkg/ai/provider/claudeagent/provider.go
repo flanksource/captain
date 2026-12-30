@@ -533,6 +533,7 @@ func (p *Provider) initializeParams(req ai.Request) (initializeParams, error) {
 		SystemPrompt: req.Prompt.System,
 		AppendSystemPrompt: strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
 			Native: "AskUserQuestion", NativeAvailable: brokered && tools["AskUserQuestion"] != api.ToolPolicyDeny, Tools: p.servedTools,
+			CallerApprovalAvailable: p.cfg.CallerTools != nil || brokered,
 		})}, "\n\n"),
 		AllowedTools:       allowed,
 		DisallowedTools:    disallowed,
