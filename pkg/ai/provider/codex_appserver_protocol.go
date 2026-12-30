@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -594,6 +595,7 @@ func codexThreadConfig(req ai.Request, callerTools *api.CallerToolEndpoint, work
 		servers[callerTools.Name] = map[string]any{
 			"url": callerTools.URL, "http_headers": cloneStringMap(callerTools.Headers),
 			"required": true, "enabled": true, "default_tools_approval_mode": "approve",
+			"tool_timeout_sec": int(callertools.ToolTimeout.Seconds()),
 		}
 	}
 	if req.Permissions.MCP.Disabled || callerTools != nil {

@@ -363,7 +363,15 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		switch request.State {
 		case database.TurnRequestStateApproved:
 			decision.Action = api.ToolApprovalApprove
-			if updated := request.Response["updatedInput"]; updated != nil {
+			updated := request.Response["updatedInput"]
+			if pending.Tool == AskUserToolName {
+				answered, err := answeredDecisionInput(pending.Input, updated)
+				if err != nil {
+					return nil, err
+				}
+				updated = answered
+			}
+			if updated != nil {
 				encoded, err := json.Marshal(updated)
 				if err != nil {
 					return nil, fmt.Errorf("encode approval %s updated input: %w", request.ID, err)

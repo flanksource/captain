@@ -114,7 +114,7 @@ func (r *CLIRun) ClaudeAllowedTools() []string {
 // to a 0600 temp file that Close removes.
 func (r *CLIRun) ClaudeMCPConfigFile() (string, error) {
 	document, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		r.endpoint.Name: map[string]any{"type": "http", "url": r.endpoint.URL, "headers": r.endpoint.Headers},
+		r.endpoint.Name: map[string]any{"type": "http", "url": r.endpoint.URL, "headers": r.endpoint.Headers, "timeout": ToolTimeout.Milliseconds()},
 	}})
 	if err != nil {
 		return "", fmt.Errorf("encode caller-tool MCP config: %w", err)
@@ -134,6 +134,7 @@ func (r *CLIRun) CodexConfig(replaceAll bool) (string, error) {
 	server, err := tomlInlineTable([]tomlField{
 		{"url", r.endpoint.URL}, {"env_http_headers", headers}, {"required", true},
 		{"enabled", true}, {"default_tools_approval_mode", "approve"},
+		{"tool_timeout_sec", int(ToolTimeout.Seconds())},
 	})
 	if err != nil {
 		return "", err

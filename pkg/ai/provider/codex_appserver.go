@@ -182,7 +182,9 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		}
 	}
 	req = c.beginTurn(req)
-	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions("request_user_input", c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan)}, "\n\n")
+	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
+		Native: "request_user_input", NativeAvailable: c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan, Tools: c.cfg.Tools,
+	})}, "\n\n")
 	if err := c.ensureStarted(ctx, codexHome); err != nil {
 		c.turnMu.Unlock()
 		return nil, err
