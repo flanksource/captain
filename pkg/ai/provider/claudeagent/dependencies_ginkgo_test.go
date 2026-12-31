@@ -1,6 +1,7 @@
 package claudeagent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -47,14 +48,26 @@ var _ = Describe("Claude Agent dependencies", func() {
 		Expect(info.IsDir()).To(BeTrue())
 	})
 
-	It("lets runs that start together link the shared copy", func() {
+	It("keeps the shared copy linked for every run that starts together", func() {
 		writeInstalledSDK(sharedDir)
-		results := make(chan error)
-		for range 20 {
-			go func() { results <- ensureDependencies(agentDir, sharedDir) }()
-		}
-		for range 20 {
-			Expect(<-results).To(Succeed())
+		for range 50 {
+			Expect(os.RemoveAll(modules(agentDir))).To(Succeed())
+			writeSDKManifest(agentDir, "0.0.1")
+			results := make(chan error)
+			for range 20 {
+				go func() {
+					err := ensureDependencies(agentDir, sharedDir)
+					if err == nil {
+						_, err = os.Stat(modules(agentDir))
+					}
+					results <- err
+				}()
+			}
+			var errs []error
+			for range 20 {
+				errs = append(errs, <-results)
+			}
+			Expect(errors.Join(errs...)).NotTo(HaveOccurred())
 		}
 		Expect(os.Readlink(modules(agentDir))).To(Equal(modules(sharedDir)))
 		Expect(npmRan).NotTo(BeAnExistingFile())

@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"github.com/flanksource/commons/xdg"
 
 	"github.com/flanksource/commons/logger"
+	"golang.org/x/sys/unix"
 )
 
 //go:embed agent.ts
@@ -124,21 +124,25 @@ func ensureDependencies(agentDir, sharedDir string) error {
 	return nil
 }
 
-// linkSharedModules links agentDir's node_modules to the copy in sharedDir. Runs
-// that start together may race to do so, and any of their links will do.
+// linkSharedModules replaces agentDir's node_modules with a link to the copy in
+// sharedDir. The lock keeps runs that start together from removing each other's link.
 func linkSharedModules(agentDir, sharedDir string) error {
-	shared, modules := filepath.Join(sharedDir, "node_modules"), filepath.Join(agentDir, "node_modules")
-	err := os.Symlink(shared, modules)
-	if errors.Is(err, os.ErrExist) {
-		if current, err := dependenciesCurrent(os.ReadFile, agentDir); err != nil || current {
-			return err
-		}
-		if err := os.RemoveAll(modules); err != nil {
-			return fmt.Errorf("remove the outdated %s: %w", modules, err)
-		}
-		err = os.Symlink(shared, modules)
+	lock, err := os.OpenFile(filepath.Join(agentDir, "node_modules.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the Claude Agent SDK lock: %w", err)
 	}
-	if err != nil && !errors.Is(err, os.ErrExist) {
+	defer func() { _ = lock.Close() }()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lock.Name(), err)
+	}
+	if current, err := dependenciesCurrent(os.ReadFile, agentDir); err != nil || current {
+		return err
+	}
+	modules := filepath.Join(agentDir, "node_modules")
+	if err := os.RemoveAll(modules); err != nil {
+		return fmt.Errorf("remove the outdated %s: %w", modules, err)
+	}
+	if err := os.Symlink(filepath.Join(sharedDir, "node_modules"), modules); err != nil {
 		return fmt.Errorf("link the shared Claude Agent SDK: %w", err)
 	}
 	return nil
