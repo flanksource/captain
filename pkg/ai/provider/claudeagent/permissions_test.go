@@ -109,7 +109,7 @@ func TestInitializeParams_NormalizesToolModes(t *testing.T) {
 	require.NoError(t, err)
 	// AskUserQuestion is denied too: with no approval broker attached there is
 	// nobody to answer it.
-	assert.Equal(t, []string{"Bash", "WebFetch", "AskUserQuestion"}, params.DisallowedTools,
+	assert.Equal(t, []string{"Bash", "EnterPlanMode", "WebFetch", "AskUserQuestion"}, params.DisallowedTools,
 		"an off tool mode is a deny and must reach disallowedTools")
 	// `on` resolves to auto — the agent's normal behaviour — so it must not
 	// narrow the run into a one-tool allowlist.

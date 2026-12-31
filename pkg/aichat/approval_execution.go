@@ -3,6 +3,7 @@ package aichat
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +66,10 @@ func (s *Service) resumeToolApproval(ctx context.Context, threadID string, conti
 	if err != nil {
 		return false, err
 	}
+	if continuation.pendingAskUser == api.ApprovalKindQuestion {
+		definitions = slices.DeleteFunc(definitions, namedAskUser)
+	}
+	definitions = append(definitions, s.conversationTools(threadID, set.Definitions, continuation.Spec, continuation.pendingAskUser)...)
 	config := profile.ProviderConfig
 	config.Model = continuation.Spec.Model
 	config.Budget = continuation.Spec.Budget

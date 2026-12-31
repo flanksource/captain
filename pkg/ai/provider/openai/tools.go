@@ -56,16 +56,19 @@ func (p *Provider) resolveCalls(
 
 		emit(ctx, out, ai.Event{Kind: ai.EventToolUse, Tool: call.Name, Input: args, ToolCallID: call.ID, Model: p.model})
 		if definition.NeedsApproval() {
-			emit(ctx, out, ai.Event{Kind: ai.EventPermission, Tool: call.Name, Input: args, ToolCallID: call.ID, Model: p.model})
+			request, err := definition.ApprovalRequest(args, call.ID, p.cfg.SessionID)
+			if err != nil {
+				emit(ctx, out, ai.Event{Kind: ai.EventToolResult, Tool: call.Name, ToolCallID: call.ID, Success: false, Text: err.Error(), Model: p.model})
+				resolved = append(resolved, callResult(call.ID, map[string]any{"error": err.Error()}))
+				continue
+			}
+			emit(ctx, out, ai.Event{Kind: ai.EventPermission, Request: &request, Tool: call.Name, Input: args, ToolCallID: call.ID, Model: p.model})
 			if p.cfg.OnApproval == nil {
 				pending = true
 				resolved = append(resolved, resolvedCall{})
 				continue
 			}
-			decision, decisionErr := p.cfg.OnApproval(ctx, api.ApprovalRequest{
-				Tool: call.Name, Input: args, ToolUseID: call.ID, SessionID: p.cfg.SessionID,
-				Kind: api.ApprovalKindTool, LegacyContract: true,
-			})
+			decision, decisionErr := p.cfg.OnApproval(ctx, request)
 			if decisionErr != nil || !decision.Allow {
 				reason := "tool call denied"
 				if decisionErr != nil {

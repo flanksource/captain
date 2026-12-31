@@ -73,7 +73,7 @@ func runPromptWorkflow(t *task.Task, rendered PromptRenderResult, timeout time.D
 		observed(iteration, event)
 	}
 	stream.trackSandbox(rendered.Config)
-	rendered.Config.OnApproval = stream.approvalFunc(rendered)
+	stream.attachPage(rendered, &rendered.Config)
 	result, err := promptrun.Run(ctx, promptrun.Input{
 		Resolved: promptResolution(rendered, req),
 		Config:   rendered.Config,
@@ -192,7 +192,7 @@ func completedRunSummary(runID string, rendered PromptRenderResult, result promp
 		return PromptRunSummary{}, err
 	}
 	questionErr := unansweredPromptQuestions(result.Response.TerminalOutcome)
-	failure := promptrun.FailureReason(result.Verdicts)
+	failure := promptrun.FailureDetail(result.Verdicts)
 	if questionErr != nil {
 		failure = questionErr.Error()
 	}

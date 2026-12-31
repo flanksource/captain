@@ -3,7 +3,7 @@ import type { RuntimeCatalogFamily } from "@flanksource/clicky-ui/ai";
 import type { PromptDetail } from "../promptData";
 import { SCRATCH_PROMPT } from "../promptDetailState";
 import { PLACE, PLACE_WITHOUT_GIT, PROMPT } from "./fixtures";
-import { elapsedLabel, runBody, runIdsFromPath, runPath, runPhase, runWorkspace, startingValue, withAvailableModes, answerApproval, pendingTools, runTranscript, type RunSeed } from "./runApi";
+import { elapsedLabel, runBody, runIdsFromPath, runPath, runPhase, runWorkspace, startingValue, unavailableMode, withAvailableModes, answerApproval, pendingTools, runTranscript, type RunSeed } from "./runApi";
 import { withNewWorktree, withoutWorktree, worktreeChoice } from "./worktree";
 
 const SEED: RunSeed = { place: { ...PLACE, dirty: 0 }, branches: [], exitMode: "result" };
@@ -108,6 +108,27 @@ describe("withAvailableModes", () => {
     expect(result?.notices).toEqual([
       "This run asks for agent mode, which is not available here. `tsx` was not found on PATH. Install it. Using cli mode instead.",
     ]);
+  });
+  it("goes by the provider of the run's own model", () => {
+    const login = { state: "not_authenticated" as const, reason: "Codex Agent is not authenticated.", remediation: "Run `codex login`." };
+    const mixed: RuntimeCatalogFamily[] = [
+      { ...catalog[0]!, modes: [{ mode: "agent", schema }] },
+      { ...catalog[1]!, modes: [{ mode: "agent", schema, availability: login }, { mode: "cli", schema }] },
+    ];
+    const provider = () => "openai";
+    expect(withAvailableModes({ spec: { model: "sol", mode: "agent" } }, mixed, provider)).toEqual({
+      value: { spec: { model: "sol", mode: "cli" } },
+      notices: ["This run asks for agent mode, which is not available here. Codex Agent is not authenticated. Run `codex login`. Using cli mode instead."],
+    });
+    const loggedOut = [mixed[0]!, { ...mixed[1]!, modes: [mixed[1]!.modes[0]!] }];
+    expect(withAvailableModes({ spec: { model: "sol", mode: "agent" } }, loggedOut, provider)).toEqual({
+      value: { spec: { model: "sol", mode: "agent" } },
+      notices: [],
+    });
+    expect(unavailableMode("agent", loggedOut, "openai")).toBe(
+      "This run asks for agent mode, which is not available here. Codex Agent is not authenticated. Run `codex login`.",
+    );
+    expect(unavailableMode("agent", loggedOut, "anthropic")).toBeUndefined();
   });
   it("leaves runnable and unset modes alone, and reports when nothing can run", () => {
     expect(withAvailableModes({ spec: { mode: "api" } }, catalog)).toEqual({ value: { spec: { mode: "api" } }, notices: [] });

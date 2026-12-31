@@ -62,6 +62,16 @@ func switchChatPermissionMode(r *http.Request, chat *chatSession) (any, error) {
 	return chat.setPermissionMode(r.Context(), request.Mode)
 }
 
+// switchChatModel reads a ChatModelRequest and switches the chat's model: a
+// ChatModelResponse.
+func switchChatModel(r *http.Request, chat *chatSession) (any, error) {
+	var request ChatModelRequest
+	if err := readChatRequest(r, &request); err != nil {
+		return nil, err
+	}
+	return chat.setModel(r.Context(), request.Model)
+}
+
 func handlePromptRunControl(chats *chatBroker, control chatControl) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		chat, ok := chats.getRun(r.PathValue("runId"))

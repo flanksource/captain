@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/collections"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runclock"
 	"github.com/flanksource/commons-db/shell"
 )
 
@@ -60,7 +61,7 @@ func runContext(parent context.Context, req ai.Request, timeout time.Duration) (
 	if timeout <= 0 {
 		timeout = defaultRunTimeout
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := runclock.WithTimeout(parent, timeout)
 	return ctx, cancel, nil
 }
 

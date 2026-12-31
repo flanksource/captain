@@ -541,6 +541,20 @@ describe("useSessionChat live permission mode switching", () => {
     expect(requestBody(fetchMock, 0)).toEqual({ mode: "auto" });
   });
 
+  it("switches the model of a live run that allows it", async () => {
+    const capabilities = { ...liveCapabilities, setModel: true };
+    usePromptRunStreamMock.mockReturnValue(streamState({ status: "streaming", chatState: liveChatState({ capabilities }) }));
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ runId: "run-1", model: "sol" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useSessionChat({ initialRunID: "run-1" }));
+    expect(result.current.canSetModel).toBe(true);
+
+    await act(async () => result.current.setModel("sol"));
+
+    expect(requestUrl(fetchMock, 0)).toBe("/api/captain/prompt/runs/run-1/model");
+    expect(requestBody(fetchMock, 0)).toEqual({ model: "sol" });
+  });
+
   it("only updates local selection, without a network call, for a not-live session", async () => {
     usePromptRunStreamMock.mockReturnValue(streamState());
     const fetchMock = vi.fn();

@@ -39,6 +39,8 @@ type ModeCapabilities struct {
 	Steer bool
 	// SetPermissionMode: the adapter implements PermissionSwitchableProvider.
 	SetPermissionMode bool
+	// SetModel: the adapter implements ModelSwitchableProvider.
+	SetModel bool
 	// CallerTools reports that the adapter can expose caller-supplied
 	// api.Config.Tools rather than only its built-in tool ecosystem.
 	CallerTools bool

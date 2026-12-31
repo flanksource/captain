@@ -44,7 +44,9 @@ export type RunPhase =
   | "failed"
   | "stopped"
   /** The command that served the page has exited or cannot be reached. */
-  | "disconnected";
+  | "disconnected"
+  /** The server has no run under this id. */
+  | "missing";
 
 export type RunSummary = {
   title: string;
@@ -57,7 +59,7 @@ export type RunSummary = {
 export type RunExitMode = "result" | "detached";
 
 export function isEnded(phase: RunPhase) {
-  return phase === "finished" || phase === "failed" || phase === "stopped" || phase === "disconnected";
+  return phase === "finished" || phase === "failed" || phase === "stopped" || phase === "disconnected" || phase === "missing";
 }
 
 export function diffTotals(files: GitFileChangeItem[]) {

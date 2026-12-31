@@ -103,6 +103,14 @@ func (t Tools) resolveForRuntime(p *ModelProvider, mode RuntimeMode) (map[string
 		if !inScope {
 			continue
 		}
+		if isRunControl(rule) {
+			// Captain enforces these itself; only a question deny also removes
+			// the agent's own tool.
+			if own := vocabularyQuestionTool(vocabulary); own != "" && policy == ToolPolicyDeny && strings.EqualFold(rule, ToolAskUser) {
+				contributions = append(contributions, toolContribution{rule: own, key: key, policy: policy, derived: true})
+			}
+			continue
+		}
 		expanded := expandToolRule(vocabulary, rule)
 		found := toolContributions(expanded, key, policy)
 		if len(found) == 0 && policy == ToolPolicyDeny {

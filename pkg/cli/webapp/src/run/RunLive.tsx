@@ -6,7 +6,9 @@ import { useSessionChat } from "../hooks/useSessionChat";
 import { errorMessage } from "../promptWorkbenchApi";
 import { fetchSession } from "../sessionData";
 import { useResolveApproval } from "../SessionDetail";
+import { useWhoamiCatalog } from "../whoamiCatalog";
 import { CompareColumns, useSideBySide } from "./CompareLayout";
+import { ModelSwitch, switchableModels } from "./ModelSwitch";
 import { RunMonitor, type RunMember } from "./RunMonitor";
 import {
   answerApproval,
@@ -115,7 +117,7 @@ function Run({
     initialState: item?.chatState,
     transcript: item?.detail?.messages,
     onTerminal: async () => {
-      await session.refetch();
+      if (sessionId) await session.refetch();
     },
   });
   const liveSessionId = chat.run?.sessionId ?? chat.summary?.sessionId;
@@ -150,7 +152,10 @@ function Run({
     action().catch((error: unknown) => setActionError(errorMessage(error)));
   };
   const cost = chat.summary?.costUSD ?? chat.chatState.summary?.costUSD;
-  const endError = phase === "failed" ? (chat.summary?.error ?? chat.error) : undefined;
+  const lost = phase === "missing" && view.messages?.length
+    ? "The server no longer has this run, so this page no longer updates."
+    : undefined;
+  const endError = phase === "failed" ? (chat.summary?.error ?? chat.error) : lost;
 
   return (
     <RunMonitor
@@ -177,6 +182,7 @@ function Run({
       loadDiff={(file) => fetchRunDiff(runId, { path: file.path })}
       loadCommitDiff={(commit) => fetchRunDiff(runId, { commit: commit.sha })}
       {...(endError ? { error: endError } : {})}
+      {...(chat.refusal ? { notice: chat.refusal.message } : {})}
       {...(item?.providerSessionId
         ? { resumeCommand: `captain prompt run --resume ${item.providerSessionId} -p '…'` }
         : {})}
@@ -193,11 +199,40 @@ function Run({
               ...(chat.run.provider ? { permissionFamily: chat.run.provider } : {}),
               ...(chat.permissionMode ? { permissionMode: chat.permissionMode } : {}),
               ...(chat.canSetPermissionMode ? { onPermissionModeChange: chat.setPermissionMode } : {}),
+              ...(chat.canSetModel
+                ? {
+                    inputAccessory: (
+                      <LiveModelSwitch
+                        model={chat.chatState.model ?? chat.run.model ?? ""}
+                        provider={chat.run.provider}
+                        mode={chat.run.mode}
+                        disabled={chat.chatState.status !== "idle" && chat.chatState.status !== "running"}
+                        onChange={(model) => void chat.setModel(model)}
+                      />
+                    ),
+                  }
+                : {}),
             },
           }
         : {})}
     />
   );
+}
+
+function LiveModelSwitch({
+  provider,
+  mode,
+  ...props
+}: {
+  model: string;
+  provider?: string;
+  mode?: string;
+  disabled: boolean;
+  onChange: (model: string) => void;
+}) {
+  const catalog = useWhoamiCatalog();
+  const options = useMemo(() => switchableModels(catalog.data?.models ?? [], provider, mode), [catalog.data, provider, mode]);
+  return <ModelSwitch {...props} options={options} />;
 }
 
 /** The run's changes, reread as it works and once more when it ends. */
