@@ -137,7 +137,7 @@ var _ = g.Describe("MCP catalog tool binding", func() {
 		upstream := errors.New("upstream failure")
 		definition := api.ToolDefinition{
 			InputSchema: map[string]any{"properties": map[string]any{}},
-			Handler: func(context.Context, map[string]any) (any, error) { return nil, upstream },
+			Handler:     func(context.Context, map[string]any) (any, error) { return nil, upstream },
 		}
 		Expect(limitCatalogResult(&definition, 4)).To(Succeed())
 		_, err := definition.Handler(context.Background(), nil)
