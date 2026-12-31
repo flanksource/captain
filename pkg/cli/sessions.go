@@ -86,7 +86,8 @@ type SessionRecord struct {
 	CostUSD         float64             `json:"costUsd,omitempty"`
 	Live            *SessionLiveWire    `json:"live,omitempty"`
 	Health          []SessionHealthWire `json:"health,omitempty"`
-	// hostID is the host the database recorded the session on.
+	// hostID is the host the session's process runs on, or the one that first
+	// recorded the session when it has no process.
 	hostID string
 }
 

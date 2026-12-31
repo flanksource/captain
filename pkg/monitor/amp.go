@@ -108,7 +108,7 @@ func recordAmpState(ctx context.Context, ing *ingestor, thread amp.Thread) error
 	default:
 		return nil
 	}
-	s, err := ing.db.GetSessionByIdentity(ctx, thread.ID, api.TranscriptSourceAmp, "", ing.monitor.cfg.HostID)
+	s, err := ing.db.GetSessionByIdentity(ctx, thread.ID, api.TranscriptSourceAmp, "", "")
 	if err != nil {
 		return err
 	}

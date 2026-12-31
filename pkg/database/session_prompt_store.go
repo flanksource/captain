@@ -164,16 +164,19 @@ func (sessionRecord) TableName() string { return "captain_sessions" }
 // empty), so matching
 // on it meant none of them ever found the others and each inserted its own row
 // for the same transcript.
+//
+// host_id is left out for the same reason: a conversation outlives the name of
+// the host it runs on. DHCP renames a laptop, a deploy replaces a pod, and a run
+// is taken over or resumed elsewhere.
 func (db *DB) findSessionByIdentity(ctx context.Context, record sessionRecord) (*sessionRecord, error) {
 	query := db.gorm.WithContext(ctx)
 	if record.ProviderSessionID != nil {
-		query = query.Where("source = ? AND host_id = ? AND provider_session_id = ?",
-			record.Source, record.HostID, *record.ProviderSessionID)
+		query = query.Where("source = ? AND provider_session_id = ?", record.Source, *record.ProviderSessionID)
 	} else {
 		query = query.Where("id = ?", record.ID)
 	}
 	var existing sessionRecord
-	if err := query.First(&existing).Error; err != nil {
+	if err := query.Take(&existing).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
@@ -306,10 +309,8 @@ func (db *DB) CreateOrGetSession(ctx context.Context, input CreateSessionInput) 
 		}
 		existing = found
 	}
-	// A provider session is its source, host and provider ID. A session its caller names by ID is
-	// that session from any host — a restarted pod writes it under a new hostname — and keeps the
-	// host that first recorded it.
-	if existing.Source != record.Source || (record.ProviderSessionID != nil && existing.HostID != record.HostID) {
+	// A session is the same one from any host, and keeps the host that first recorded it.
+	if existing.Source != record.Source {
 		return nil, fmt.Errorf("%w: existing session has a different provider identity", ErrSessionConflict)
 	}
 	// The label is filled in by whichever writer first knows a concrete one. A

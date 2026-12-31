@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -297,6 +298,9 @@ func (db *DB) IngestTranscript(ctx context.Context, input IngestTranscriptInput)
 			if err != nil {
 				return err
 			}
+			if err := tx.refuseDivergedTranscript(ctx, session.ID, input); err != nil {
+				return err
+			}
 			if err := tx.projectSessionColumns(ctx, session.ID, input.Session); err != nil {
 				return err
 			}
@@ -319,6 +323,49 @@ func (db *DB) IngestTranscript(ctx context.Context, input IngestTranscriptInput)
 		return nil, err
 	}
 	return session, nil
+}
+
+// refuseDivergedTranscript refuses a second file of a session that continues it
+// differently: one conversation resumed twice from the same point. Messages
+// converge on their line number, so ingesting both would overwrite one with the
+// other. A file that only repeats or extends the session is the same transcript,
+// copied to another project or resumed on another host. The session's only file
+// is never refused: a taken-over run rewrites its transcript under new IDs.
+func (db *DB) refuseDivergedTranscript(ctx context.Context, sessionID uuid.UUID, input IngestTranscriptInput) error {
+	kind, path := strings.TrimSpace(input.Source.SourceKind), strings.TrimSpace(input.Source.Path)
+	var other []string
+	if err := db.gorm.WithContext(ctx).Model(&sessionSourceRecord{}).
+		Where("session_id = ? AND (source_kind, path) <> (?, ?)", sessionID, kind, path).
+		Order("path").Limit(1).Pluck("path", &other).Error; err != nil {
+		return fmt.Errorf("read Captain session %s transcript files: %w", sessionID, err)
+	}
+	if len(other) == 0 {
+		return nil
+	}
+	for batch := range slices.Chunk(input.Messages, ingestBatchSize) {
+		rows, args := make([]string, 0, len(batch)), make([]any, 0, len(batch)*2+1)
+		for _, message := range batch {
+			if id := strings.TrimSpace(message.ProviderMessageID); id != "" {
+				rows = append(rows, "(?::bigint,?::text)")
+				args = append(args, message.Sequence, id)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		var diverged []int64
+		if err := db.gorm.WithContext(ctx).Raw(`SELECT m.sequence FROM captain_messages m
+			JOIN (VALUES `+strings.Join(rows, ",")+`) AS v(sequence, provider_message_id) ON v.sequence = m.sequence
+			WHERE m.session_id = ? AND m.provider_message_id <> v.provider_message_id
+			ORDER BY m.sequence LIMIT 1`, append(args, sessionID)...).Scan(&diverged).Error; err != nil {
+			return fmt.Errorf("compare transcript %s with Captain session %s: %w", path, sessionID, err)
+		}
+		if len(diverged) > 0 {
+			return fmt.Errorf("%w: transcript %s diverges from %s at line %d; both continue session %s (%s %s)",
+				ErrSessionConflict, path, other[0], diverged[0], sessionID, input.Session.Source, input.Session.ProviderSessionID)
+		}
+	}
+	return nil
 }
 
 func validateIngest(input IngestTranscriptInput) error {

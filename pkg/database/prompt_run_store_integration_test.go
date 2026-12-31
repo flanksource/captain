@@ -111,7 +111,7 @@ func TestListPromptRunsFiltersAndOrdersDeterministically(t *testing.T) {
 	assert.Equal(t, version, linked.Version, "an exact execution-session replay must be idempotent")
 
 	otherExecution, err := db.CreateOrGetSession(t.Context(), CreateSessionInput{
-		ProviderSessionID: "provider-thread-1", Source: "claude", Provider: "anthropic", HostID: "other-host",
+		ProviderSessionID: "provider-thread-2", Source: "claude", Provider: "anthropic", HostID: "test-host",
 	})
 	require.NoError(t, err)
 	_, err = db.UpdatePromptRun(t.Context(), UpdatePromptRunInput{

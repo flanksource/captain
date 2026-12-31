@@ -56,6 +56,7 @@ type SessionListSummary struct {
 	LeaseOwner          *string               `gorm:"column:lease_owner" json:"leaseOwner,omitempty"`
 	LeaseExpiresAt      *time.Time            `gorm:"column:lease_expires_at" json:"leaseExpiresAt,omitempty"`
 	ProcessActive       bool                  `gorm:"column:process_active" json:"processActive"`
+	ProcessHostID       *string               `gorm:"column:process_host_id" json:"processHostId,omitempty"`
 	CPUPercent          *float64              `gorm:"column:cpu_percent" json:"cpuPercent,omitempty"`
 	MemoryPercent       *float64              `gorm:"column:memory_percent" json:"memoryPercent,omitempty"`
 	Model               *string               `gorm:"column:model" json:"model,omitempty"`
@@ -93,6 +94,7 @@ type SessionListFilter struct {
 	ExcludeInactiveEmpty bool
 	LiveOnly             bool
 	LoadedCodexIDs       []string
+	LoadedCodexRoots     map[string]string
 	CodexHost            string
 	ActivityFrom         *time.Time
 	ActivityBefore       *time.Time
@@ -152,6 +154,10 @@ func (db *DB) ListSessionSummaries(ctx context.Context, filter SessionListFilter
 
 func sessionListArgs(filter SessionListFilter, cursor *sessionListCursor, limit int) []any {
 	projectRoot := strings.TrimRight(strings.TrimSpace(filter.ProjectRoot), "/")
+	roots, err := json.Marshal(filter.LoadedCodexRoots)
+	if err != nil {
+		panic(err)
+	}
 	return []any{
 		sql.Named("excluded_model", api.CodexAutoReviewModel),
 		sql.Named("source", strings.TrimSpace(filter.Source)),
@@ -165,6 +171,7 @@ func sessionListArgs(filter SessionListFilter, cursor *sessionListCursor, limit 
 		sql.Named("live_only", filter.LiveOnly),
 		sql.Named("codex_host", filter.CodexHost),
 		sql.Named("loaded_codex_ids", strings.Join(filter.LoadedCodexIDs, ",")),
+		sql.Named("loaded_codex_roots", string(roots)),
 		sql.Named("activity_from", filter.ActivityFrom),
 		sql.Named("activity_before", filter.ActivityBefore),
 		sql.Named("cursor_activity", cursorActivity(cursor)),
@@ -248,6 +255,7 @@ const sessionListColumns = `
   o.started_at, o.ended_at, o.last_activity_at, o.activity_at, o.pid, o.process_status,
   o.command AS process_command, o.process_cwd, o.process_started_at, o.process_sampled_at,
   o.last_heartbeat_at, o.lease_owner, o.lease_expires_at, o.process_active,
+  (SELECT p.host_id FROM captain_session_processes p WHERE p.id = o.process_id) AS process_host_id,
   o.cpu_percent, o.memory_percent, o.model, o.model_provider, o.model_mode, o.effort,
   o.context_tokens, o.context_window_tokens, o.context_free_percent,
   o.input_tokens, o.output_tokens, o.cache_read_tokens, o.cache_write_tokens, o.total_tokens,
@@ -261,8 +269,10 @@ WHERE COALESCE(o.metadata->>'model', o.model, '') <> @excluded_model
   AND (NOT @roots_only OR o.parent_session_id IS NULL)
   AND (NOT @exclude_subagents OR o.parent_relation IS DISTINCT FROM 'agent')
   AND (NOT @live_only OR ` + liveSessionPredicate + ` OR
-    (o.source = 'codex' AND o.host_id = @codex_host AND
-      o.provider_session_id = ANY(string_to_array(@loaded_codex_ids, ','))))
+    (o.source = 'codex' AND o.provider_session_id = ANY(string_to_array(@loaded_codex_ids, ',')) AND
+      (o.host_id = @codex_host OR
+        (starts_with(o.path, CAST(@loaded_codex_roots AS jsonb) ->> o.provider_session_id)
+          AND right(o.path, length(o.provider_session_id) + 7) = '-' || o.provider_session_id || '.jsonl'))))
   AND (NOT @exclude_inactive_empty OR
     o.process_active OR o.activity_state IN ('ask', 'approval') OR
     NULLIF(btrim(o.path), '') IS NOT NULL OR NULLIF(btrim(o.initial_prompt), '') IS NOT NULL OR

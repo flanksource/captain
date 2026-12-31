@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/flanksource/captain/internal/snapshots"
@@ -86,10 +88,15 @@ func dbSessionRecords(ctx context.Context, db sessionListStore, q sessionRecordQ
 }
 
 func (q sessionRecordQuery) filter() database.SessionListFilter {
+	roots := make(map[string]string, len(q.LoadedCodex))
+	for id, home := range q.LoadedCodex {
+		roots[id] = filepath.Join(home, "sessions") + string(filepath.Separator)
+	}
 	filter := database.SessionListFilter{
 		ProjectRoot: q.ProjectRoot, Query: q.Query, RootsOnly: true, LiveOnly: q.LiveOnly,
 		LoadedCodexIDs: slices.Sorted(maps.Keys(q.LoadedCodex)), CodexHost: q.CodexHost,
-		ActivityFrom: q.ActivityFrom, ActivityBefore: q.ActivityBefore,
+		LoadedCodexRoots: roots,
+		ActivityFrom:     q.ActivityFrom, ActivityBefore: q.ActivityBefore,
 	}
 	if q.Source != "all" {
 		filter.Source = q.Source
@@ -98,15 +105,25 @@ func (q sessionRecordQuery) filter() database.SessionListFilter {
 }
 
 func (q sessionRecordQuery) daemonHome(row database.SessionListSummary) string {
-	if row.Source != "codex" || row.HostID != q.CodexHost || row.ProviderSessionID == nil {
+	if row.Source != "codex" || row.ProviderSessionID == nil {
 		return ""
 	}
-	return q.LoadedCodex[*row.ProviderSessionID]
+	id := *row.ProviderSessionID
+	home := q.LoadedCodex[id]
+	if home == "" || row.HostID == q.CodexHost {
+		return home
+	}
+	// DHCP can change the host name while a thread stays loaded in the same daemon.
+	root := filepath.Join(home, "sessions") + string(filepath.Separator)
+	if row.Path != nil && strings.HasPrefix(*row.Path, root) && strings.HasSuffix(*row.Path, "-"+id+".jsonl") {
+		return home
+	}
+	return ""
 }
 
 func (q sessionRecordQuery) record(row database.SessionListSummary) SessionRecord {
 	record := recordFromOverview(overviewFromSummary(row))
-	record.hostID = row.HostID
+	record.hostID = stringOr(row.ProcessHostID, row.HostID)
 	if home := q.daemonHome(row); home != "" && record.Live == nil {
 		record.Live = &SessionLiveWire{
 			Active: true, Status: row.ActivityState, SessionID: record.ID, CWD: record.CWD,

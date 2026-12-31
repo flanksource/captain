@@ -15,7 +15,7 @@ import (
 const sessionIDCacheSize = 4096
 
 type sessionIdentity struct {
-	source, hostID, providerSessionID string
+	source, providerSessionID string
 }
 
 type sessionIDEntry struct {
@@ -88,7 +88,7 @@ func (m *Monitor) providerSessionID(ctx context.Context, input database.CreateSe
 		input.RootSessionID != nil || len(input.Metadata) > 0 {
 		return uuid.Nil, fmt.Errorf("resolve %s session %q: only a plain provider identity is cacheable", input.Source, input.ProviderSessionID)
 	}
-	identity := sessionIdentity{source: input.Source, hostID: input.HostID, providerSessionID: input.ProviderSessionID}
+	identity := sessionIdentity{source: input.Source, providerSessionID: input.ProviderSessionID}
 	if id, ok := m.sessionIDs.get(identity); ok {
 		return id, nil
 	}

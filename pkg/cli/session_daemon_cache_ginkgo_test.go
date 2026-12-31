@@ -25,6 +25,12 @@ var _ = Describe("Codex daemon live sessions in the resident cache", func() {
 		Expect(older.CodexHost).To(Equal("local"))
 		row.HostID = "other"
 		Expect(match(row)).To(BeFalse())
+		path := "/home/acme/.codex/sessions/2026/12/27/rollout-example-" + id + ".jsonl"
+		row.Path = &path
+		Expect(match(row)).To(BeTrue())
+		Expect(query.record(row.SessionListSummary).Live).NotTo(BeNil())
+		path = "/home/other/.codex/sessions/rollout-example-" + id + ".jsonl"
+		Expect(match(row)).To(BeFalse())
 		row.HostID, row.Source = "local", "claude"
 		Expect(match(row)).To(BeFalse())
 		row.Live = true

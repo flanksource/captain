@@ -203,7 +203,7 @@ func TestRunSessionGetReturnsAllProviderPrefixMatches(t *testing.T) {
 	for _, input := range []database.CreateSessionInput{
 		{ProviderSessionID: providerID, Source: "claude", HostID: "test-host", Path: sessionFile, Project: "flanksource", CWD: project},
 		{ProviderSessionID: providerID, Source: "gavel", Provider: "cmux", HostID: "local", Project: "xero-cli"},
-		{ProviderSessionID: providerID, Source: "claude", Provider: "cmux", HostID: "local", Project: "xero-cli"},
+		{ProviderSessionID: providerID, Source: "codex", Provider: "cmux", HostID: "local", Project: "xero-cli"},
 	} {
 		if _, err := db.CreateOrGetSession(t.Context(), input); err != nil {
 			t.Fatalf("create duplicate session: %v", err)
