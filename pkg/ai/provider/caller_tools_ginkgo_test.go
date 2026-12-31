@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/api"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +13,26 @@ import (
 )
 
 var _ = Describe("Codex Agent caller tools", func() {
+	DescribeTable("selects a usable question channel", func(policy api.ToolPolicy, preferences api.ToolPreferences, endpoint *api.CallerToolEndpoint, expected string) {
+		provider, err := NewCodexAppServer(ai.Config{CallerTools: endpoint, Tools: []api.ToolDefinition{{
+			Name: "ask_user", AsksUser: true, DefaultPermission: policy,
+			Handler: func(context.Context, map[string]any) (any, error) { return nil, nil },
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(provider.Close)
+		request := ai.Request{ToolPreferences: preferences}
+		Expect(provider.prepareCallerTools(request)).To(Succeed())
+		turn := provider.beginTurn(request)
+		defer provider.turnMu.Unlock()
+		Expect(turn.Prompt.AppendSystem).To(ContainSubstring(expected))
+	},
+		Entry("denied by request preferences", api.ToolPolicyAllow, api.ToolPreferences{"ask_user": api.ToolPolicyDeny}, nil, "This run cannot receive answers"),
+		Entry("requires approval without a broker", api.ToolPolicyAsk, nil, nil, "This run cannot receive answers"),
+		Entry("external endpoint handles approvals", api.ToolPolicyAsk, nil, &api.CallerToolEndpoint{
+			Name: "captain", URL: "http://127.0.0.1:43210/mcp", Headers: map[string]string{"Authorization": "Bearer test"},
+		}, "use ask_user and wait"),
+	)
+
 	It("injects the same request-scoped MCP endpoint on start and resume", func() {
 		endpoint := &api.CallerToolEndpoint{
 			Name: "captain", URL: "http://127.0.0.1:43210/mcp",
@@ -109,6 +130,7 @@ var _ = Describe("Codex Agent caller tools", func() {
 			map[string]any{"captain": map[string]any{
 				"url": "http://127.0.0.1:43210/mcp", "http_headers": map[string]string{"Authorization": "Bearer secret"},
 				"required": true, "enabled": true, "default_tools_approval_mode": "approve",
+				"tool_timeout_sec": int(callertools.ToolTimeout.Seconds()),
 			}},
 		),
 		Entry("is empty without caller tools", nil, map[string]any{}),

@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePromptRunStream } from "./usePromptRunStream";
 import type { VerifyReport } from "../types/verifyReport";
 
@@ -31,10 +31,76 @@ function verifyReport(overrides: Partial<VerifyReport> = {}): VerifyReport {
   };
 }
 
-function lastOnEvent() {
+function lastOptions() {
   const calls = useEventSourceMock.mock.calls;
-  return calls[calls.length - 1]?.[1].onEvent;
+  return calls[calls.length - 1]?.[1];
 }
+
+function lastOnEvent() {
+  return lastOptions().onEvent;
+}
+
+/** The browser gave up on the stream, and reading the run answers `response`. */
+async function refuse(response: Response) {
+  const fetch = vi.fn().mockResolvedValue(response);
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => lastOptions().onStatus("closed"));
+  return fetch;
+}
+
+describe("usePromptRunStream with a refused stream", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("ends a run the server does not know as not found", async () => {
+    const { result } = renderHook(() => usePromptRunStream("run-gone"));
+
+    const fetch = await refuse(new Response("unknown run\n", { status: 404 }));
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/captain/prompt/runs/run-gone");
+    expect(result.current).toMatchObject({
+      status: "error",
+      error: "This run was not found.",
+      refusal: { notFound: true, message: "This run was not found." },
+    });
+    expect(lastOptions().enabled).toBe(false);
+  });
+
+  it.each([
+    [new Response("streaming unsupported\n", { status: 500 }), "Could not open this run's event stream: HTTP 500 streaming unsupported. Retrying."],
+    [new Response("{}", { status: 200 }), "The server refused this run's event stream. Retrying."],
+    [new Response("", { status: 500 }), "Could not open this run's event stream: HTTP 500. Retrying."],
+  ])("reports any other refusal and retries without failing the run (%#)", async (response, message) => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => usePromptRunStream("run-live"));
+    act(() => lastOnEvent()("run", JSON.stringify({ runId: "run-live", status: "running" })));
+
+    await refuse(response);
+
+    expect(result.current).toMatchObject({ status: "connecting", error: message, refusal: { notFound: false, message } });
+    expect(lastOptions().enabled).toBe(false);
+
+    act(() => vi.advanceTimersByTime(3000));
+    expect(lastOptions().enabled).toBe(true);
+
+    act(() => lastOnEvent()("run", JSON.stringify({ runId: "run-live", status: "running" })));
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.refusal).toBeUndefined();
+  });
+
+  it("ignores a connection the browser is still retrying", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const { result } = renderHook(() => usePromptRunStream("run-live"));
+
+    await act(async () => lastOptions().onStatus("reconnecting"));
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("connecting");
+  });
+});
 
 describe("usePromptRunStream", () => {
   it("retains the terminal failure summary from the error event", () => {

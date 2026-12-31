@@ -14,6 +14,8 @@ type callerToolServer struct {
 	Type    string            `json:"type"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
+	// Timeout is in milliseconds, per call.
+	Timeout int64 `json:"timeout,omitempty"`
 }
 
 func (p *Provider) prepareCallerTools(req ai.Request) error {
@@ -43,6 +45,7 @@ func (p *Provider) prepareCallerTools(req ai.Request) error {
 	endpoint := runtime.Endpoint()
 	p.callerToolsRuntime = runtime
 	p.callerTools = &endpoint
+	p.servedTools = definitions
 	return nil
 }
 
@@ -75,7 +78,7 @@ func callerToolServers(endpoint *api.CallerToolEndpoint) map[string]callerToolSe
 		return nil
 	}
 	return map[string]callerToolServer{
-		endpoint.Name: {Type: "http", URL: endpoint.URL, Headers: cloneHeaders(endpoint.Headers)},
+		endpoint.Name: {Type: "http", URL: endpoint.URL, Headers: cloneHeaders(endpoint.Headers), Timeout: callertools.ToolTimeout.Milliseconds()},
 	}
 }
 

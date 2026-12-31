@@ -233,7 +233,7 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	// name is not a preference the user manages. Chats that carry no caller tools
 	// at all stay that way — they are named from their opening message instead.
 	if chat.ThreadID != "" && len(definitions) > 0 && s.options.Threads != nil {
-		definitions = append(definitions, s.sessionTitleTool(chat.ThreadID))
+		definitions = append(definitions, s.conversationTools(chat.ThreadID, set.Definitions, spec, "")...)
 		appendSessionTitleInstruction(&spec)
 	}
 	config := profile.ProviderConfig
@@ -245,6 +245,9 @@ func (s *Service) executeChat(ctx context.Context, chat ChatRequest, w http.Resp
 	config, err = s.prepareProviderConfig(ctx, config)
 	if err != nil {
 		return RequestError(http.StatusServiceUnavailable, err.Error())
+	}
+	if err := refuseUnappliedSandbox(spec, config); err != nil {
+		return err
 	}
 	spec.Model = config.Model
 	resolved.Spec = spec

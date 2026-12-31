@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/clicky/jsonrpc"
 )
 
 const codexElicitationTool = "Elicitation"

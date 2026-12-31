@@ -66,6 +66,55 @@ var defaultModelListEndpoints = map[string]string{
 type modelsListResponse struct {
 	Data   []modelEntry `json:"data"`
 	Models []modelEntry `json:"models"`
+	// Anthropic pages with has_more/last_id, Google with nextPageToken. The
+	// others return the whole list at once.
+	HasMore       bool   `json:"has_more"`
+	LastID        string `json:"last_id"`
+	NextPageToken string `json:"nextPageToken"`
+}
+
+// modelsPageSize is the most either paging provider returns at once.
+const modelsPageSize = "1000"
+
+// modelsPageURL adds p's paging parameters to endpoint. after is the marker of
+// the previous page, empty for the first.
+func modelsPageURL(p *ModelProvider, endpoint, after string) (string, error) {
+	size, marker := "", ""
+	switch p {
+	case Anthropic:
+		size, marker = "limit", "after_id"
+	case Google:
+		size, marker = "pageSize", "pageToken"
+	default:
+		return endpoint, nil
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("invalid model-list endpoint for %s", p.Name)
+	}
+	query := u.Query()
+	query.Set(size, modelsPageSize)
+	if after != "" {
+		query.Set(marker, after)
+	}
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
+// nextPage is the marker of the page after this one, empty when it is the last.
+func (r modelsListResponse) nextPage(p *ModelProvider) (string, error) {
+	switch p {
+	case Anthropic:
+		if r.HasMore && r.LastID == "" {
+			return "", fmt.Errorf("%s models: more pages were announced without a last_id to continue from", p.Name)
+		}
+		if r.HasMore {
+			return r.LastID, nil
+		}
+	case Google:
+		return r.NextPageToken, nil
+	}
+	return "", nil
 }
 
 type modelEntry struct {
@@ -199,9 +248,39 @@ func fetchModelsAtEndpoint(ctx context.Context, p *ModelProvider, apiKey, endpoi
 		}
 		return nil, fmt.Errorf("%s is not set", envVars[0])
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	var entries []modelEntry
+	seen := map[string]bool{}
+	for after := ""; ; {
+		page, err := fetchModelsPage(ctx, p, apiKey, endpoint, after)
+		if err != nil {
+			return nil, err
+		}
+		if len(page.Data) > 0 {
+			entries = append(entries, page.Data...)
+		} else {
+			entries = append(entries, page.Models...)
+		}
+		if after, err = page.nextPage(p); err != nil {
+			return nil, err
+		}
+		if after == "" {
+			return modelDefsFromEntries(p, entries)
+		}
+		if seen[after] {
+			return nil, fmt.Errorf("%s models: the listing repeats page %q", p.Name, after)
+		}
+		seen[after] = true
+	}
+}
+
+func fetchModelsPage(ctx context.Context, p *ModelProvider, apiKey, endpoint, after string) (modelsListResponse, error) {
+	pageURL, err := modelsPageURL(p, endpoint, after)
 	if err != nil {
-		return nil, fmt.Errorf("build %s models request: %w", p.Name, err)
+		return modelsListResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return modelsListResponse{}, fmt.Errorf("build %s models request: %w", p.Name, err)
 	}
 	switch p {
 	case Anthropic:
@@ -212,17 +291,15 @@ func fetchModelsAtEndpoint(ctx context.Context, p *ModelProvider, apiKey, endpoi
 	case OpenAI, DeepSeek, Jev, SubQ:
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	default:
-		return nil, fmt.Errorf("provider %s has no live model listing", p.Name)
+		return modelsListResponse{}, fmt.Errorf("provider %s has no live model listing", p.Name)
 	}
 	return doModelsRequest(req, p)
 }
 
 // doModelsRequest issues req with the default client and decodes the
-// permissive listing shape, projecting each entry into a ModelDef tagged
-// with the supplied backend. Centralising this keeps the provider fetchers
-// behaviourally identical (same timeouts, same error messages, same name
-// normalisation).
-func doModelsRequest(req *http.Request, p *ModelProvider) ([]ModelDef, error) {
+// permissive listing shape. Centralising this keeps the provider fetchers
+// behaviourally identical (same timeouts, same error messages).
+func doModelsRequest(req *http.Request, p *ModelProvider) (modelsListResponse, error) {
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -236,23 +313,23 @@ func doModelsRequest(req *http.Request, p *ModelProvider) ([]ModelDef, error) {
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return nil, ModelTransportError{Provider: p.Name, Err: err}
+		return modelsListResponse{}, ModelTransportError{Provider: p.Name, Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, ModelHTTPError{Provider: p.Name, StatusCode: resp.StatusCode}
+		return modelsListResponse{}, ModelHTTPError{Provider: p.Name, StatusCode: resp.StatusCode}
 	}
 
 	var body modelsListResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("%s models decode: %w", p.Name, err)
+		return modelsListResponse{}, fmt.Errorf("%s models decode: %w", p.Name, err)
 	}
+	return body, nil
+}
 
-	entries := body.Data
-	if len(entries) == 0 {
-		entries = body.Models
-	}
-
+// modelDefsFromEntries projects each listed entry into a ModelDef tagged with
+// the provider that owns it.
+func modelDefsFromEntries(p *ModelProvider, entries []modelEntry) ([]ModelDef, error) {
 	out := make([]ModelDef, 0, len(entries))
 	for _, m := range entries {
 		id := m.ID

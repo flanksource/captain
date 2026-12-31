@@ -14,9 +14,8 @@ import (
 )
 
 const (
-	approvalBackfillMigration         = "03_turn_request_approval_backfill.sql"
-	approvalIdentityMigration         = "74_turn_request_approval_identity.sql"
-	providerApprovalIdentityMigration = "81_turn_request_provider_approval_identity.sql"
+	approvalBackfillMigration = "03_turn_request_approval_backfill.sql"
+	approvalIdentityMigration = "74_turn_request_approval_identity.sql"
 )
 
 // legacyApprovalUpgrade is the ledger a database holding legacy caller-tool
@@ -95,7 +94,7 @@ var _ = Describe("Tool approval identity migration", func() {
 		Expect(err).To(MatchError(ContainSubstring("captain_turn_requests_tool_approval_identity")))
 	})
 
-	It("re-applies the retired 74 and its successor with a provider approval already stored", func(ctx SpecContext) {
+	It("re-applies the caller-tool backfill with a provider approval already stored", func(ctx SpecContext) {
 		handle := dbtest.ForGinkgo(dbtest.Options{Name: "captain_approval_identity_rerun"})
 		dsn, db := handle.DSN(), handle.SQL()
 		Expect(Apply(ctx, dsn)).To(Succeed())
@@ -105,16 +104,13 @@ var _ = Describe("Tool approval identity migration", func() {
 		Expect(Apply(ctx, dsn)).To(Succeed())
 		Expect(insertProviderApproval(ctx, db, ids, "provider-call")).To(Succeed())
 
-		// A content-hash change, a ledger reset, a restore: any of them re-runs
-		// both scripts. 74's original guard read this NULL-turn provider row as
+		// 74's original guard read this NULL-turn provider row as
 		// an ambiguous legacy row and raised, so one stored provider approval
 		// blocked startup forever after.
-		Expect(resetMigrationScripts(ctx, db,
-			approvalIdentityMigration, providerApprovalIdentityMigration)).To(Succeed())
+		Expect(resetMigrationScripts(ctx, db, approvalIdentityMigration)).To(Succeed())
 		Expect(Apply(ctx, dsn)).To(Succeed())
 
-		Expect(approvalIdentityConstraint(ctx, db)).To(ContainSubstring("credential_id IS NULL"),
-			"81 runs after 74 and reinstates the final shape")
+		Expect(approvalIdentityConstraint(ctx, db)).To(ContainSubstring("credential_id IS NULL"))
 	})
 
 	It("fails when a legacy approval cannot be correlated to one model call", func(ctx SpecContext) {
@@ -137,7 +133,7 @@ var _ = Describe("Tool approval identity migration", func() {
 		Expect(Apply(ctx, dsn)).To(Succeed())
 		Expect(installLegacyApprovalConstraint(ctx, db)).To(Succeed())
 
-		// 74 and 81 are recorded and do not re-run; the schema phase reconciles
+		// The backfill is recorded and does not re-run; the schema phase reconciles
 		// the edited CHECK against the HCL, and verify then accepts the result.
 		Expect(Apply(ctx, dsn)).To(Succeed())
 		Expect(approvalIdentityConstraint(ctx, db)).To(And(

@@ -15,9 +15,9 @@ import (
 	"github.com/flanksource/captain/pkg/ai/callertools"
 	history "github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/ai/observation"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/claude"
+	"github.com/flanksource/clicky/jsonrpc"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons-db/types"
 )

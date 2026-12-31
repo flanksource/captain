@@ -86,7 +86,7 @@ var _ = Describe("Database execution authority", func() {
 		Expect(ingested.ParentRelation).To(Equal(database.SessionParentRelationTranscript))
 	})
 
-	It("blocks an ask tool on its durable approval and revokes the credential at completion", func(ctx SpecContext) {
+	DescribeTable("blocks an ask tool on its durable approval and revokes the credential at completion", func(ctx SpecContext, question bool) {
 		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_execution"})
 		db, err := database.Open(ctx, database.WithDSN(testDB.DSN()), database.WithMigrations())
 		Expect(err).NotTo(HaveOccurred())
@@ -95,12 +95,20 @@ var _ = Describe("Database execution authority", func() {
 		authority, err := aichat.NewDatabaseExecutionAuthority(db)
 		Expect(err).NotTo(HaveOccurred())
 		var calls atomic.Int32
+		updated := map[string]any{"name": "Approved"}
+		var questions func(map[string]any) ([]api.TerminalQuestion, error)
+		if question {
+			questions = func(map[string]any) ([]api.TerminalQuestion, error) {
+				return []api.TerminalQuestion{{Text: "Which account?"}}, nil
+			}
+			updated["answers"] = map[string]any{"Which account?": "Savings"}
+		}
 		threadID := uuid.NewString()
 		execution, err := authority.Begin(ctx, aichat.ExecutionRequest{
 			ThreadID: threadID, RequestID: "request-account-1", Title: "Accounts",
 			Spec: api.Spec{Model: withCaps(api.Model{Name: "sonnet", Mode: api.ModeAgent})},
 			Definitions: []api.ToolDefinition{{
-				Name: "account_edit", DefaultPermission: api.ToolPolicyAsk,
+				Name: "account_edit", DefaultPermission: api.ToolPolicyAsk, Questions: questions,
 				Handler: func(_ context.Context, input map[string]any) (any, error) {
 					calls.Add(1)
 					return input, nil
@@ -139,7 +147,7 @@ var _ = Describe("Database execution authority", func() {
 
 		continuation, err := authority.ResolveToolApproval(ctx, aichat.ToolApprovalResolution{
 			ThreadID: threadID, ApprovalID: approval.ApprovalID, Approved: true,
-			UpdatedInput: map[string]any{"name": "Approved"},
+			UpdatedInput: updated,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(continuation).To(BeNil())
@@ -147,7 +155,7 @@ var _ = Describe("Database execution authority", func() {
 		Eventually(outcomes).Should(Receive(&outcome))
 		Expect(outcome.err).NotTo(HaveOccurred())
 		Expect(outcome.result.IsError).To(BeFalse())
-		Expect(outcome.result.StructuredContent).To(Equal(map[string]any{"name": "Approved"}))
+		Expect(outcome.result.StructuredContent).To(Equal(updated))
 		Expect(calls.Load()).To(Equal(int32(1)))
 
 		_, err = execution.Observe(ctx, api.Event{
@@ -169,7 +177,10 @@ var _ = Describe("Database execution authority", func() {
 			Where("prompt_run_id = ?", runID).
 			Scan(&credential).Error).To(Succeed())
 		Expect(credential.RevokedAt).NotTo(BeNil())
-	})
+	},
+		Entry("ordinary approval", false),
+		Entry("host question retains the entire replacement input", true),
+	)
 
 	It("creates distinct prompt runs for sequential turn identities and rejects a replay", func(ctx SpecContext) {
 		testDB := dbtest.ForGinkgo(dbtest.Options{Name: "captain_aichat_sequential_turns"})

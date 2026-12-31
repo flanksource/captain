@@ -3,6 +3,7 @@ import {
   promptOptions,
   resolveProvider,
 } from "./promptWorkbenchHelpers";
+import { SCRATCH_PROMPT } from "./promptDetailState";
 import { executedPromptId, executedPromptName } from "./promptNames";
 
 function prompt(
@@ -42,7 +43,7 @@ describe("promptOptions", () => {
 
   it("sorts unknown source kinds after the known groups", () => {
     const options = promptOptions([
-      prompt("scratch", "ephemeral"),
+      prompt("remote", "git"),
       prompt("alpha", "local"),
       prompt("beta", "embedded"),
     ]);
@@ -50,7 +51,21 @@ describe("promptOptions", () => {
     expect(options.map((option) => option.group)).toEqual([
       "embedded",
       "local",
-      "ephemeral",
+      "git",
+    ]);
+  });
+
+  it("offers the scratch prompt first, under no group heading", () => {
+    const options = promptOptions([
+      prompt("alpha", "embedded"),
+      prompt("beta", "local"),
+      SCRATCH_PROMPT,
+    ]);
+
+    expect(options.map((option) => [option.group, option.label])).toEqual([
+      [undefined, "Scratch Prompt"],
+      ["embedded", "alpha"],
+      ["local", "beta"],
     ]);
   });
 

@@ -6,7 +6,7 @@ import (
 )
 
 // PromptRunOverviewChannel is notified with a prompt run's id whenever its
-// captain_prompt_run_overview row changes. See 89_prompt_run_overview_rows.sql.
+// captain_prompt_run_overview row changes. See definitions/captain_prompt_run_overview_notify.sql.
 const PromptRunOverviewChannel = "captain_prompt_run_overview_change"
 
 // promptRunOverviewEnsureBatch bounds how many runs one ensure transaction

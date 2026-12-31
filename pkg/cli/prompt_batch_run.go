@@ -74,7 +74,7 @@ func launchPromptBatch(ctx context.Context, launch promptLaunch, plan asyncPromp
 		runID := run.SessionID.String()
 		stream := promptRuns.create(runID)
 		stream.observer = launch.OnEvent
-		capabilities := chatCapabilitiesFor(variant.Provider, variant.Mode)
+		capabilities := renderedCapabilities(variant)
 		stream.setRun(PromptRunFrame{
 			RunID: runID, Name: variant.Name, Prompt: variant.Input.Prompt.User, StartedAt: time.Now(), SessionID: runID, Status: "running", Chat: chat,
 			Model: variant.Model, Provider: variant.Provider, Mode: variant.Mode, Capabilities: capabilities,

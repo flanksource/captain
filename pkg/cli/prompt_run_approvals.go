@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runclock"
 	"github.com/google/uuid"
 )
 
@@ -53,10 +57,45 @@ func (s *runStream) approvalFunc(rendered PromptRenderResult) api.ApprovalFunc {
 	return s.askApproval
 }
 
+// attachPage has cfg reach the person on the run's page: its approvals, and a
+// question tool for an agent whose own cannot reach them.
+func (s *runStream) attachPage(rendered PromptRenderResult, cfg *ai.Config) {
+	cfg.OnApproval = s.approvalFunc(rendered)
+	provider, _ := api.ProviderByName(rendered.Provider)
+	runtime := api.RuntimeOf(provider, api.RuntimeMode(rendered.Mode))
+	native := provider == api.Anthropic && runtime.Mode == api.ModeAgent && cfg.OnApproval != nil
+	if !s.asksApprovals || native || promptrun.Relocates(*cfg) || questionsUnavailable(runtime, rendered.Input) != "" {
+		return
+	}
+	named := func(tool api.ToolDefinition) bool { return tool.Name == aichat.AskUserToolName }
+	if _, inline := rendered.Input.Tools[aichat.AskUserToolName]; inline || slices.ContainsFunc(cfg.Tools, named) {
+		return
+	}
+	cfg.Tools = append(slices.Clone(cfg.Tools), aichat.AskUserTool(s.askApproval))
+}
+
+// questionsUnavailable is why the agent of a run with a page cannot ask the
+// person on it questions, or empty when it can.
+func questionsUnavailable(runtime api.Runtime, spec ai.Request) string {
+	switch provider := providerOf(runtime); {
+	case provider == nil:
+		return ""
+	case !spec.Permissions.Tools.AllowsQuestions(provider):
+		return "This run's tool permissions don't let the agent ask you questions."
+	case runtime.Mode == api.ModeCmux:
+		return "In cmux mode the agent asks its questions in its own terminal, not here."
+	case runtime.Mode == api.ModeAPI || !api.SupportsCallerTools(provider, runtime.Mode):
+		return fmt.Sprintf("The agent can't ask you questions in %s mode.", runtime.Mode)
+	}
+	return ""
+}
+
 func (s *runStream) askApproval(ctx context.Context, request api.ApprovalRequest) (api.ApprovalDecision, error) {
 	if err := request.Validate(); err != nil {
 		return api.ApprovalDecision{}, fmt.Errorf("approval: %w", err)
 	}
+	// Time spent waiting for the person is not the run's.
+	defer runclock.Pause(ctx)()
 	approval := RunApproval{ID: uuid.NewString(), Request: request, answer: make(chan api.ApprovalDecision, 1)}
 	s.mu.Lock()
 	s.setApprovalsLocked(append(slices.Clone(s.approvals), approval))

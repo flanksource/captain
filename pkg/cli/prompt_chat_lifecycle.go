@@ -23,6 +23,30 @@ func (c *chatSession) record(rendered PromptRenderResult, runID string, done pro
 	if err != nil || run == nil {
 		return err
 	}
+	c.noteRun(run)
+	return nil
+}
+
+// noteRecorded counts a turn promptrun filed itself; an unrecorded one, with
+// no store to file it in, has neither recording nor id.
+func (c *chatSession) noteRecorded(id uuid.UUID, rec *promptrun.Recording) error {
+	if rec == nil || id == uuid.Nil {
+		return nil
+	}
+	run, err := rec.DB.GetPromptRun(context.Background(), id)
+	if err != nil {
+		return fmt.Errorf("read recorded prompt run %q: %w", rec.AdmissionKey, err)
+	}
+	c.noteRun(run)
+	c.mu.Lock()
+	c.recordedTurns++
+	c.mu.Unlock()
+	return nil
+}
+
+// noteRun remembers how the chat's last run ended and the sessions it was
+// filed on, which the chat's end finishes.
+func (c *chatSession) noteRun(run *database.PromptRun) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lastOutcome = run.State
@@ -31,7 +55,6 @@ func (c *chatSession) record(rendered PromptRenderResult, runID string, done pro
 			c.sessionIDs = append(c.sessionIDs, *id)
 		}
 	}
-	return nil
 }
 
 // endSessions writes the terminal lifecycle of the sessions the chat's runs

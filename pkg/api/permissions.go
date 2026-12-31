@@ -188,7 +188,11 @@ func (t Tools) toolsWithPolicy(want ToolPolicy) []string {
 // runtimes that advertise tool policy support. `auto` constrains nothing, so it
 // needs no runtime support.
 func RequireToolPolicySupport(p *ModelProvider, mode RuntimeMode, permissions Permissions) error {
-	if asked := permissions.Tools.toolsWithPolicy(ToolPolicyAsk); len(asked) > 0 {
+	asked := slices.DeleteFunc(permissions.Tools.toolsWithPolicy(ToolPolicyAsk), func(key string) bool {
+		rule, _ := providerScopedRule(p, key)
+		return isRunControl(rule) || isQuestionTool(rule)
+	})
+	if len(asked) > 0 {
 		return fmt.Errorf(
 			"per-tool policy \"ask\" (%s) is not enforceable on any runtime: transports carry allow/deny tool lists only, so the tool would run unprompted; use allow or deny",
 			strings.Join(asked, ", "))
@@ -206,6 +210,10 @@ func RequireToolPolicySupport(p *ModelProvider, mode RuntimeMode, permissions Pe
 			continue
 		}
 		if _, ok := accessEnforcedDeny(vocabulary, rule, ""); readOnly && ok && tool.policy == ToolPolicyDeny {
+			continue
+		}
+		// A run captain drives only asks through captain, which honours the deny.
+		if isQuestionTool(rule) && tool.policy == ToolPolicyDeny && (mode == ModeAgent || mode == ModeCLI) {
 			continue
 		}
 		enforced = append(enforced, tool.describe(rule))

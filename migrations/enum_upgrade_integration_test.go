@@ -41,6 +41,22 @@ var _ = Describe("Captain migration upgrades", func() {
 		))
 	})
 
+	// PostgreSQL refuses a value added to an existing enum until its transaction
+	// commits, and the views that mention it are created in that transaction.
+	It("adds the prompt request kind to a database that predates it", func(ctx SpecContext) {
+		handle := dbtest.ForGinkgo(dbtest.Options{Name: "captain_request_kind_upgrade"})
+		dsn, db := handle.DSN(), handle.SQL()
+		_, err := db.ExecContext(ctx, `CREATE TYPE public.captain_turn_request_kind AS ENUM ('question', 'tool_approval', 'plan_exit_approval')`)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(Apply(ctx, dsn)).To(Succeed())
+		Expect(Apply(ctx, dsn)).To(Succeed())
+
+		var kinds string
+		Expect(db.QueryRowContext(ctx, `SELECT array_to_string(enum_range(NULL::public.captain_turn_request_kind), ',')`).Scan(&kinds)).To(Succeed())
+		Expect(kinds).To(Equal("question,tool_approval,plan_exit_approval,prompt"))
+	})
+
 	// Captain declares a stable scope so it can share a database with other
 	// independently migrated applications (see the package doc). Honouring that
 	// means the realm diff must not destroy objects Captain does not declare:

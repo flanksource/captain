@@ -23,6 +23,8 @@ type Capabilities struct {
 	// SetPermissionMode reports that the live run can switch permission posture
 	// mid-session.
 	SetPermissionMode bool `json:"setPermissionMode"`
+	// SetModel reports that the live run can switch model mid-session.
+	SetModel bool `json:"setModel"`
 }
 
 type Message struct {

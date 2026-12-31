@@ -10,8 +10,8 @@ import (
 	"sync"
 
 	"github.com/flanksource/captain/pkg/ai"
-	"github.com/flanksource/captain/pkg/ai/provider/jsonrpc"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/clicky/jsonrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -27,7 +27,7 @@ func codexWire(c *CodexAppServer) func(method string) map[string]any {
 		_ = toServerW.Close()
 		_ = toClientW.Close()
 	})
-	rpc := jsonrpc.New(toServerW, toClientR, true, jsonrpc.Handlers{})
+	rpc := jsonrpc.New(jsonrpc.Options{Out: toServerW, In: toClientR, OmitVersion: true})
 	go func() { _ = rpc.Run(ctx) }()
 
 	var mu sync.Mutex

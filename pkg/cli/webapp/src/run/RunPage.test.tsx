@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { familiesFromRuntimeCatalog, type AIPromptRunValue } from "@flanksource/clicky-ui/ai";
 import { ThemeProvider } from "@flanksource/clicky-ui/hooks";
 import { SCRATCH_PROMPT } from "../promptDetailState";
@@ -7,11 +7,12 @@ import { BRANCHES, MODELS, MONITOR_FIXTURES, PLACE, PLACE_WITHOUT_GIT, PROMPT, P
 import RunFixturePage from "./RunFixturePage";
 import { RunMonitor, type RunMonitorProps } from "./RunMonitor";
 import { RunSetup, type RunSetupProps } from "./RunSetup";
+import { withNewWorktree } from "./worktree";
 
 afterEach(cleanup);
 
-function setup(overrides: Partial<RunSetupProps> = {}) {
-  const props: RunSetupProps = {
+function baseProps(): RunSetupProps {
+  return {
     place: PLACE,
     prompts: PROMPTS,
     prompt: PROMPT,
@@ -22,8 +23,11 @@ function setup(overrides: Partial<RunSetupProps> = {}) {
     branches: BRANCHES,
     onPreview: vi.fn(),
     onRun: vi.fn(),
-    ...overrides,
   };
+}
+
+function setup(overrides: Partial<RunSetupProps> = {}) {
+  const props = { ...baseProps(), ...overrides };
   render(<RunSetup {...props} />, { wrapper: ThemeProvider });
   return props;
 }
@@ -48,6 +52,13 @@ describe("RunSetup", () => {
     expect(next.variables).toEqual(RUN_VALUE.variables);
   });
 
+  it("asks where to work once, not in the runtime bar as well", () => {
+    const spec = withNewWorktree(RUN_VALUE.spec, PLACE.directory, { base: "", prefix: "captain", carryUncommitted: false });
+    setup({ value: { ...RUN_VALUE, spec } });
+    expect(screen.getByRole("radio", { name: /New worktree/ })).toBeChecked();
+    expect(screen.queryByTitle(/^Source —/)).not.toBeInTheDocument();
+  });
+
   it("offers no worktree outside a git repository", () => {
     setup({ place: PLACE_WITHOUT_GIT });
     expect(screen.getByText("Not a git repository")).toBeInTheDocument();
@@ -65,6 +76,126 @@ describe("RunSetup", () => {
     const props = setup();
     fireEvent.keyDown(screen.getByRole("main"), { key: "Enter", metaKey: true });
     expect(props.onRun).toHaveBeenCalledOnce();
+  });
+
+  it("blocks Run, but not a preview, while no model is configured", () => {
+    const props = setup({ blocked: "No model configured." });
+    expect(screen.getByText("No model configured.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("main"), { key: "Enter", metaKey: true });
+    expect(props.onRun).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Preview prompt" }));
+    expect(props.onPreview).toHaveBeenCalledOnce();
+  });
+
+  it("says what the chosen runtime cannot do", () => {
+    setup({ hint: "The agent can't ask you questions in api mode." });
+    expect(screen.getByText(/can't ask you questions/)).toBeInTheDocument();
+  });
+
+  it.each(["starting", "previewing"] as const)("takes no second submit while %s", (busy) => {
+    const props = setup({ [busy]: true });
+    for (const name of [/Run$/, /Preview prompt/]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    fireEvent.keyDown(screen.getByRole("main"), { key: "Enter", metaKey: true });
+    expect(props.onRun).not.toHaveBeenCalled();
+  });
+
+  it("labels Start from above its box, as its neighbour is", () => {
+    setup({ value: { ...RUN_VALUE, spec: withNewWorktree(RUN_VALUE.spec, PLACE.directory, { base: "main", prefix: "captain", carryUncommitted: false }) } });
+    const box = screen.getByRole("combobox", { name: "Start from" });
+    const label = screen.getByText("Start from");
+    expect(label.tagName).toBe("LABEL");
+    expect(label).toHaveAttribute("for", box.id);
+  });
+});
+
+const REQUIRED_PROMPT = {
+  ...PROMPT,
+  inputSchema: {
+    type: "object",
+    required: ["patch", "maxBodyLines"],
+    properties: { patch: { type: "string" }, maxBodyLines: { type: "integer" } },
+  },
+};
+
+describe("RunSetup with required variables left empty", () => {
+  const MESSAGE = "Fill in patch and maxBodyLines";
+
+  it.each([
+    ["Run", () => fireEvent.click(screen.getByRole("button", { name: "Run" }))],
+    ["Preview prompt", () => fireEvent.click(screen.getByRole("button", { name: "Preview prompt" }))],
+    ["the keyboard", () => fireEvent.keyDown(screen.getByRole("main"), { key: "Enter", ctrlKey: true })],
+  ])("asks for them on %s without calling the server", (_, submit) => {
+    const props = setup({ prompt: REQUIRED_PROMPT, value: { ...RUN_VALUE, variables: {} } });
+    submit();
+    expect(screen.getByRole("alert")).toHaveTextContent(MESSAGE);
+    expect(props.onRun).not.toHaveBeenCalled();
+    expect(props.onPreview).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: /^patch/ })).toHaveFocus();
+  });
+
+  it("focuses the first one still missing, and drops the message once all are filled", () => {
+    const props = { ...baseProps(), prompt: REQUIRED_PROMPT, value: { ...RUN_VALUE, variables: { patch: "a.patch" } } };
+    const view = render(<RunSetup {...props} />, { wrapper: ThemeProvider });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in maxBodyLines");
+    expect(screen.getByRole("textbox", { name: /^maxBodyLines/ })).toHaveFocus();
+
+    view.rerender(<RunSetup {...props} value={{ ...RUN_VALUE, variables: { patch: "a.patch", maxBodyLines: 0 } }} />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(props.onRun).toHaveBeenCalledOnce();
+  });
+});
+
+describe("RunSetup preview", () => {
+  let scrolled: ReturnType<typeof vi.fn>;
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  const matchMedia = window.matchMedia;
+
+  beforeEach(() => {
+    scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element, options) {
+      scrolled(this.getAttribute("aria-label"), options);
+    };
+  });
+
+  afterEach(() => {
+    Element.prototype.scrollIntoView = scrollIntoView;
+    window.matchMedia = matchMedia;
+  });
+
+  const heading = () => screen.getByRole("heading", { name: "Rendered prompt" });
+
+  it("brings an arriving preview into view and focuses it, again when it is repeated", () => {
+    const props = { ...baseProps(), previewing: true };
+    const view = render(<RunSetup {...props} />, { wrapper: ThemeProvider });
+    view.rerender(<RunSetup {...props} previewing={false} preview="Review it" />);
+    expect(heading()).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith("Rendered prompt", { block: "start", behavior: "smooth" });
+
+    heading().blur();
+    view.rerender(<RunSetup {...props} previewing preview="Review it" />);
+    view.rerender(<RunSetup {...props} previewing={false} preview="Review it" />);
+    expect(heading()).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the page where it is when a repeated preview fails", () => {
+    const props = { ...baseProps(), preview: "Review it" };
+    const view = render(<RunSetup {...props} />, { wrapper: ThemeProvider });
+    scrolled.mockClear();
+    view.rerender(<RunSetup {...props} previewing />);
+    view.rerender(<RunSetup {...props} previewing={false} error="render failed" />);
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("does not animate the scroll for someone who asked for less motion", () => {
+    window.matchMedia = (query) => ({ ...matchMedia(query), matches: query.includes("reduced-motion") });
+    render(<RunSetup {...baseProps()} preview="Review it" />, { wrapper: ThemeProvider });
+    expect(scrolled).toHaveBeenCalledWith("Rendered prompt", { block: "start", behavior: "auto" });
   });
 });
 

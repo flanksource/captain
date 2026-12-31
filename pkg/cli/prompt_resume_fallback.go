@@ -79,7 +79,7 @@ func (s *runStream) replaceSession(fallback PromptRenderResult) {
 	s.mu.Lock()
 	s.resumeSession = ""
 	s.run.SessionID, s.run.Model, s.run.Provider, s.run.Mode = "", fallback.Model, fallback.Provider, fallback.Mode
-	s.run.Capabilities = chatCapabilitiesFor(fallback.Provider, fallback.Mode)
+	s.run.Capabilities = renderedCapabilities(fallback)
 	s.publishEventLocked(runStreamEvent{name: "run", data: s.run})
 	replaced := s.onReplace
 	s.mu.Unlock()

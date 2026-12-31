@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/commons/xdg"
 
 	"github.com/flanksource/commons/logger"
+	"golang.org/x/sys/unix"
 )
 
 //go:embed agent.ts
@@ -36,6 +37,9 @@ var queryEnvTS string
 
 //go:embed package.json
 var agentPackageJSON string
+
+// sharedAgentDir may hold a node_modules that an image installed for every user, whatever their HOME.
+const sharedAgentDir = "/opt/captain/claude-agent"
 
 // prepareAgentDir materialises the embedded bridge sources and package.json
 // into a stable per-user cache directory so the supervised tsx process and `npm
@@ -88,22 +92,20 @@ func contentHash(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// ensureDependencies installs the pinned SDK when it is missing or its version
-// differs. It fails loudly when npm is unavailable because the provider cannot
-// run without the exact bridge contract declared in package.json.
-func ensureDependencies(agentDir string) error {
-	requiredVersion, err := requiredSDKVersion()
+// ensureDependencies links the pinned SDK from sharedDir, or installs it, when
+// agentDir has none or its version differs. It fails loudly when npm is
+// unavailable because the provider cannot run without the exact bridge contract
+// declared in package.json.
+func ensureDependencies(agentDir, sharedDir string) error {
+	if current, err := dependenciesCurrent(os.ReadFile, agentDir); err != nil || current {
+		return err
+	}
+	shared, err := dependenciesCurrent(os.ReadFile, sharedDir)
 	if err != nil {
 		return err
 	}
-	sdkPackage := filepath.Join(agentDir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json")
-	if data, err := os.ReadFile(sdkPackage); err == nil {
-		var installed struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(data, &installed) == nil && installed.Version == requiredVersion {
-			return nil
-		}
+	if shared {
+		return linkSharedModules(agentDir, sharedDir)
 	}
 	npmPath, err := exec.LookPath("npm")
 	if err != nil {
@@ -118,6 +120,30 @@ func ensureDependencies(agentDir string) error {
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("npm install in %s failed: %w", agentDir, err)
+	}
+	return nil
+}
+
+// linkSharedModules replaces agentDir's node_modules with a link to the copy in
+// sharedDir. The lock keeps runs that start together from removing each other's link.
+func linkSharedModules(agentDir, sharedDir string) error {
+	lock, err := os.OpenFile(filepath.Join(agentDir, "node_modules.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the Claude Agent SDK lock: %w", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lock.Name(), err)
+	}
+	if current, err := dependenciesCurrent(os.ReadFile, agentDir); err != nil || current {
+		return err
+	}
+	modules := filepath.Join(agentDir, "node_modules")
+	if err := os.RemoveAll(modules); err != nil {
+		return fmt.Errorf("remove the outdated %s: %w", modules, err)
+	}
+	if err := os.Symlink(filepath.Join(sharedDir, "node_modules"), modules); err != nil {
+		return fmt.Errorf("link the shared Claude Agent SDK: %w", err)
 	}
 	return nil
 }

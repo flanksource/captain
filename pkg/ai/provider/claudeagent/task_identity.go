@@ -28,7 +28,7 @@ const (
 func (p *Provider) taskIdentity(req ai.Request) exec.SupervisedTaskOptions {
 	labels := req.HostLabels()
 	runtime := p.GetRuntime()
-	labels["model"] = p.model
+	labels["model"] = p.GetModel()
 	labels["provider"] = runtime.Provider
 	labels["mode"] = string(runtime.Mode)
 	if req.SessionID != "" {
@@ -39,7 +39,7 @@ func (p *Provider) taskIdentity(req ai.Request) exec.SupervisedTaskOptions {
 	}
 
 	return exec.SupervisedTaskOptions{
-		Name:       agentTaskName(req, p.model),
+		Name:       agentTaskName(req, p.GetModel()),
 		Kind:       "agent",
 		Labels:     labels,
 		Href:       req.HostLabel(labelHref),

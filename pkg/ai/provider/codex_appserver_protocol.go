@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/callertools"
 	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
 )
@@ -27,6 +28,7 @@ type appServerNotif struct {
 	Delta       string               `json:"delta"`
 	ItemID      string               `json:"itemId"`
 	ThreadID    string               `json:"threadId"`
+	TurnID      string               `json:"turnId"`
 	ThreadSnake string               `json:"thread_id"`
 	WillRetry   bool                 `json:"willRetry"`
 	Message     string               `json:"message"`
@@ -61,6 +63,10 @@ type appServerItemBody struct {
 	ContentItems     json.RawMessage     `json:"contentItems"`
 	Changes          json.RawMessage     `json:"changes"`
 	Error            *appServerErrorBody `json:"error"`
+	// Delivery is "async" for a message the model sends the person while it
+	// works on, with Questions when it wants a reply.
+	Delivery  string               `json:"delivery"`
+	Questions []codexAsyncQuestion `json:"questions"`
 }
 
 type appServerErrorBody struct {
@@ -75,16 +81,52 @@ type appServerRef struct {
 }
 
 type appServerTokenUsage struct {
-	Last *struct {
-		TotalTokens *int `json:"totalTokens"`
-	} `json:"last"`
-	ModelContextWindow *int `json:"modelContextWindow"`
-	Total              struct {
-		InputTokens           int `json:"inputTokens"`
-		OutputTokens          int `json:"outputTokens"`
-		CachedInputTokens     int `json:"cachedInputTokens"`
-		ReasoningOutputTokens int `json:"reasoningOutputTokens"`
-	} `json:"total"`
+	// Last is the latest response's usage, Total the whole thread's so far.
+	Last               *appServerTokens `json:"last"`
+	ModelContextWindow *int             `json:"modelContextWindow"`
+	Total              appServerTokens  `json:"total"`
+}
+
+type appServerTokens struct {
+	TotalTokens           *int `json:"totalTokens"`
+	InputTokens           int  `json:"inputTokens"`
+	OutputTokens          int  `json:"outputTokens"`
+	CachedInputTokens     int  `json:"cachedInputTokens"`
+	ReasoningOutputTokens int  `json:"reasoningOutputTokens"`
+}
+
+// minus is the billed buckets of t beyond those of other.
+func (t appServerTokens) minus(other appServerTokens) appServerTokens {
+	return appServerTokens{
+		InputTokens:           t.InputTokens - other.InputTokens,
+		OutputTokens:          t.OutputTokens - other.OutputTokens,
+		CachedInputTokens:     t.CachedInputTokens - other.CachedInputTokens,
+		ReasoningOutputTokens: t.ReasoningOutputTokens - other.ReasoningOutputTokens,
+	}
+}
+
+// threadUsage tracks how much of a thread's running total its turns' results
+// have reported, so each result carries only what was spent since the last one.
+type threadUsage struct {
+	threadID        string
+	total, reported appServerTokens
+}
+
+// update records a new running total. The first one seen for a thread may
+// already count turns another process ran: all of it when a resume replays it
+// for an earlier turn, and otherwise everything before the latest response.
+func (u *threadUsage) update(n appServerNotif, turnID string) {
+	total := n.TokenUsage.Total
+	if threadID := n.threadID(); u.threadID != threadID {
+		*u = threadUsage{threadID: threadID}
+		switch {
+		case turnID == "" && n.TurnID != "":
+			u.reported = total
+		case n.TokenUsage.Last != nil:
+			u.reported = total.minus(*n.TokenUsage.Last)
+		}
+	}
+	u.total = total
 }
 
 func parseAppServerNotif(raw json.RawMessage) appServerNotif {
@@ -113,14 +155,14 @@ func (n appServerNotif) errorText() string {
 	return n.Message
 }
 
-func (n appServerNotif) foldUsage(usage *ai.Usage) {
+func (n appServerNotif) foldUsage(usage *ai.Usage, reported appServerTokens) {
 	if usage == nil || n.TokenUsage == nil {
 		return
 	}
 	// Codex uses OpenAI accounting: inputTokens folds in the cached prefix and
 	// outputTokens folds in reasoning. Net both so pricing/totals do not
 	// double-count against cachedInputTokens/reasoningOutputTokens.
-	t := n.TokenUsage.Total
+	t := n.TokenUsage.Total.minus(reported)
 	usage.InputTokens = ai.NetInputTokens(t.InputTokens, t.CachedInputTokens)
 	usage.OutputTokens = ai.NetOutputTokens(t.OutputTokens, t.ReasoningOutputTokens)
 	usage.CacheReadTokens = t.CachedInputTokens
@@ -133,8 +175,10 @@ func (n appServerNotif) foldUsage(usage *ai.Usage) {
 // folds thread/tokenUsage/updated into usage (ok=false), records that the update
 // existed even when all buckets are zero, and emits it on turn/completed.
 type appServerEventContext struct {
-	Model        string
-	Usage        *ai.Usage
+	Model string
+	Usage *ai.Usage
+	// Reported is the part of the thread's running total earlier results carried.
+	Reported     appServerTokens
 	UsagePresent *bool
 	Context      **api.ContextUsage
 	ToolOutput   string
@@ -171,7 +215,7 @@ func mapAppServerNotification(method string, params json.RawMessage, ctx appServ
 		if ctx.UsagePresent != nil && n.TokenUsage != nil {
 			*ctx.UsagePresent = true
 		}
-		n.foldUsage(ctx.Usage)
+		n.foldUsage(ctx.Usage, ctx.Reported)
 		if ctx.Context != nil && n.TokenUsage != nil {
 			*ctx.Context = nil
 			if n.TokenUsage.Last != nil {
@@ -594,6 +638,7 @@ func codexThreadConfig(req ai.Request, callerTools *api.CallerToolEndpoint, work
 		servers[callerTools.Name] = map[string]any{
 			"url": callerTools.URL, "http_headers": cloneStringMap(callerTools.Headers),
 			"required": true, "enabled": true, "default_tools_approval_mode": "approve",
+			"tool_timeout_sec": int(callertools.ToolTimeout.Seconds()),
 		}
 	}
 	if req.Permissions.MCP.Disabled || callerTools != nil {

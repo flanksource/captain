@@ -63,6 +63,10 @@ func addCaptainPromptRunPaths(spec *rpc.OpenAPISpec) {
 		"post": promptRunOperation("setPromptRunPermissionMode", "Switch the live prompt run's permission mode", pathParameter,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
 	}
+	spec.Paths["/api/captain/prompt/runs/{runId}/model"] = rpc.OpenAPIPath{
+		"post": promptRunOperation("setPromptRunModel", "Switch the live prompt run's model", pathParameter,
+			chatModelRequestBody(), jsonResponse(chatModelResponseSchema())),
+	}
 	addCaptainSessionChatPaths(spec)
 	addCaptainSessionReadPaths(spec)
 }
@@ -103,6 +107,10 @@ func addCaptainSessionChatPaths(spec *rpc.OpenAPISpec) {
 	spec.Paths["/api/v1/sessions/{id}/permission-mode"] = rpc.OpenAPIPath{
 		"post": promptRunOperation("setSessionChatPermissionMode", "Switch the session's live chat permission mode", session,
 			permissionModeRequestBody(), jsonResponse(permissionModeResponseSchema())),
+	}
+	spec.Paths["/api/v1/sessions/{id}/model"] = rpc.OpenAPIPath{
+		"post": promptRunOperation("setSessionChatModel", "Switch the session's live chat model", session,
+			chatModelRequestBody(), jsonResponse(chatModelResponseSchema())),
 	}
 }
 
@@ -338,6 +346,24 @@ func permissionModeResponseSchema() *rpc.OpenAPISchema {
 	}
 }
 
+// chatModelRequestBody is a ChatModelRequest.
+func chatModelRequestBody() *rpc.OpenAPIRequestBody {
+	return &rpc.OpenAPIRequestBody{Required: true, Content: map[string]rpc.OpenAPIMediaType{
+		"application/json": {Schema: &rpc.OpenAPISchema{
+			Type: "object", Required: []string{"model"},
+			Properties: map[string]*rpc.OpenAPISchema{"model": {Type: "string", Description: "Another model of the run's provider"}},
+		}},
+	}}
+}
+
+// chatModelResponseSchema is a ChatModelResponse.
+func chatModelResponseSchema() *rpc.OpenAPISchema {
+	return &rpc.OpenAPISchema{
+		Type: "object", Required: []string{"runId", "model"},
+		Properties: map[string]*rpc.OpenAPISchema{"runId": {Type: "string"}, "model": {Type: "string"}},
+	}
+}
+
 // sessionChatSchema is a SessionChat.
 func sessionChatSchema() *rpc.OpenAPISchema {
 	return &rpc.OpenAPISchema{
@@ -474,7 +500,7 @@ func chatCapabilitiesSchema() *rpc.OpenAPISchema {
 		Type: "object",
 		Properties: map[string]*rpc.OpenAPISchema{
 			"interrupt": boolean(), "steer": boolean(), "followUp": boolean(), "resume": boolean(),
-			"setPermissionMode": boolean(),
+			"setPermissionMode": boolean(), "setModel": boolean(),
 		},
 	}
 }

@@ -34,6 +34,11 @@ const (
 	// through clients that cannot attach MCP request metadata. The runtime
 	// removes it before policy, schema validation, and handler execution.
 	ToolUseIDInputKey = "__captain_tool_use_id"
+	// ToolTimeout is how long Claude and Codex are told to wait for a caller tool.
+	// Both give up on an HTTP tool after about a minute by default, which one
+	// waiting on a person outlasts; the runtime and the run's budget already bound
+	// every call.
+	ToolTimeout = 24 * time.Hour
 )
 
 // Options defines one private caller-tool capability.
@@ -268,12 +273,13 @@ func (r *Runtime) handler(definition api.ToolDefinition) server.ToolHandlerFunc 
 			if r.onApproval == nil {
 				return mcp.NewToolResultError("tool approval is required but no approval broker is configured"), nil
 			}
+			approval, err := definition.ApprovalRequest(input, toolUseID, r.sessionID)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+			approval.ToolUseIDGenerated = generatedToolUseID
 			approvalCtx, approvalCancel := context.WithTimeout(callCtx, r.approvalTimeout)
-			decision, err := r.onApproval(approvalCtx, api.ApprovalRequest{
-				Tool: definition.Name, Input: input, ToolUseID: toolUseID,
-				ToolUseIDGenerated: generatedToolUseID, SessionID: r.sessionID,
-				Kind: api.ApprovalKindTool, LegacyContract: true,
-			})
+			decision, err := r.onApproval(approvalCtx, approval)
 			approvalCancel()
 			if err != nil {
 				return mcp.NewToolResultError(err.Error()), nil

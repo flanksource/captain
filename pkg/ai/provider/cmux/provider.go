@@ -399,6 +399,10 @@ func (p *Provider) execute(ctx context.Context, req ai.Request, r *run) (*ai.Usa
 		log.Warnf("cmux: %s", warning)
 	}
 	tools := permissions.Tools
+	disallowed := tools.DenyList()
+	if agent == "claude" {
+		disallowed = req.Permissions.Tools.ClaudeDenyList(tools)
+	}
 	env, err := agentEnv(agent, req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("cmux: %w", err)
@@ -411,7 +415,7 @@ func (p *Provider) execute(ctx context.Context, req ai.Request, r *run) (*ai.Usa
 		Plan:            approval == api.PermissionPlan,
 		PermissionMode:  approval,
 		AllowedTools:    slices.Concat(tools.AllowList(), launch.allowedTools),
-		DisallowedTools: tools.DenyList(),
+		DisallowedTools: disallowed,
 		Directories:     req.Permissions.CleanDirectories(),
 		Effort:          req.Effort,
 		ConfigOverrides: launch.configOverrides,

@@ -121,13 +121,14 @@ func runFakeServer() {
 				_ = os.WriteFile(marker, []byte("interrupted"), 0o644)
 			}
 			enc(map[string]any{"jsonrpc": "2.0", "id": id(frame.ID), "result": map[string]any{}})
-		case "set_permission_mode":
+		case "set_permission_mode", "set_model":
 			var params struct {
-				Mode string `json:"mode"`
+				Mode  string `json:"mode"`
+				Model string `json:"model"`
 			}
 			_ = json.Unmarshal(frame.Params, &params)
 			if marker != "" {
-				_ = os.WriteFile(marker, []byte("set_permission_mode "+params.Mode), 0o644)
+				_ = os.WriteFile(marker, []byte(frame.Method+" "+params.Mode+params.Model), 0o644)
 			}
 			enc(map[string]any{"jsonrpc": "2.0", "id": id(frame.ID), "result": map[string]any{}})
 		case "shutdown":

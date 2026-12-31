@@ -18,7 +18,7 @@ import { RunMonitor } from "./RunMonitor";
 import { RunSetup } from "./RunSetup";
 import { withNewWorktree } from "./worktree";
 
-const SETUP_FIXTURES = ["setup", "setup-worktree", "setup-one-off", "setup-error", "setup-no-git"];
+const SETUP_FIXTURES = ["setup", "setup-worktree", "setup-one-off", "setup-missing-variables", "setup-error", "setup-no-git"];
 
 /** Design states of the run page, at `/run?fixture=<name>` under the dev server. */
 export default function RunFixturePage({ search }: { search: string }) {
@@ -63,7 +63,9 @@ function SetupFixture({ name }: { name: string }) {
   const [value, setValue] = useState<AIPromptRunValue>(() =>
     name === "setup-worktree"
       ? { ...RUN_VALUE, spec: withNewWorktree(RUN_VALUE.spec, place.directory, { base: "main", prefix: "captain", carryUncommitted: false }) }
-      : RUN_VALUE,
+      : name === "setup-missing-variables"
+        ? { ...RUN_VALUE, variables: {} }
+        : RUN_VALUE,
   );
   const [preview, setPreview] = useState<string>();
   return (

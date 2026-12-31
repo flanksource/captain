@@ -12,10 +12,11 @@ import (
 )
 
 type runtimeProbeOptions struct {
-	cacheDir string
-	lookPath func(string) (string, error)
-	readFile func(string) ([]byte, error)
-	stat     func(string) (os.FileInfo, error)
+	cacheDir  string
+	sharedDir string
+	lookPath  func(string) (string, error)
+	readFile  func(string) ([]byte, error)
+	stat      func(string) (os.FileInfo, error)
 }
 
 // ProbeRuntime mirrors newAgentProcess without materialising files or
@@ -26,10 +27,11 @@ func ProbeRuntime() ai.RuntimeStatus {
 		return ai.RuntimeStatus{Error: err.Error()}
 	}
 	return probeRuntimeStatus(runtimeProbeOptions{
-		cacheDir: cacheDir,
-		lookPath: exec.LookPath,
-		readFile: os.ReadFile,
-		stat:     os.Stat,
+		cacheDir:  cacheDir,
+		sharedDir: sharedAgentDir,
+		lookPath:  exec.LookPath,
+		readFile:  os.ReadFile,
+		stat:      os.Stat,
 	})
 }
 
@@ -38,6 +40,13 @@ func probeRuntimeStatus(options runtimeProbeOptions) ai.RuntimeStatus {
 	current, err := dependenciesCurrent(options.readFile, agentDir)
 	if err != nil {
 		return ai.RuntimeStatus{Error: err.Error()}
+	}
+	if !current {
+		// newAgentProcess links the shared copy into the cache.
+		if current, err = dependenciesCurrent(options.readFile, options.sharedDir); err != nil {
+			return ai.RuntimeStatus{Error: err.Error()}
+		}
+		agentDir = options.sharedDir
 	}
 	if !current {
 		if npm, pathErr := options.lookPath("npm"); pathErr == nil {

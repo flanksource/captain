@@ -344,6 +344,19 @@ export function useSessionChat(options: UseSessionChatOptions) {
     [activeRunID, isLiveRun],
   );
 
+  const setModel = useCallback(
+    async (model: string) => {
+      if (!isLiveRun || !activeRunID) return;
+      setActionError(undefined);
+      try {
+        await postJSON(`/api/captain/prompt/runs/${encodeURIComponent(activeRunID)}/model`, { model });
+      } catch (error) {
+        setActionError(errorMessage(error));
+      }
+    },
+    [activeRunID, isLiveRun],
+  );
+
   const interrupt = useCallback(async () => {
     if (!activeRunID) return;
     setActionError(undefined);
@@ -384,6 +397,8 @@ export function useSessionChat(options: UseSessionChatOptions) {
     permissionModes,
     setPermissionMode,
     canSetPermissionMode,
+    setModel,
+    canSetModel: isLiveRun && Boolean(capabilities.setModel),
   };
 }
 

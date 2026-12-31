@@ -91,7 +91,7 @@ var _ = Describe("Durable prompt delivery", func() {
 				'model','openai/test-model','messages',jsonb_build_array(jsonb_build_object('id',provider_message_id,'role',role,'parts',parts))),
 				'{"claim":"queue"}','prompt:queued',now()+interval '1 hour'
 			FROM captain_messages WHERE session_id=? AND provider_message_id='queued'`, thread.ID).Error).NotTo(HaveOccurred())
-		script, err := os.ReadFile("../../migrations/89_queued_prompts.sql")
+		script, err := os.ReadFile("../../migrations/scripts/89_queued_prompts.sql")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(db.Gorm().Exec(string(script)).Error).NotTo(HaveOccurred())
 		provider := &fakeStreamingProvider{events: []api.Event{{Kind: api.EventResult, Success: true, Model: "test-model"}}}
