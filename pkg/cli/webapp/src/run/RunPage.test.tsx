@@ -52,6 +52,13 @@ describe("RunSetup", () => {
     expect(next.variables).toEqual(RUN_VALUE.variables);
   });
 
+  it("asks where to work once, not in the runtime bar as well", () => {
+    const spec = withNewWorktree(RUN_VALUE.spec, PLACE.directory, { base: "", prefix: "captain", carryUncommitted: false });
+    setup({ value: { ...RUN_VALUE, spec } });
+    expect(screen.getByRole("radio", { name: /New worktree/ })).toBeChecked();
+    expect(screen.queryByTitle(/^Source —/)).not.toBeInTheDocument();
+  });
+
   it("offers no worktree outside a git repository", () => {
     setup({ place: PLACE_WITHOUT_GIT });
     expect(screen.getByText("Not a git repository")).toBeInTheDocument();

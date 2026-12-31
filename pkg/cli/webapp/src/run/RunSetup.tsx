@@ -115,6 +115,7 @@ export function RunSetup({
             {...editor}
             value={value}
             onChange={onChange}
+            hideSource
             {...(schema ? { variablesSchema: schema } : {})}
             {...(scratch
               ? { promptLabel: "Prompt text", promptPlaceholder: "What should the agent do?" }
