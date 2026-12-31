@@ -165,14 +165,14 @@ var _ = Describe("promptrun.Run with a sandbox that runs whole runs", func() {
 	// detachedRun records a run whose runner starts it, relays what before does, and returns once
 	// its caller detaches, leaving it running.
 	detachedRun := func(ctx context.Context, in promptrun.Input, before func(promptrun.Input)) promptrun.Result {
+		ctx, detach := context.WithCancelCause(ctx)
 		sandbox.run = func(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
 			Expect(started(in.Resolved.Spec)).To(Succeed())
 			before(in)
+			detach(promptrun.ErrDetached)
 			<-ctx.Done()
 			return promptrun.Result{}, fmt.Errorf("substrate run 0123456789ab: %w", context.Cause(ctx))
 		}
-		ctx, detach := context.WithCancelCause(ctx)
-		time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
 		result, err := promptrun.Run(ctx, in)
 		Expect(err).To(MatchError(promptrun.ErrDetached))
 		return result
