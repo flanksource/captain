@@ -15,6 +15,9 @@ type Budget struct {
 	// (legacy ai.Request.MaxTokens / ai.Config.MaxTokens)
 	MaxTokens int `json:"maxTokens,omitempty" yaml:"maxTokens,omitempty" jsonschema:"minimum=0" pretty:"label=Max Tokens"`
 
+	// MaxResultTokens sets the default estimated token limit per MCP tool result.
+	MaxResultTokens int `json:"maxResultTokens,omitempty" yaml:"maxResultTokens,omitempty" jsonschema:"minimum=0" pretty:"label=Max Result Tokens"`
+
 	// MaxTurns caps agent turns; 0 = runtime default.
 	MaxTurns int `json:"maxTurns,omitempty" yaml:"maxTurns,omitempty" jsonschema:"minimum=0,maximum=100" pretty:"label=Max Turns"`
 
@@ -35,6 +38,9 @@ func (b Budget) Validate() error {
 	}
 	if b.MaxTokens < 0 {
 		return fmt.Errorf("invalid maxTokens %d (must be >= 0)", b.MaxTokens)
+	}
+	if b.MaxResultTokens < 0 {
+		return fmt.Errorf("invalid maxResultTokens %d (must be >= 0)", b.MaxResultTokens)
 	}
 	if b.MaxTurns < 0 || b.MaxTurns > 100 {
 		return fmt.Errorf("invalid maxTurns %d (valid: 0-100, 0=runtime default)", b.MaxTurns)

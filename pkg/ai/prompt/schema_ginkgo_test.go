@@ -39,6 +39,13 @@ func frontmatterInstance(source string) any {
 }
 
 var _ = Describe(".prompt frontmatter schema", func() {
+	It("accepts zero and rejects negative catalog result budgets", func() {
+		schema := compileFrontmatterSchema()
+		const catalog = "model: sonnet\nmcp:\n  items:\n    tools: {read: allow}\n    maxResultTokens: "
+		Expect(schema.Validate(frontmatterInstance(catalog + "0"))).To(Succeed())
+		Expect(schema.Validate(frontmatterInstance(catalog + "-1"))).NotTo(Succeed())
+	})
+
 	It("matches the committed prompt.schema.json", func() {
 		committed, err := os.ReadFile(filepath.Join(repoRoot, "prompt.schema.json"))
 		Expect(err).NotTo(HaveOccurred(), "prompt.schema.json missing; run `task schemas:config`")

@@ -134,13 +134,22 @@ type VerifyChecklistItem struct {
 // VerifyReport is a verifier's typed judgement: the verdict, the tree of what
 // ran, and the acceptance-criteria checklist. It is what a Verify hook returns,
 // what captain persists per iteration, and what the webapp renders.
+type VerifyRevision struct {
+	StartSHA  string `json:"startSha"`
+	EndSHA    string `json:"endSha"`
+	StartTree string `json:"startTree"`
+	EndTree   string `json:"endTree"`
+	HeadTree  string `json:"headTree"`
+}
+
 type VerifyReport struct {
-	Kind     string `json:"kind"`
-	Name     string `json:"name,omitempty"`
-	Ran      bool   `json:"ran"`
-	Passed   bool   `json:"passed"`
-	Reason   string `json:"reason,omitempty"`
-	Feedback string `json:"feedback,omitempty"`
+	Revision *VerifyRevision `json:"revision,omitempty"`
+	Kind     string          `json:"kind"`
+	Name     string          `json:"name,omitempty"`
+	Ran      bool            `json:"ran"`
+	Passed   bool            `json:"passed"`
+	Reason   string          `json:"reason,omitempty"`
+	Feedback string          `json:"feedback,omitempty"`
 	// Iteration is the 1-based loop turn this report judged ("turn 1 of 3"), the
 	// same numbering captain_prompt_run_iterations is keyed on. It is always on
 	// the wire: with omitempty, an unstamped report and the first turn's report
