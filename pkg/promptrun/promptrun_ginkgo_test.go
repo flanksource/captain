@@ -436,7 +436,7 @@ var _ = Describe("promptrun.Run", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Passed).To(BeFalse())
 			Expect(promptrun.FailureReason(res.Verdicts)).To(Equal(res.Report.Reason))
-			Expect(res.Report.Reason).To(ContainSubstring("failed"))
+			Expect(res.Report.Reason).To(Equal("exit status 1: nope"))
 		})
 	})
 

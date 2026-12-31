@@ -37,7 +37,7 @@ func TestExecuteSyncRun_CLIRunsVerifyHooks(t *testing.T) {
 
 	_, err := executeSyncRunSingle(context.Background(), rendered, AIPromptOptions{})
 
-	if err == nil || !strings.Contains(err.Error(), "failed") {
+	if err == nil || !strings.Contains(err.Error(), "exit status 1: not done") {
 		t.Fatalf("err = %v, want the failing verify command to fail the CLI run", err)
 	}
 }

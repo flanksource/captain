@@ -34,7 +34,7 @@ func TestVerdictsReachTheRunsEventStream(t *testing.T) {
 		name:     "a failing command reports its reason and its output",
 		command:  "echo 'Please Enter a Valid Cover Amount'; exit 1",
 		wantKind: api.EventVerifyFailed,
-		contains: []string{"failed in ", "sh failed", "Please Enter a Valid Cover Amount"},
+		contains: []string{"failed in ", "exit status 1: Please Enter a Valid Cover Amount"},
 	}} {
 		t.Run(test.name, func(t *testing.T) {
 			hooks, err := HooksFor(context.Background(),
