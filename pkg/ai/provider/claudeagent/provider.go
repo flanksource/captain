@@ -90,7 +90,7 @@ var newAgentProcess = func(provider *Provider) (*exec.Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureDependencies(agentDir); err != nil {
+	if err := ensureDependencies(agentDir, sharedAgentDir); err != nil {
 		return nil, err
 	}
 	tsxPath, err := findTsx(agentDir)
