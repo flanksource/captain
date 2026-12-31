@@ -30,13 +30,13 @@ func (c *CodexAppServer) taskIdentity() exec.SupervisedTaskOptions {
 		}
 	}
 	runtime := api.RuntimeOf(api.OpenAI, api.ModeAgent)
-	labels["model"] = c.model
+	labels["model"] = c.GetModel()
 	labels["provider"] = runtime.Provider
 	labels["mode"] = string(runtime.Mode)
 
 	name := runLabels["title"]
 	if name == "" {
-		name = fmt.Sprintf("codex app-server (%s)", c.model)
+		name = fmt.Sprintf("codex app-server (%s)", c.GetModel())
 	}
 	return exec.SupervisedTaskOptions{
 		Name:   name,

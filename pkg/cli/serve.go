@@ -232,6 +232,7 @@ func RunServe(ctx context.Context, rootCmd *cobra.Command, opts ServeOptions, ve
 	task.RegisterSessionSource(captainSessionType, captainSessionSource{open: captainDB})
 	task.RegisterHandlers(route.NewRouter(mux), "/api/captain")
 	mux.HandleFunc("GET /api/captain/prompt/ui", handlePromptUISeed(opts.promptUI, cwd))
+	mux.HandleFunc("POST /api/captain/prompt/ui/defaults", handlePromptUIDefaults(cwd))
 	// Live session history and controls for a prompt run.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", PromptRunHandler()))
 	transcriptOptions, transcriptStore, err := OpenSessionTranscript()

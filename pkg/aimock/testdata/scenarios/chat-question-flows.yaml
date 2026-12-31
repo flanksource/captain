@@ -1,0 +1,42 @@
+name: chat-question-flows
+description: A chat agent asks through ask_user, waits for the person, and continues with the answer.
+
+anthropic:
+  - match: {prompt_contains: "Ask an unreadable question"}
+    respond:
+      tool_use:
+        name: ask_user
+        id: toolu_bad
+        input: {questions: [{text: ""}]}
+      usage: {input: 30, output: 8}
+  - match: {prompt_contains: "Ask which account"}
+    respond:
+      tool_use:
+        name: ask_user
+        id: toolu_ask
+        input: {questions: [{text: "Which account?", options: [Current, Savings]}]}
+      usage: {input: 30, output: 8}
+  - match: {tool_result_for: ask_user}
+    respond:
+      text: "Continuing with the chosen account."
+      usage: {input: 40, output: 6}
+
+openai:
+  - match: {prompt_contains: "Ask an unreadable question"}
+    respond:
+      function_call:
+        name: ask_user
+        call_id: call_bad
+        arguments: {questions: [{text: ""}]}
+      usage: {input: 30, output: 8}
+  - match: {prompt_contains: "Ask which account"}
+    respond:
+      function_call:
+        name: ask_user
+        call_id: call_ask
+        arguments: {questions: [{text: "Which account?", options: [Current, Savings]}]}
+      usage: {input: 30, output: 8}
+  - match: {tool_result_for: ask_user}
+    respond:
+      text: "Continuing with the chosen account."
+      usage: {input: 40, output: 6}

@@ -70,6 +70,53 @@ func TestPlugin_ReportsAKeptWorktree(t *testing.T) {
 	}
 }
 
+// A local checkout is used in place, so teardown deletes nothing and must not
+// claim that it did.
+func TestPlugin_ReportsALocalCheckoutAsKept(t *testing.T) {
+	repo := gitRepo(t)
+	req := &ai.Request{Setup: &shell.Setup{Checkout: &shell.Checkout{Mode: shell.CheckoutLocal, Path: repo}}}
+	plugin := &setup.Plugin{BaseDir: t.TempDir()}
+	hc := newHookContext(t, req, "", plugin)
+
+	if err := plugin.PreRun(hc); err != nil {
+		t.Fatalf("PreRun: %v", err)
+	}
+	path := hc.Workspace().Cwd
+	if err := plugin.Post(hc, agent.PhaseRun); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the checkout is gone: %v", err)
+	}
+	want := []string{"[pre-run] checkout " + path, "[post-run] kept checkout " + path}
+	if got := noticeTexts(hc); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("notices = %q, want %q", got, want)
+	}
+}
+
+// A checkout that names only a worktree mode branches it from the run's directory.
+func TestPlugin_CreatesAWorktreeWithoutACheckoutMode(t *testing.T) {
+	repo := gitRepo(t)
+	req := &ai.Request{Setup: &shell.Setup{Checkout: &shell.Checkout{Worktree: &shell.Worktree{Mode: shell.WorktreeNew}}}}
+	plugin := &setup.Plugin{}
+	hc := newHookContext(t, req, repo, plugin)
+
+	if err := plugin.PreRun(hc); err != nil {
+		t.Fatalf("PreRun: %v", err)
+	}
+	path := hc.Workspace().Cwd
+	if path == repo || hc.Workspace().Worktree == nil {
+		t.Fatalf("the run is in %s with worktree %v, want a new worktree of %s", path, hc.Workspace().Worktree, repo)
+	}
+	if err := plugin.Post(hc, agent.PhaseRun); err != nil {
+		t.Fatalf("Post: %v", err)
+	}
+	if _, err := os.Stat(repo + "/README.md"); err != nil {
+		t.Errorf("the source checkout changed: %v", err)
+	}
+}
+
 // A setup that relocates nothing (dotenv, env vars only) leaves the run where it
 // was; announcing it would be noise.
 func TestPlugin_StaysQuietWhenNothingRelocates(t *testing.T) {

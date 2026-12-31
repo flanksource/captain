@@ -33,8 +33,9 @@ var log = logger.GetLogger("ai")
 // turn/completed; the notification→ai.Event mapping lives in the pure,
 // unit-testable mapAppServerNotification.
 type CodexAppServer struct {
-	model string
-	cfg   ai.Config
+	modelMu sync.RWMutex // guards model, which SetModel changes between turns
+	model   string
+	cfg     ai.Config
 
 	turnMu sync.Mutex // serializes turns; held by ExecuteStream, freed by its driver
 
@@ -44,6 +45,9 @@ type CodexAppServer struct {
 	rpcDone  chan struct{} // closed by the rpc Run goroutine when the child exits
 	active   *turnState
 	threadID string
+	// notifyMu serializes handleNotification and guards usage.
+	notifyMu sync.Mutex
+	usage    threadUsage
 	// posture is the current run's approval policy. handleApproval runs on the
 	// rpc read loop, not the turn goroutine, so it cannot reach the request; the
 	// posture is recorded here when the turn starts.
@@ -70,6 +74,7 @@ type CodexAppServer struct {
 	callerToolsMu      sync.Mutex
 	callerToolsRuntime *callertools.Runtime
 	callerTools        *api.CallerToolEndpoint
+	servedTools        []api.ToolDefinition
 }
 
 const (
@@ -91,17 +96,35 @@ func NewCodexAppServer(cfg ai.Config) (*CodexAppServer, error) {
 		endpoint := *cfg.CallerTools
 		endpoint.Headers = cloneStringMap(cfg.CallerTools.Headers)
 		provider.callerTools = &endpoint
+		provider.servedTools = cfg.Tools
 	}
 	return provider, nil
 }
 
-func (c *CodexAppServer) GetModel() string          { return c.model }
+func (c *CodexAppServer) GetModel() string {
+	c.modelMu.RLock()
+	defer c.modelMu.RUnlock()
+	return c.model
+}
+
+// SetModel switches the thread's model: Codex takes it on turn/start, so a turn
+// in flight finishes on the old one.
+func (c *CodexAppServer) SetModel(_ context.Context, model string) error {
+	if strings.TrimSpace(model) == "" {
+		return fmt.Errorf("codex app-server: model is required")
+	}
+	c.modelMu.Lock()
+	defer c.modelMu.Unlock()
+	c.model = model
+	return nil
+}
 func (c *CodexAppServer) GetRuntime() ai.Runtime    { return ai.RuntimeOf(ai.OpenAI, ai.ModeAgent) }
 func (c *CodexAppServer) SupportsCallerTools() bool { return true }
 
 var (
 	_ api.ToolCapableProvider          = (*CodexAppServer)(nil)
 	_ api.PermissionSwitchableProvider = (*CodexAppServer)(nil)
+	_ api.ModelSwitchableProvider      = (*CodexAppServer)(nil)
 	_ api.SteerableProvider            = (*CodexAppServer)(nil)
 )
 
@@ -115,7 +138,7 @@ func (c *CodexAppServer) Execute(ctx context.Context, req ai.Request) (*ai.Respo
 	if err != nil {
 		return nil, err
 	}
-	resp, err := CoalesceStreamForRuntime(ctx, ai.RuntimeOf(ai.OpenAI, ai.ModeAgent), c.model, events, start)
+	resp, err := CoalesceStreamForRuntime(ctx, ai.RuntimeOf(ai.OpenAI, ai.ModeAgent), c.GetModel(), events, start)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +205,6 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		}
 	}
 	req = c.beginTurn(req)
-	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions("request_user_input", c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan)}, "\n\n")
 	if err := c.ensureStarted(ctx, codexHome); err != nil {
 		c.turnMu.Unlock()
 		return nil, err
@@ -197,12 +219,13 @@ func (c *CodexAppServer) ExecuteStream(ctx context.Context, req ai.Request) (<-c
 		cancelQuestions: cancelQuestions,
 		ch:              make(chan ai.Event, 16),
 		usage:           &ai.Usage{},
-		model:           c.model,
+		model:           c.GetModel(),
 		streamed:        map[string]string{},
 		toolOutput:      map[string]string{},
 		terminal:        make(chan struct{}),
 		started:         make(chan struct{}),
 		outputSchema:    schema,
+		req:             req,
 	}
 	c.setActive(ts)
 
@@ -233,11 +256,11 @@ func (c *CodexAppServer) driveTurn(ctx context.Context, req ai.Request, ts *turn
 		c.interrupt(threadID, turnID)
 		c.teardown(true) // ctx cancel tears the server down (best-effort)
 		ts.flushToolResults()
-		ts.send(ai.Event{Kind: ai.EventError, Error: "codex app-server: turn cancelled", Model: c.model})
+		ts.send(ai.Event{Kind: ai.EventError, Error: "codex app-server: turn cancelled", Model: c.GetModel()})
 	case <-rpcDone:
 		c.teardown(false) // child crashed; surface, never silently retry
 		ts.flushToolResults()
-		ts.send(ai.Event{Kind: ai.EventError, Error: "codex app-server exited unexpectedly", Model: c.model})
+		ts.send(ai.Event{Kind: ai.EventError, Error: "codex app-server exited unexpectedly", Model: c.GetModel()})
 	}
 	c.clearActive(ts)
 	ts.finish()
@@ -245,7 +268,7 @@ func (c *CodexAppServer) driveTurn(ctx context.Context, req ai.Request, ts *turn
 
 func (c *CodexAppServer) failTurn(ts *turnState, err error) {
 	c.clearActive(ts)
-	ts.send(ai.Event{Kind: ai.EventError, Error: extractCodexErrorText(err.Error()), Model: c.model})
+	ts.send(ai.Event{Kind: ai.EventError, Error: extractCodexErrorText(err.Error()), Model: c.GetModel()})
 	ts.finish()
 }
 
@@ -269,6 +292,11 @@ func (c *CodexAppServer) beginTurn(req ai.Request) ai.Request {
 	c.posture = postureFor(req)
 	c.mu.Unlock()
 	c.rememberRunLabels(req)
+	req.Prompt.AppendSystem = strings.Join([]string{req.Prompt.AppendSystem, ai.QuestionInstructions(ai.QuestionChannel{
+		Native: "request_user_input", Tools: c.servedTools,
+		NativeAvailable:         c.cfg.OnApproval != nil && req.Permissions.Mode == api.PermissionPlan && req.Permissions.Tools.AllowsQuestions(api.OpenAI),
+		CallerApprovalAvailable: c.cfg.CallerTools != nil || c.cfg.OnApproval != nil,
+	})}, "\n\n")
 	return req
 }
 
@@ -423,7 +451,7 @@ func (c *CodexAppServer) startThread(ctx context.Context, req ai.Request) (strin
 		threadID = firstNonEmpty(parseAppServerNotif(raw).threadID(), req.SessionID)
 		return threadID, c.bindThread(threadID)
 	}
-	params, err := buildThreadStartParams(c.model, req, c.callerTools)
+	params, err := buildThreadStartParams(c.GetModel(), req, c.callerTools)
 	if err != nil {
 		return "", err
 	}
@@ -459,7 +487,7 @@ func (c *CodexAppServer) startTurn(ctx context.Context, req ai.Request, threadID
 	if rpc == nil {
 		return "", fmt.Errorf("codex app-server: not started")
 	}
-	params, err := buildTurnStartParams(c.model, req, threadID, outputSchema)
+	params, err := buildTurnStartParams(c.GetModel(), req, threadID, outputSchema)
 	if err != nil {
 		return "", err
 	}
@@ -492,6 +520,10 @@ func (c *CodexAppServer) Interrupt(ctx context.Context) error {
 	ts := c.currentTurn()
 	if ts == nil {
 		return fmt.Errorf("codex app-server: %w to interrupt", api.ErrNoActiveTurn)
+	}
+	if held := ts.releaseHeld(); held != nil {
+		c.handleNotification("turn/completed", held)
+		return nil
 	}
 	threadID, turnID, err := ts.waitIDs(ctx)
 	if err != nil {
@@ -571,6 +603,7 @@ func (c *CodexAppServer) prepareCallerTools(req ai.Request) error {
 	endpoint := runtime.Endpoint()
 	c.callerToolsRuntime = runtime
 	c.callerTools = &endpoint
+	c.servedTools = definitions
 	return nil
 }
 
@@ -608,8 +641,12 @@ func cloneStringMap(values map[string]string) map[string]string {
 
 // handleNotification routes one notification to the active turn. It runs on the
 // rpc Run goroutine (notifications dispatch sequentially). Pending tool results
-// also synchronize with driveTurn's cancellation and process-exit paths.
+// also synchronize with driveTurn's cancellation and process-exit paths. A held
+// turn/completed is handled again by whoever closes its last question, so the
+// lock keeps it apart from a notification still arriving.
 func (c *CodexAppServer) handleNotification(method string, params json.RawMessage) {
+	c.notifyMu.Lock()
+	defer c.notifyMu.Unlock()
 	ts := c.currentTurn()
 	if ts == nil {
 		return
@@ -653,6 +690,16 @@ func (c *CodexAppServer) handleNotification(method string, params json.RawMessag
 		// as the validated JSON result). Capture it, then drop the duplicate so
 		// CoalesceStream / renderers don't double-count already-streamed deltas.
 		if it := parseAppServerNotif(params).Item; it != nil && it.Type == "agentMessage" {
+			if it.Delivery == "async" {
+				ts.send(ai.Event{Kind: ai.EventText, Text: "\n\n" + it.Text + "\n\n", Model: ts.model})
+				if len(it.Questions) > 0 {
+					ts.openQuestion()
+					// Not here: the answer takes as long as the person does, and
+					// this goroutine reads every other message of the turn.
+					go c.answerAsyncQuestion(ts, it)
+				}
+				return
+			}
 			ts.lastAgentMessage = it.Text
 			if len(ts.outputSchema) > 0 {
 				return
@@ -673,6 +720,16 @@ func (c *CodexAppServer) handleNotification(method string, params json.RawMessag
 			ctx.ToolOutput = ts.toolOutput[it.ID]
 			delete(ts.toolOutput, it.ID)
 		}
+	case "thread/tokenUsage/updated":
+		if n := parseAppServerNotif(params); n.TokenUsage != nil {
+			_, turnID := ts.ids()
+			c.usage.update(n, turnID)
+			ctx.Reported = c.usage.reported
+		}
+	case "turn/completed":
+		if ts.holdForAnswer(params) {
+			return
+		}
 	}
 	terminal := method == "turn/completed" || appServerErrorIsFatal(method, params)
 	if terminal {
@@ -682,13 +739,16 @@ func (c *CodexAppServer) handleNotification(method string, params json.RawMessag
 		if ev.Kind == ai.EventResult && len(ts.outputSchema) > 0 {
 			ev.StructuredData = json.RawMessage(ts.lastAgentMessage)
 		}
+		if ev.Kind == ai.EventResult {
+			c.usage.reported = c.usage.total
+		}
 		// Codex reports tokens but never a price, so a consumer reading the event
 		// saw a free run. The loop backfills the same way for its own rollup; doing
 		// it here as well means the event and the rollup agree instead of one of
 		// them reading zero.
 		if ev.Kind == ai.EventResult && ev.CostUSD == 0 && ev.Usage != nil {
 			modelProvider, _ := c.GetRuntime().ModelProvider()
-			model := firstNonEmpty(ev.Model, c.model)
+			model := firstNonEmpty(ev.Model, c.GetModel())
 			ev.CostUSD = ai.PriceUsage(modelProvider, model, *ev.Usage, 0).Total()
 		}
 		if ev.Kind == ai.EventToolUse {

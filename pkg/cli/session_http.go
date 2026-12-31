@@ -80,10 +80,12 @@ type sessionReadResponse struct {
 //     chat run in this process.
 //   - POST /{id}/interrupt pauses the live chat's active turn (a
 //     ChatInterruptResponse); POST /{id}/permission-mode switches its posture
-//     from a ChatPermissionModeRequest (a ChatPermissionModeResponse). Both
-//     answer 202, and 409 when the session has no live chat in this process.
+//     from a ChatPermissionModeRequest (a ChatPermissionModeResponse), and
+//     POST /{id}/model its model from a ChatModelRequest (a ChatModelResponse).
+//     All answer 202, and 409 when the session has no live chat in this process.
+//     A switch the run's tool permissions deny is a 403.
 //
-// The chat, interrupt and permission-mode routes resolve {id} as a captain or
+// The chat, interrupt, permission-mode and model routes resolve {id} as a captain or
 // provider session id, like the message route, and answer errors as JSON {error}.
 func SessionHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -99,6 +101,7 @@ func SessionHandler() http.Handler {
 	mux.Handle("GET /{id}/chat", handleSessionChat(promptChats))
 	mux.Handle("POST /{id}/interrupt", handleSessionChatControl(promptChats, interruptChat))
 	mux.Handle("POST /{id}/permission-mode", handleSessionChatControl(promptChats, switchChatPermissionMode))
+	mux.Handle("POST /{id}/model", handleSessionChatControl(promptChats, switchChatModel))
 	return mux
 }
 

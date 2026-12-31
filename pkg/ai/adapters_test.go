@@ -118,6 +118,23 @@ func TestResolveAdapter_CLILoginFile(t *testing.T) {
 	}
 }
 
+func TestResolveAdapter_CodexLoginFollowsCodexHome(t *testing.T) {
+	home, codexHome := "/home/u", "/data/codex"
+	env := map[string]string{"CODEX_HOME": codexHome}
+	paths := map[string]string{"codex": "/usr/local/bin/codex"}
+	moved := filepath.Join(codexHome, "auth.json")
+
+	st := resolveAdapter(RuntimeOf(OpenAI, ModeAgent), fakeProbe(env, paths, map[string]bool{moved: true}, home))
+	if !st.Authenticated || st.AuthDetail != moved {
+		t.Errorf("login in CODEX_HOME not found: %+v", st)
+	}
+	// Codex reads only CODEX_HOME once it is set, so a login elsewhere is no login.
+	st = resolveAdapter(RuntimeOf(OpenAI, ModeAgent), fakeProbe(env, paths, map[string]bool{filepath.Join(home, ".codex", "auth.json"): true}, home))
+	if st.Authenticated {
+		t.Errorf("login outside CODEX_HOME accepted: %+v", st)
+	}
+}
+
 func TestResolveAdapter_CmuxUsesLocalLoginWithoutAPIKey(t *testing.T) {
 	home := "/home/u"
 	claudeAuth := filepath.Join(home, ".claude.json")

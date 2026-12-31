@@ -43,6 +43,13 @@ type PermissionSwitchableProvider interface {
 	SetPermissionMode(context.Context, PermissionMode) error
 }
 
+// ModelSwitchableProvider changes the model of a live session without
+// restarting it. The claude agent uses it from its next response, codex from
+// its next turn.
+type ModelSwitchableProvider interface {
+	SetModel(ctx context.Context, model string) error
+}
+
 type CloseableProvider interface {
 	Close() error
 }

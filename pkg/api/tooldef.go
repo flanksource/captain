@@ -100,6 +100,11 @@ type ToolDefinition struct {
 	// DefaultPermission controls exposure: deny omits the tool, ask routes calls
 	// through Config.OnApproval, allow auto-runs, and auto defers to runtime policy.
 	DefaultPermission ToolPolicy
+	// AsksUser marks the tool the agent asks a person questions with. Set it only
+	// when somebody can answer: the agent is told to use it and wait.
+	AsksUser bool `json:",omitempty"`
+	// Questions parses calls that collect answers through a question approval.
+	Questions func(map[string]any) ([]TerminalQuestion, error) `json:"-"`
 	// Operation is the clicky RPC operation this tool projects, when it projects
 	// one. It carries the originating entity, verb, scope, method and path as the
 	// typed model clicky already has, so a permission rule can select on them
@@ -117,4 +122,20 @@ type ToolDefinition struct {
 func (t ToolDefinition) NeedsApproval() bool {
 	policy, ok := NormalizeToolPolicy(string(t.DefaultPermission))
 	return ok && policy == ToolPolicyAsk
+}
+
+// ApprovalRequest validates question input before a provider announces a pending call.
+func (t ToolDefinition) ApprovalRequest(input map[string]any, callID, sessionID string) (ApprovalRequest, error) {
+	request := ApprovalRequest{
+		Tool: t.Name, Input: input, ToolUseID: callID, SessionID: sessionID,
+		Kind: ApprovalKindTool, LegacyContract: true,
+	}
+	if t.Questions != nil {
+		questions, err := t.Questions(input)
+		if err != nil {
+			return ApprovalRequest{}, fmt.Errorf("%s: %w", t.Name, err)
+		}
+		request.Kind, request.Questions = ApprovalKindQuestion, questions
+	}
+	return request, nil
 }

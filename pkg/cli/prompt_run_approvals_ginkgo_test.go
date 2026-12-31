@@ -10,7 +10,9 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/approval"
+	aitools "github.com/flanksource/captain/pkg/ai/tools"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/runclock"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -122,6 +124,78 @@ var _ = Describe("a run's approvals", func() {
 		limited := agent
 		limited.Input.Budget.Timeout = "5m"
 		Expect(renderedTimeout(limited)).To(Equal(5 * time.Minute))
+	})
+
+	Describe("questions", func() {
+		attached := func(rendered PromptRenderResult) ai.Config {
+			cfg := rendered.Config
+			stream.attachPage(rendered, &cfg)
+			return cfg
+		}
+		codex := func(mode string, permission api.PermissionMode) PromptRenderResult {
+			rendered := PromptRenderResult{Provider: "openai", Mode: mode}
+			rendered.Input.Permissions.Mode = permission
+			return rendered
+		}
+
+		It("lets Codex in auto ask, waits past its deadline and hands it the answer", func() {
+			cfg := attached(codex("agent", api.PermissionAuto))
+			tools, err := aitools.ResolveDefinitions(cfg.Tools, aitools.ResolveOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tools).To(HaveLen(1))
+			Expect(tools[0].NeedsApproval()).To(BeFalse(), "an approval could be granted without an answer")
+
+			ctx, cancel := runclock.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			type result struct {
+				output any
+				err    error
+			}
+			results := make(chan result, 1)
+			go func() {
+				output, err := tools[0].Handler(ctx, map[string]any{"questions": []any{map[string]any{"text": "Which branch?"}}})
+				results <- result{output, err}
+			}()
+			Eventually(pending).Should(HaveLen(1))
+			Expect(pending()[0].Request.Kind).To(Equal(api.ApprovalKindQuestion))
+			Consistently(results, "300ms").ShouldNot(Receive())
+			status, body := post(pending()[0].ID, `{"approved":true,"updatedInput":{"answers":{"Which branch?":"main"}}}`)
+			Expect(status).To(Equal(http.StatusAccepted), body)
+			var got result
+			Eventually(results).Should(Receive(&got))
+			Expect(got.err).NotTo(HaveOccurred())
+			Expect(got.output).To(Equal(map[string]any{"answers": []map[string]any{{"question": "Which branch?", "answer": []string{"main"}}}}))
+		})
+
+		It("tells the agent when the person declines", func() {
+			tool := attached(codex("agent", "")).Tools[0]
+			errs := make(chan error, 1)
+			go func() {
+				_, err := tool.Handler(context.Background(), map[string]any{"questions": []any{map[string]any{"text": "Which branch?"}}})
+				errs <- err
+			}()
+			Eventually(pending).Should(HaveLen(1))
+			status, _ := post(pending()[0].ID, `{"approved":false,"reason":"you decide"}`)
+			Expect(status).To(Equal(http.StatusAccepted))
+			Eventually(errs).Should(Receive(MatchError(ContainSubstring("you decide"))))
+		})
+
+		It("adds the tool only where the agent's own cannot reach the page and nothing denies it", func() {
+			Expect(attached(agent).Tools).To(BeEmpty(), "Claude's agent asks with its own tool")
+			bypass := agent
+			bypass.Input.Permissions.Mode = api.PermissionBypass
+			Expect(attached(bypass).Tools).To(HaveLen(1))
+			Expect(attached(codex("cli", "")).Tools).To(HaveLen(1))
+			Expect(attached(codex("api", "")).Tools).To(BeEmpty())
+			denied := codex("agent", "")
+			denied.Input.Permissions.Tools = api.Tools{"ask_user": api.ToolPolicyDeny}
+			Expect(attached(denied).Tools).To(BeEmpty())
+
+			unwatched := (&runBroker{runs: map[string]*runStream{}}).create("run-3")
+			var cfg ai.Config
+			unwatched.attachPage(codex("agent", ""), &cfg)
+			Expect(cfg.Tools).To(BeEmpty())
+		})
 	})
 
 	It("asks only where a page is there to answer", func() {

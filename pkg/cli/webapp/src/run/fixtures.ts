@@ -190,6 +190,11 @@ export const MONITOR_FIXTURES: Record<string, RunMonitorProps> = {
   detached: monitor({ phase: "finished", exitMode: "detached" }),
   failed: monitor({ phase: "failed", error: "claude agent: usage limit reached; resets at 14:00" }),
   disconnected: monitor({ phase: "disconnected" }),
+  "not-found": {
+    ...monitor({ phase: "missing", session: { messages: [] }, git: { state: "loading" } }),
+    run: { title: "review", phase: "missing" },
+    workspace: { directory: DIRECTORY },
+  },
   sandbox: monitor({ phase: "running", workspace: { directory: DIRECTORY }, git: { state: "sandbox", name: "builder-1" } }),
   "no-git": monitor({ phase: "running", workspace: { directory: PLACE_WITHOUT_GIT.directory }, git: { state: "unavailable", reason: "Not a git repository" } }),
   compare: monitor({ phase: "running", workspace: CHECKOUT, git: { ...CHECKOUT_GIT, combined: true } as RunGitView, members: MEMBERS, activeMember: "opus", onSelectMember: noop }),

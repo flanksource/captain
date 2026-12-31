@@ -28,7 +28,8 @@ import { usePromptRuntimeProfiles } from "../runtimeProfilesData";
 import { useWhoamiCatalog } from "../whoamiCatalog";
 import { RunLive } from "./RunLive";
 import { RunSetup } from "./RunSetup";
-import { fetchRunSeed, runBody, runIdsFromPath, runPath, startingValue, withAvailableModes, type RunSeed } from "./runApi";
+import { fetchRunSeed, runBody, runIdsFromPath, runPath, startingValue, type RunSeed } from "./runApi";
+import { NO_MODEL, shownCatalog, useRunDefaults, withAvailableDefaults, type RunDefaults } from "./runDefaults";
 
 type Navigate = (to: string) => void;
 
@@ -87,10 +88,12 @@ function LoadedPrompt({ seed, onNavigate }: { seed: RunSeed; onNavigate: Navigat
   // The runtime picker cannot show the prompt's mode before the catalog lists it.
   const catalog = useWhoamiCatalog();
   const prompt = scratch ? SCRATCH_PROMPT : detail.data;
-  if (!prompt || !catalog.data) {
-    return <Status error={operationsError ?? detail.error ?? catalog.error} loading="Loading prompt…" />;
+  const initial = prompt ? startingValue(prompt, seed, previous) : {};
+  const defaults = useRunDefaults(prompt, initial);
+  if (!prompt || !catalog.data || !defaults.data) {
+    return <Status error={operationsError ?? detail.error ?? catalog.error ?? defaults.error} loading="Loading prompt…" />;
   }
-  const start = withAvailableModes(startingValue(prompt, seed, previous), catalog.data.runtimes);
+  const start = withAvailableDefaults(initial, defaults.data, catalog.data);
   if (!start) {
     return <Status error="No model can run here yet. Run `captain whoami` to see what is missing." loading="" />;
   }
@@ -134,7 +137,11 @@ function Setup({
     queryFn: () => fetchPromptList(requiredOperation(ops.list, "list"), { source: "all", query: "" }),
     enabled: Boolean(ops.list),
   });
-  const editor = useEditorCatalogs(value, prompt);
+  const defaults = useRunDefaults(prompt, value);
+  const editor = useEditorCatalogs(value, prompt, defaults.data);
+  const compared = Boolean(value.runtimes?.length);
+  const blocked = defaults.data?.missingModel && !compared ? NO_MODEL : editor.unavailable;
+  const failure = error ?? (defaults.error || editor.error ? errorMessage(defaults.error ?? editor.error) : undefined);
 
   async function act(kind: "preview" | "run", action: () => Promise<void>) {
     setBusy(kind);
@@ -166,7 +173,9 @@ function Setup({
       }}
       editor={editor.props}
       {...(preview === undefined ? {} : { preview })}
-      {...(error ?? editor.error ? { error: error ?? errorMessage(editor.error) } : {})}
+      {...(failure ? { error: failure } : {})}
+      {...(blocked ? { blocked } : {})}
+      {...(defaults.data?.cannotAsk && !compared ? { hint: defaults.data.cannotAsk } : {})}
       previewing={busy === "preview"}
       starting={busy === "run"}
       onPreview={() =>
@@ -195,13 +204,18 @@ function Setup({
 }
 
 /** The catalogs the run editor picks models, tools, presets and sandboxes from. */
-function useEditorCatalogs(value: AIPromptRunValue, prompt: PromptDetail) {
+function useEditorCatalogs(value: AIPromptRunValue, prompt: PromptDetail, defaults?: RunDefaults) {
+  const inherited = defaults?.resolution.spec;
   const whoami = useWhoamiCatalog();
   const schema = useQuery({ queryKey: ["prompt-schema"], queryFn: fetchPromptSchema });
   const profiles = usePromptRuntimeProfiles();
   const models = whoami.data?.models ?? [];
-  const mode = value.spec?.mode ?? prompt.mode;
-  const provider = resolveProvider(models, value.spec?.model ?? prompt.model);
+  const shown = useMemo(
+    () => shownCatalog(value, defaults, { models: whoami.data?.models ?? [], runtimes: whoami.data?.runtimes ?? [] }),
+    [value, defaults, whoami.data],
+  );
+  const mode = value.spec?.mode ?? inherited?.mode ?? prompt.mode;
+  const provider = resolveProvider(models, value.spec?.model ?? inherited?.model ?? prompt.model);
   const permissions = useQuery({
     queryKey: ["permission-catalog", provider, mode],
     queryFn: () => fetchPermissionCatalog({ provider: provider!, mode: mode! }),
@@ -212,12 +226,14 @@ function useEditorCatalogs(value: AIPromptRunValue, prompt: PromptDetail) {
   )?.args;
   return {
     error: whoami.error ?? schema.error ?? profiles.error ?? permissions.error,
+    unavailable: shown.unavailable,
     props: {
-      models,
-      families: familiesFromRuntimeCatalog(whoami.data?.runtimes),
+      models: shown.catalog.models,
+      families: familiesFromRuntimeCatalog(shown.catalog.runtimes),
       tools: AGENT_TOOLS,
       secretSelector: CAPTAIN_SECRET_SELECTOR,
       ...profiles.editorProps,
+      ...(defaults ? { resolution: defaults.resolution } : {}),
       ...(permissions.data ? { permissionCatalog: permissions.data } : {}),
       ...(cliArgs ? { cliOptions: { schema: cliArgs } } : {}),
       ...(schema.data?.sandboxes ? { sandboxCatalog: schema.data.sandboxes } : {}),

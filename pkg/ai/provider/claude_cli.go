@@ -190,7 +190,7 @@ func buildClaudeCLIArgsWithMCP(model string, req ai.Request, mcpConfigs []string
 	if len(allow) > 0 {
 		args = append(args, "--allowedTools", strings.Join(allow, ","))
 	}
-	if deny := tools.DenyList(); len(deny) > 0 {
+	if deny := req.Permissions.Tools.ClaudeDenyList(tools); len(deny) > 0 {
 		args = append(args, "--disallowedTools", strings.Join(deny, ","))
 	}
 	if dirs := req.Permissions.CleanDirectories(); len(dirs) > 0 {

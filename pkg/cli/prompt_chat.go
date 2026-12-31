@@ -45,6 +45,10 @@ type chatSession struct {
 	discarded       []string
 	interruptedTurn int
 	recordedTurns   int
+	// spent and used are the cost and tokens of the chat's turns so far. A
+	// workflow chat's budget bounds spent.
+	spent float64
+	used  ai.Usage
 	// sessionIDs are the sessions the chat's recorded runs were filed on, and
 	// lastOutcome the state its last recorded run ended in: what the chat's
 	// end writes as their terminal lifecycle (see endSessions).
@@ -61,17 +65,18 @@ type chatSession struct {
 	// permissionMode is the posture explicitly requested for the run — the
 	// rendered one until a switch replaces it — and what follow-up turns carry.
 	permissionMode api.PermissionMode
+	// model is the one the person switched to, which follow-up turns carry.
+	model *api.Model
 }
 
 func newChatSession(runID string, rendered PromptRenderResult, timeout time.Duration, stream *runStream, binding *promptSessionBinding) *chatSession {
-	capabilities := chatCapabilitiesFor(rendered.Provider, rendered.Mode)
 	chat := &chatSession{
 		runID: runID, rendered: rendered, timeout: timeout, stream: stream, binding: binding,
 		wake: make(chan struct{}, 1), startedAt: time.Now(),
 		permissionMode: rendered.Input.Permissions.Mode,
 		state: ChatStateFrame{
-			RunID: runID, Status: "starting", Capabilities: capabilities,
-			SessionID: strings.TrimSpace(rendered.Input.SessionID),
+			RunID: runID, Status: "starting", Capabilities: renderedCapabilities(rendered),
+			SessionID: strings.TrimSpace(rendered.Input.SessionID), Model: rendered.Model,
 		},
 	}
 	if binding == nil && strings.TrimSpace(rendered.Input.SessionID) == "" {
@@ -114,7 +119,7 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	}
 
 	req, cfg := c.rendered.Input, c.rendered.Config
-	cfg.OnApproval = c.stream.approvalFunc(c.rendered)
+	c.stream.attachPage(c.rendered, &cfg)
 	if err := preparePromptAttachments(baseCtx, &req, cfg); err != nil {
 		return c.fail(t, err)
 	}
@@ -154,14 +159,24 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 	if !ok {
 		return c.fail(t, fmt.Errorf("runtime %s/%s does not support streaming", c.rendered.Provider, c.rendered.Mode))
 	}
+	c.attach(provider, streamer, t)
+	c.acc.cwd = req.Cwd()
+	return c.converse(baseCtx, t, req)
+}
+
+// attach gives the chat the live session its turns run on.
+func (c *chatSession) attach(provider ai.Provider, streamer ai.StreamingProvider, sink taskSink) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.provider = provider
 	c.streamer = streamer
-	c.acc = newPromptEventAccumulator(c.stream.publish, t, c.rendered.Model, c.rendered.Mode)
-	c.acc.cwd = req.Cwd()
+	c.acc = newPromptEventAccumulator(c.stream.publish, sink, c.rendered.Model, c.rendered.Mode)
 	c.acc.idPrefix = c.runID
-	c.mu.Unlock()
+	c.acc.verify = c.stream.setVerify
+}
 
+// converse answers req, then each follow-up, until the chat ends.
+func (c *chatSession) converse(baseCtx context.Context, t *task.Task, req ai.Request) (PromptRunSummary, error) {
 	next := req
 	for {
 		turn, turnErr := c.runTurn(baseCtx, next)
@@ -182,6 +197,11 @@ func (c *chatSession) run(t *task.Task) (PromptRunSummary, error) {
 			return c.fail(t, waitErr)
 		}
 		next = c.followUpRequest(req, nextMessage.Text)
+		if workflowConfigured(req.Workflow) {
+			// A follow-up can change files too: the workflow judges and commits
+			// what it leaves, in the directory setup prepared.
+			next.Workflow, next.Setup = req.Workflow, req.Setup
+		}
 	}
 }
 
@@ -215,6 +235,8 @@ type chatTurn struct {
 	// Delivered is set once the provider answered the turn with any event: its
 	// prompt reached the provider, so the turn is part of the session's history.
 	Delivered bool
+	// Recorded is set when the turn filed its own run, as a workflow's does.
+	Recorded bool
 }
 
 // endTurn records a turn that reached the provider, however it ended, and
@@ -223,7 +245,7 @@ func (c *chatSession) endTurn(req ai.Request, turn chatTurn, turnErr error) erro
 	if c.stream.wasStopped() {
 		turnErr = errors.New("stopped")
 	}
-	if !turn.Delivered {
+	if turn.Recorded || !turn.Delivered {
 		return turnErr
 	}
 	if err := c.persistTurn(req, turn, turnErr); err != nil {
@@ -259,12 +281,17 @@ func (c *chatSession) runTurn(baseCtx context.Context, req ai.Request) (chatTurn
 		c.mu.Unlock()
 	}()
 
+	if workflowConfigured(req.Workflow) {
+		return c.workflowTurn(turnCtx, turn, req)
+	}
 	events, err := streamer.ExecuteStream(turnCtx, req)
 	if err != nil {
 		return chatTurn{}, err
 	}
 	var result chatTurn
 	var eventErr string
+	var turnUsage ai.Usage
+	var turnCost float64
 	for event := range events {
 		if !result.Delivered {
 			result.Delivered = true
@@ -276,9 +303,14 @@ func (c *chatSession) runTurn(baseCtx context.Context, req ai.Request) (chatTurn
 		if event.Kind == ai.EventError {
 			eventErr = event.Error
 		}
+		if event.Usage != nil && event.Kind == ai.EventResult {
+			turnUsage = turnUsage.Add(*event.Usage)
+		}
+		turnCost += event.CostUSD
 		c.acc.handle(turn, event)
 	}
-	sessionID, model, usage, cost := c.acc.snapshot()
+	sessionID, model, _, _ := c.acc.snapshot()
+	usage, cost := c.charge(turnUsage, turnCost)
 	if sessionID != "" {
 		c.rememberSession(sessionID)
 	}
@@ -456,9 +488,15 @@ func (c *chatSession) interrupt(ctx context.Context) (ChatInterruptResponse, err
 		c.restoreRunning()
 		return ChatInterruptResponse{}, newChatError(http.StatusConflict, "active provider cannot be interrupted")
 	}
+	// Between a workflow's agent turns its checks run, with no provider turn to
+	// interrupt: the chat's turn is cancelled instead.
+	checking := false
 	if err := interruptible.Interrupt(ctx); err != nil {
-		c.restoreRunning()
-		return ChatInterruptResponse{}, err
+		checking = errors.Is(err, api.ErrNoActiveTurn) && workflowConfigured(c.rendered.Input.Workflow)
+		if !checking {
+			c.restoreRunning()
+			return ChatInterruptResponse{}, err
+		}
 	}
 
 	c.mu.Lock()
@@ -476,6 +514,9 @@ func (c *chatSession) interrupt(ctx context.Context) (ChatInterruptResponse, err
 	turnDone := c.turnDone
 	c.mu.Unlock()
 	c.stream.setChatState(state)
+	if checking && turnCancel != nil {
+		turnCancel()
+	}
 	go cancelTurnBackstop(turnDone, turnCancel)
 	return ChatInterruptResponse{Status: "interrupting", DiscardedMessageIDs: discarded}, nil
 }
@@ -495,7 +536,7 @@ func (c *chatSession) setPermissionMode(ctx context.Context, mode api.Permission
 	case terminal:
 		return ChatPermissionModeResponse{}, newChatError(http.StatusConflict, "run is terminal")
 	case !switchable:
-		return ChatPermissionModeResponse{}, newChatError(http.StatusConflict, "active runtime cannot switch permission mode")
+		return ChatPermissionModeResponse{}, c.cannotSwitch(api.ToolSetPermissionMode, "permission mode")
 	case !supported:
 		return ChatPermissionModeResponse{}, newChatError(http.StatusUnprocessableEntity,
 			fmt.Sprintf("permission mode %q is not supported by the active runtime", mode))
@@ -569,8 +610,10 @@ func (c *chatSession) stop() bool {
 func (c *chatSession) markRunning(sessionID string) {
 	c.mu.Lock()
 	c.state.Status = "running"
-	c.state.Capabilities = chatCapabilitiesForRuntime(providerOf(c.provider.GetRuntime()), c.provider.GetRuntime().Mode)
-	c.setPermissionModesLocked(c.provider.GetRuntime())
+	runtime := c.provider.GetRuntime()
+	c.state.Capabilities = personCapabilities(providerOf(runtime), runtime.Mode, c.rendered.Input.Permissions.Tools)
+	c.setPermissionModesLocked(runtime)
+	c.state.Model = firstNonEmpty(c.provider.GetModel(), c.state.Model)
 	if sessionID != "" {
 		c.state.SessionID = sessionID
 	}
@@ -595,10 +638,7 @@ func (c *chatSession) persistTurn(req ai.Request, turn chatTurn, turnErr error) 
 	number := c.state.Turn
 	c.recordedTurns++
 	c.mu.Unlock()
-	runID := c.runID
-	if number > 1 {
-		runID = fmt.Sprintf("%s-turn-%d", c.runID, number)
-	}
+	runID := c.turnRunID(number)
 	rendered := c.rendered
 	rendered.Input = req
 	summary := turn.Summary
@@ -609,6 +649,14 @@ func (c *chatSession) persistTurn(req ai.Request, turn chatTurn, turnErr error) 
 		Outcome: chatTurnOutcome(summary, turn.Interrupted || c.stream.wasStopped(), turnErr),
 	}
 	return c.record(rendered, runID, done)
+}
+
+// turnRunID is the admission key of one of the chat's turns.
+func (c *chatSession) turnRunID(turn int) string {
+	if turn > 1 {
+		return fmt.Sprintf("%s-turn-%d", c.runID, turn)
+	}
+	return c.runID
 }
 
 // chatTurnOutcome is how a turn ended: cancelled when the person interrupted
@@ -678,6 +726,9 @@ func (c *chatSession) followUpRequest(base ai.Request, text string) ai.Request {
 	req := base
 	c.mu.Lock()
 	req.Permissions.Mode = c.permissionMode
+	if c.model != nil {
+		req.Model = *c.model
+	}
 	c.mu.Unlock()
 	req.Prompt.User = text
 	req.Prompt.Attachments = nil

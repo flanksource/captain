@@ -207,6 +207,9 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		}
 		expectedTurnID = &parsed
 	}
+	if err := a.requireAnswers(ctx, approvalID, resolution); err != nil {
+		return nil, err
+	}
 	request, err := approval.Resolve(ctx, a.db, approval.ResolveInput{
 		RequestID: approvalID, SessionID: sessionID, ExpectedTurnID: expectedTurnID,
 		Approved: resolution.Approved, UpdatedInput: resolution.UpdatedInput, ResolvedBy: "chat", Reason: resolution.Reason,
@@ -247,7 +250,8 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 		Codec: run.ProviderCheckpoint.Codec, Version: run.ProviderCheckpoint.Version,
 		Payload: append([]byte(nil), run.ProviderCheckpoint.Payload...),
 	}
-	decisions, err := approvalDecisions(state, requests)
+	continuation := &ApprovalContinuation{}
+	decisions, err := continuation.approvalDecisions(state, requests)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +325,8 @@ func (a *DatabaseExecutionAuthority) resolveToolApproval(
 	if err := execution.updateSessionActivity(ctx, database.SessionActivityWorking); err != nil {
 		return nil, err
 	}
-	return &ApprovalContinuation{Execution: execution, Spec: spec}, nil
+	continuation.Execution, continuation.Spec = execution, spec
+	return continuation, nil
 }
 
 func (a *DatabaseExecutionAuthority) budgetAdmission(ctx context.Context, dimensions map[string]string, models []api.Model) (*budgets.Admission, error) {
@@ -346,7 +351,23 @@ func databaseAttributions(input []budgets.Attribution) []database.BudgetAttribut
 	return out
 }
 
-func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {
+// requireAnswers refuses to approve a question without answering it. Once
+// recorded, the approval could not take an answer later.
+func (a *DatabaseExecutionAuthority) requireAnswers(ctx context.Context, approvalID uuid.UUID, resolution ToolApprovalResolution) error {
+	if !resolution.Approved || resolution.UpdatedInput[askUserAnswers] != nil {
+		return nil
+	}
+	request, err := a.db.GetTurnRequest(ctx, approvalID)
+	if err != nil {
+		return err
+	}
+	if request.Request["tool"] == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion) {
+		return fmt.Errorf("%w: a question needs updatedInput.%s", approval.ErrInvalidResolution, askUserAnswers)
+	}
+	return nil
+}
+
+func (continuation *ApprovalContinuation) approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequest) ([]api.ToolApprovalDecision, error) {
 	byCall := make(map[string]database.TurnRequest, len(requests))
 	for _, request := range requests {
 		byCall[request.ToolCallID] = request
@@ -357,13 +378,27 @@ func approvalDecisions(state api.ToolApprovalState, requests []database.TurnRequ
 		if !ok {
 			return nil, fmt.Errorf("approval state tool call %q has no durable turn request", pending.ToolCallID)
 		}
+		isQuestion := pending.Tool == AskUserToolName && request.Request["kind"] == string(api.ApprovalKindQuestion)
+		if isQuestion {
+			continuation.pendingAskUser = api.ApprovalKindQuestion
+		} else if pending.Tool == AskUserToolName {
+			continuation.pendingAskUser = api.ApprovalKindTool
+		}
 		decision := api.ToolApprovalDecision{
 			ApprovalID: request.ID.String(), ToolCallID: pending.ToolCallID, Tool: pending.Tool,
 		}
 		switch request.State {
 		case database.TurnRequestStateApproved:
 			decision.Action = api.ToolApprovalApprove
-			if updated := request.Response["updatedInput"]; updated != nil {
+			updated := request.Response["updatedInput"]
+			if isQuestion {
+				answered, err := answeredDecisionInput(pending.Input, updated)
+				if err != nil {
+					return nil, err
+				}
+				updated = answered
+			}
+			if updated != nil {
 				encoded, err := json.Marshal(updated)
 				if err != nil {
 					return nil, fmt.Errorf("encode approval %s updated input: %w", request.ID, err)
