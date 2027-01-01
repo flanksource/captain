@@ -314,8 +314,12 @@ func (db *DB) ListSessionOverviewsByProviderSessionID(ctx context.Context, provi
 // messages and accounting all live there — and the root, having a parent, is not
 // reachable by thread expansion from itself.
 //
-// Ambiguity is refused rather than guessed: two transcript-bearing rows for one
-// provider id is a data defect a caller must see.
+// A remote run adds a third: the runner mirrors the messages it relayed into a
+// row with no log file, and the monitor still ingests the log. The log is the
+// full transcript, so a row that has one wins over rows that do not.
+//
+// Ambiguity is refused rather than guessed: two rows with a log, or two mirrors
+// without one, for one provider id is a data defect a caller must see.
 func (db *DB) GetTranscriptSessionByIdentity(ctx context.Context, providerSessionID string) (*Session, error) {
 	providerSessionID = strings.TrimSpace(providerSessionID)
 	if providerSessionID == "" {
@@ -325,19 +329,24 @@ func (db *DB) GetTranscriptSessionByIdentity(ctx context.Context, providerSessio
 	if err != nil {
 		return nil, err
 	}
-	var provider, bearing []SessionOverview
+	var provider, mirrored, logged []SessionOverview
 	for _, row := range rows {
 		if !api.IsTranscriptSource(row.Source) {
 			continue
 		}
 		provider = append(provider, row)
-		if row.MessageCount > 0 || row.TurnCount > 0 || row.Path != nil || row.HistoryFile != nil {
-			bearing = append(bearing, row)
+		if row.Path != nil || row.HistoryFile != nil {
+			logged = append(logged, row)
+		} else if row.MessageCount > 0 || row.TurnCount > 0 {
+			mirrored = append(mirrored, row)
 		}
 	}
 	// A provider row with no transcript yet is still the right row: the log is
 	// being written, and the ingest that fills it in lands on this same session.
-	candidates := bearing
+	candidates := logged
+	if len(candidates) == 0 {
+		candidates = mirrored
+	}
 	if len(candidates) == 0 {
 		candidates = provider
 	}
