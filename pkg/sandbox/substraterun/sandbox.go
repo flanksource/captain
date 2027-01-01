@@ -124,7 +124,7 @@ func (s *substrateSandbox) RunRemote(ctx context.Context, in promptrun.Input, st
 	if len(in.Hooks) > 0 && len(in.HostData) == 0 {
 		return promptrun.Result{}, errors.New("sandbox substrate runs the whole run in its environment, where the caller's hooks can't run; set Input.HostData for the environment's program to rebuild them from")
 	}
-	egress, err := s.options.egressFor(spec.Sandbox)
+	egress, err := s.options.egressFor(spec)
 	if err != nil {
 		return promptrun.Result{}, fmt.Errorf("sandbox backend %q: %w", s.name, err)
 	}

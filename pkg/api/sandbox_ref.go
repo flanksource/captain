@@ -22,7 +22,7 @@ type SandboxRef struct {
 	// Backend names a configured Docker or Git Agent backend.
 	Backend string `json:"backend,omitempty" yaml:"backend,omitempty"`
 	// Policy is translated into the active provider's native sandbox settings. Substrate takes only
-	// its network.allowedDomains: hosts the run asks to reach, which its backend must allow.
+	// its network.allowedDomains: hosts the run asks to reach, layered over its backend's own policy.
 	Policy *NativeSandboxPolicy `json:"policy,omitempty" yaml:"policy,omitempty"`
 	// Agent optionally pins one enrolled agent of a Git Agent backend.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty"`

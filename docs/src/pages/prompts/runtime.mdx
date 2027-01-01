@@ -23,6 +23,31 @@ Captain combines runtime presets, rendered frontmatter, and explicit CLI or work
 
 A process hosting Captain can contribute its own layer through `PromptSources.Layers` (built with `api.HostSpecLayer`, source `host`, scope `context`). It sits above global presets and beneath the prompt and the request.
 
+### Combine sandbox lists
+
+Layers that select the same `sandbox.mode` merge their `sandbox.policy` field by field, and a later layer's list replaces the inherited one. A section of the policy (`filesystem`, `network`, `commands` or `credentials`) can say otherwise for its lists, with markers named after those of a Kubernetes strategic merge patch:
+
+```yaml
+sandbox:
+  mode: native
+  policy:
+    network:
+      allowedDomains: [proxy.golang.org]
+      $patch: {allowedDomains: append}
+      $within: {allowedDomains: [proxy.golang.org, sum.golang.org]}
+```
+
+| Marker | Effect |
+| --- | --- |
+| `$patch: {<list>: replace}` | This layer's list replaces the inherited one, as it does with no marker. An authored `[]` clears it. |
+| `$patch: {<list>: append}` | This layer's entries are added to the inherited list. |
+| `$patch: {<list>: default}` | This layer's list applies only when no earlier layer states one. Later layers still override it. |
+| `$within: {<list>: [...]}` | The only entries the list may name, whichever layer states it. An entry outside it fails the run, naming the entry. |
+
+`$within` grants nothing itself. A later layer can narrow it but not widen or drop it: two layers' bounds intersect. It applies to the lists that grant access: `writableRoots`, `readableRoots`, `allowedDomains`, `allowedUnixSockets`, `allowedMachServices` and `excludedFromSandbox`. Entries match exactly. Settings that would defeat a bound, such as `network.access: unrestricted` over bounded `allowedDomains`, are refused, and an approval can't grant beyond one.
+
+A layer that changes `sandbox.mode` replaces the whole policy, its bounds included. Bounds that must hold for every run of a substrate backend go in [the backend's own policy](/agents/substrate/#hosts-a-run-asks-for).
+
 ## Template variables
 
 Template data is the spec's `variables` field, and it layers like any other field: the last layer naming a variable owns it. Every render path (`captain prompt run` and `render`, the HTTP run and render endpoints, prepared prompts and each fan-out item) composes it before the template renders, so frontmatter such as `setup.cwd: "{{worktree}}"` sees the final values:
