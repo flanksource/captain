@@ -9,11 +9,17 @@ on:
 permissions:
   contents: read
 
+env:
+  # Where gavel sends its results. A fork's pull request gets no OIDC token, which the
+  # upload needs, so it sends none.
+  GAVEL_RESULTS_SERVER: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'https://gavel-beta.flanksource.com' || '' }}
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write # gavel's upload
       checks: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -31,6 +37,7 @@ jobs:
           args: lint golangci-lint --timeout 15m
           version: v0.0.296
           artifact-name: gavel-lint-results
+          gavel-server: ${{ env.GAVEL_RESULTS_SERVER }}
           check-name: Gavel / Lint
           fail-on-error: "true"
       - run: test -z "$(gofmt -l .)"
@@ -50,6 +57,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     permissions:
       contents: read
+      id-token: write # gavel's upload
       checks: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -77,6 +85,7 @@ jobs:
           version: v0.0.296
           timeout-minutes: 50
           artifact-name: gavel-test-results
+          gavel-server: ${{ env.GAVEL_RESULTS_SERVER }}
           check-name: Gavel / Test
           fail-on-error: "true"
         env:
