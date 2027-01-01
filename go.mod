@@ -24,6 +24,7 @@ require (
 	github.com/flanksource/commons-db/recordstore/parquet v0.1.128
 	github.com/flanksource/deps v1.0.72
 	github.com/flanksource/gavel v0.0.296
+	github.com/flanksource/gavel/sdk v0.1.2
 	github.com/flanksource/sandbox-runtime v1.0.2
 	github.com/flanksource/sqlglot-go v1.7.38
 	github.com/fsnotify/fsnotify v1.10.1
@@ -163,7 +164,6 @@ require (
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/flanksource/commons-db/cmd/query v0.1.180 // indirect
 	github.com/flanksource/commons-db/tracing v0.1.180 // indirect
-	github.com/flanksource/gavel/sdk v0.1.1 // indirect
 	github.com/flanksource/gomplate/v4 v4.0.15 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 // indirect

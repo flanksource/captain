@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/agentcreds"
+
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/golang-jwt/jwt/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,7 +63,7 @@ func (opts DoctorOptions) gatewayChecks(ctx context.Context, c substrate.Credent
 	kind, prefix := "API key", "sk-"
 	switch {
 	case c.Host == "api.anthropic.com" && c.Env == "CLAUDE_CODE_OAUTH_TOKEN":
-		p.name, p.oauth, kind, prefix = "Claude", true, "OAuth token", "sk-ant-oat"
+		p.name, p.oauth, kind, prefix = "Claude", true, "OAuth token", agentcreds.ClaudeSubscriptionPrefix
 	case c.Host == "api.anthropic.com" && c.Env == "ANTHROPIC_API_KEY":
 		p.name, prefix = "Claude", "sk-ant-api"
 	case c.Host == "api.openai.com" && c.Env == "OPENAI_API_KEY":
