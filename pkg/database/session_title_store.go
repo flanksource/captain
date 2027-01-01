@@ -82,8 +82,8 @@ func (db *DB) writeTitle(ctx context.Context, input SetSessionTitleInput) error 
 	return nil
 }
 
-// SyncCodexTitles updates only changed threads on this host, including terminal sessions.
-func (db *DB) SyncCodexTitles(ctx context.Context, host string, names map[string]string) error {
+// SyncCodexTitles updates only changed threads, including terminal sessions.
+func (db *DB) SyncCodexTitles(ctx context.Context, names map[string]string) error {
 	if len(names) == 0 {
 		return nil
 	}
@@ -101,7 +101,7 @@ func (db *DB) SyncCodexTitles(ctx context.Context, host string, names map[string
 	return db.gorm.WithContext(ctx).Exec(`UPDATE captain_sessions AS s
  SET title=n.value, metadata=s.metadata || '{"titleSource":"native"}'::jsonb
  FROM jsonb_each_text(?::jsonb) AS n
- WHERE s.source='codex' AND s.host_id=? AND s.provider_session_id=n.key
+ WHERE s.source='codex' AND s.provider_session_id=n.key
  AND COALESCE(s.metadata->>'titleSource','') <> 'user'
- AND (s.title IS DISTINCT FROM n.value OR s.metadata->>'titleSource' IS DISTINCT FROM 'native')`, string(payload), host).Error
+ AND (s.title IS DISTINCT FROM n.value OR s.metadata->>'titleSource' IS DISTINCT FROM 'native')`, string(payload)).Error
 }

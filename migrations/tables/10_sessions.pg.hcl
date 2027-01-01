@@ -167,15 +167,15 @@ table "captain_sessions" {
     on_delete   = CASCADE
   }
 
-  # provider is deliberately not part of this key. It is a label -- three
-  # writers describe the same Codex rollout as `openai`, `codex-agent` and ''
-  # -- so including it minted one session row per writer for one transcript,
-  # of which only the monitor's was ever ingested. The rollout id plus the host
-  # identify the session; 02_merge_duplicate_sessions.sql collapses the rows
-  # this key used to allow.
+  # Neither provider nor host_id is part of this key. provider is a label three
+  # writers spell differently for one Codex rollout, and a host is only where a
+  # conversation was seen: DHCP renames a laptop, a deploy replaces a pod, a run
+  # is resumed or taken over elsewhere. Each was part of the key once and minted a
+  # row per spelling or name; 02_merge_duplicate_sessions.sql and
+  # 05_merge_cross_host_sessions.sql unite those rows.
   index "captain_sessions_provider_identity_key" {
     unique  = true
-    columns = [column.source, column.host_id, column.provider_session_id]
+    columns = [column.source, column.provider_session_id]
     where   = "provider_session_id IS NOT NULL"
   }
   index "captain_sessions_provider_session_id_idx" {

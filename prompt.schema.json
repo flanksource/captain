@@ -146,6 +146,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "maxResultTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
         "maxTurns": {
           "type": "integer",
           "maximum": 100,
@@ -1258,6 +1262,10 @@
     },
     "PromptMCP": {
       "properties": {
+        "maxResultTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
         "set": {
           "type": "object"
         },

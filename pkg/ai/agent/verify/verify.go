@@ -318,9 +318,25 @@ func (c *CmdVerifier) Verify(ctx context.Context, cwd string, changed []string) 
 		feedback = outcome.Err.Error()
 	}
 	node.Failed = true
-	node.Message = c.Cmd + " failed"
+	node.Message = failureReason(outcome.Err, output.String())
 	node.Stderr = feedback
 	return c.verdict(Verdict{OK: false, Reason: node.Message, Feedback: feedback}, node), nil
+}
+
+// failureReason is the one line a failed command is known by: how it exited and
+// the last thing it printed. The command itself is the report's name, and is
+// usually "sh", which says nothing about what went wrong.
+func failureReason(err error, output string) string {
+	const maxLine = 200
+	output = strings.TrimSpace(output)
+	line := []rune(strings.TrimSpace(output[strings.LastIndexByte(output, '\n')+1:]))
+	switch {
+	case len(line) == 0:
+		return err.Error()
+	case len(line) > maxLine:
+		line = append(line[:maxLine], '…')
+	}
+	return err.Error() + ": " + string(line)
 }
 
 // node is the single leaf a command verifier reports: the command as declared

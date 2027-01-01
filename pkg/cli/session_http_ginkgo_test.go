@@ -162,11 +162,37 @@ var _ = Describe("SessionHandler", Ordered, func() {
 		}
 	})
 
+	It("returns one session for a run whose log the monitor filed under another host name", func(ctx SpecContext) {
+		providerID := uuid.NewString()
+		logged, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: providerID, Source: "claude", HostID: "name-before-dhcp",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		owner, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: providerID, Source: "captain", Provider: "anthropic", HostID: captainHostID(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: providerID, Source: "claude", Provider: "anthropic", HostID: captainHostID(),
+			ParentSessionID: &owner.ID, ParentRelation: database.SessionParentRelationTranscript,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, identity := range []string{providerID, logged.ID.String(), owner.ID.String()} {
+			response := getSession(ctx, server.URL+"/api/v1/sessions/"+identity+"?tail=20", "application/json")
+			defer response.Body.Close()
+			Expect(response.StatusCode).To(Equal(http.StatusOK), identity)
+			var body sessionReadResponse
+			Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
+			Expect(body.ID).To(Equal(owner.ID.String()), identity)
+		}
+	})
+
 	It("reports a provider ID shared by unrelated sessions as a JSON 409", func(ctx SpecContext) {
 		providerID := uuid.NewString()
-		for _, host := range []string{"first-host", "second-host"} {
+		for _, source := range []string{"claude", "codex"} {
 			_, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
-				ProviderSessionID: providerID, Source: "claude", Provider: "anthropic", HostID: host,
+				ProviderSessionID: providerID, Source: source, HostID: captainHostID(),
 			})
 			Expect(err).NotTo(HaveOccurred())
 		}

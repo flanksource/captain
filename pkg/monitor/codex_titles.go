@@ -51,7 +51,7 @@ func (m *Monitor) syncCodexTitles(ctx context.Context, home string, seen map[str
 	if err != nil {
 		return err
 	}
-	if err := m.db.SyncCodexTitles(ctx, m.cfg.HostID, names); err != nil {
+	if err := m.db.SyncCodexTitles(ctx, names); err != nil {
 		return err
 	}
 	seen[home] = info

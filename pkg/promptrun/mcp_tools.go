@@ -49,7 +49,11 @@ func bindMCPTools(ctx context.Context, in *Input) error {
 		if err != nil {
 			return fmt.Errorf("promptrun: mcp catalog %q: %w", catalog, err)
 		}
-		definitions, err := selectCatalogTools(catalog, declared[catalog], set, provider)
+		selection := declared[catalog]
+		if selection.MaxResultTokens == 0 {
+			selection.MaxResultTokens = in.Resolved.Spec.Budget.MaxResultTokens
+		}
+		definitions, err := selectCatalogTools(catalog, selection, set, provider)
 		if err != nil {
 			return err
 		}
@@ -106,6 +110,11 @@ func selectCatalogTools(catalog string, selection api.PromptMCP, set api.ToolSet
 		definition, err := exposeCatalogTool(sources[source], name, pinned)
 		if err != nil {
 			return nil, fmt.Errorf("promptrun: mcp.%s.tools.%s: %w", catalog, name, err)
+		}
+		if selection.MaxResultTokens != 0 {
+			if err := limitCatalogResult(&definition, selection.MaxResultTokens); err != nil {
+				return nil, fmt.Errorf("promptrun: mcp.%s.tools.%s: %w", catalog, name, err)
+			}
 		}
 		definition.DefaultPermission = permission
 		if entry.Description != "" {

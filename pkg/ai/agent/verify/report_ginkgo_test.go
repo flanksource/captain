@@ -54,6 +54,7 @@ var _ = Describe("typed verify reports", func() {
 			Expect(report.State).To(Equal(api.VerifyStateFailed))
 			Expect(report.Summary).To(Equal(api.VerifySummary{Total: 1, Failed: 1}))
 			Expect(report.Feedback).To(ContainSubstring("out"))
+			Expect(report.Reason).To(Equal("exit status 1: out"))
 
 			Expect(report.Tests).To(HaveLen(1))
 			node := report.Tests[0]

@@ -34,6 +34,21 @@ func (f *fakeMCPClient) Disconnect() error {
 }
 
 var _ = Describe("Captain MCP tool provider", func() {
+	It("filters raw tool names before namespacing with exclusions taking precedence", func(ctx SpecContext) {
+		client := &fakeMCPClient{tools: []mcp.Tool{
+			newFakeMCPTool("read_item"), newFakeMCPTool("read_private"), newFakeMCPTool("delete_item"),
+		}}
+		provider := NewMCPToolProvider(MCPToolProviderOptions{Servers: []MCPServer{{
+			Name: "items", Command: "items", IncludeTools: []string{"read_*"}, ExcludeTools: []string{"*_private"},
+		}}})
+		DeferCleanup(provider.Close)
+		provider.clientFactory = func(context.Context, MCPServer) (mcpClient, error) { return client, nil }
+		set, err := provider.ToolSet(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(set.Definitions).To(ConsistOf(HaveField("Name", "items_read_item")))
+		Expect(set.Catalog).To(ConsistOf(HaveField("Name", "items_read_item")))
+	})
+
 	It("caches explicit clients and projects executable, server-scoped tools", func(ctx SpecContext) {
 		client := &fakeMCPClient{tools: []mcp.Tool{newFakeMCPTool("lookup")}}
 		provider := NewMCPToolProvider(MCPToolProviderOptions{

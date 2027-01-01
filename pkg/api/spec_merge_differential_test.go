@@ -138,6 +138,9 @@ func legacyMergeBudget(b, o Budget) Budget {
 	if o.MaxTokens != 0 {
 		b.MaxTokens = o.MaxTokens
 	}
+	if o.MaxResultTokens != 0 {
+		b.MaxResultTokens = o.MaxResultTokens
+	}
 	if o.MaxTurns != 0 {
 		b.MaxTurns = o.MaxTurns
 	}
@@ -257,8 +260,8 @@ func TestSpec_Merge_MatchesLegacy(t *testing.T) {
 		want := neutralize(legacyMerge(base, override))
 		got := neutralize(base.Merge(override))
 		if diff := firstDifference(reflect.ValueOf(want), reflect.ValueOf(got), "Spec"); diff != "" {
-			t.Fatalf("case %d diverged from the hand-written merge at %s\nbase=%s\noverride=%s",
-				i, diff, mustJSON(t, base), mustJSON(t, override))
+			t.Fatalf("case %d diverged from the hand-written merge at %s\nbase=%#v\noverride=%#v",
+				i, diff, base, override)
 		}
 	}
 }
@@ -388,15 +391,6 @@ func firstDifference(want, got reflect.Value, path string) string {
 	return fmt.Sprintf("%s: legacy=%#v structural=%#v", path, want.Interface(), got.Interface())
 }
 
-func mustJSON(t *testing.T, spec Spec) string {
-	t.Helper()
-	encoded, err := json.MarshalIndent(spec, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal spec for diagnostics: %v", err)
-	}
-	return string(encoded)
-}
-
 // randomSpec fills a Spec by reflection, leaving roughly half of each level's
 // fields at their zero value so both the "override sets it" and "override is
 // silent" branches are exercised.
@@ -417,9 +411,7 @@ func randomValue(rnd *rand.Rand, v reflect.Value, depth int) {
 	if v.Type() == reflect.TypeOf(FieldPresence(nil)) {
 		return
 	}
-	// Raw JSON is a []byte to Go but not to anything that reads it, and the
-	// diagnostics on failure marshal the spec — random bytes would fail there
-	// instead of at the comparison.
+	// Raw JSON must contain valid JSON even though its Go representation is []byte.
 	if v.Type() == reflect.TypeOf(json.RawMessage(nil)) {
 		if snippet := []string{"", `{}`, `{"kind":"alpha"}`, `[1,2]`}[rnd.Intn(4)]; snippet != "" {
 			v.Set(reflect.ValueOf(json.RawMessage(snippet)))

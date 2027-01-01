@@ -1,5 +1,5 @@
 // Tests what makes a written session the same as one already recorded: a caller-supplied ID
-// names one session from any host, while a provider session is its source, host and provider ID.
+// names one session, and so does a provider session's source and provider ID, from any host.
 package database
 
 import (
@@ -45,13 +45,18 @@ var _ = Describe("a session's identity", Ordered, func() {
 		Expect(err).To(MatchError(ContainSubstring("different provider identity")))
 	})
 
-	It("is a provider session's host as well as its provider ID", func(ctx SpecContext) {
+	It("is a provider session's source and provider ID, whichever host writes it", func(ctx SpecContext) {
 		here, err := db.CreateOrGetSession(ctx, CreateSessionInput{ProviderSessionID: "thread-identity", Source: "claude", Provider: "anthropic", HostID: "laptop"})
 		Expect(err).NotTo(HaveOccurred())
 
 		elsewhere, err := db.CreateOrGetSession(ctx, CreateSessionInput{ProviderSessionID: "thread-identity", Source: "claude", Provider: "anthropic", HostID: "workstation"})
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(elsewhere.ID).NotTo(Equal(here.ID), "the same provider ID on another host is another transcript")
+		Expect(elsewhere.ID).To(Equal(here.ID))
+		Expect(elsewhere.HostID).To(Equal("laptop"), "a session keeps the host that first recorded it")
+
+		other, err := db.CreateOrGetSession(ctx, CreateSessionInput{ProviderSessionID: "thread-identity", Source: "codex", Provider: "openai", HostID: "laptop"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(other.ID).NotTo(Equal(here.ID), "another agent's session is another session")
 	})
 })

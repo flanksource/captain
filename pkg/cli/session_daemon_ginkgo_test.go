@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/flanksource/captain/pkg/database"
@@ -32,7 +33,13 @@ var _ = Describe("Codex daemon live sessions", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return s
 		}
-		thread, process := create(), create()
+		threadID := uuid.NewString()
+		thread, err := db.CreateOrGetSession(ctx, database.CreateSessionInput{
+			ProviderSessionID: threadID, Source: "codex", HostID: "previous-hostname", CWD: home,
+			Path: filepath.Join(home, "sessions", "rollout-example-"+threadID+".jsonl"),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		process := create()
 		create()
 		now := time.Now().UTC()
 		Expect(db.UpsertSessionProcess(ctx, database.SessionProcessInput{
